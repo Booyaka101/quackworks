@@ -10,25 +10,76 @@ local M = {}
 -- and clears quitting_in / pay_rise mood immediately without attaching fields to Staff.
 local auto_granted_staff = setmetatable({}, { __mode = "k" })
 
--- Check if any room in dispatcher.call_queue currently has an unassigned Doctor/specialist call.
-local function hasUnassignedDoctorCall(world)
-  if not world or not world.dispatcher or not world.dispatcher.call_queue then
-    return false
+-- Count how many doctors are currently needed by unstaffed GP offices, queued doctor rooms,
+-- or unanswered calls in dispatcher.call_queue so Auto-Training never starves clinics.
+local function countUnstaffedDoctorDemand(hospital)
+  local world = hospital and hospital.world
+  if not world then
+    return 0
   end
+  local demand = 0
+  local counted_rooms = {}
+
   local Room = rawget(_G, "Room")
-  for obj, queue in pairs(world.dispatcher.call_queue) do
-    if Room and class.is(obj, Room) and obj.is_active then
-      for _, call in pairs(queue) do
-        if not call.assigned and not call.dropped then
-          local req = obj.room_info and obj.room_info.required_staff
-          if req and (req.Doctor or req.Psychiatrist or req.Surgeon or req.Researcher) then
-            return true
+  if world.dispatcher and world.dispatcher.call_queue then
+    for obj, queue in pairs(world.dispatcher.call_queue) do
+      if Room and class.is(obj, Room) and obj.hospital == hospital and obj.is_active and not obj.crashed then
+        for _, call in pairs(queue) do
+          if not call.assigned and not call.dropped then
+            local req = obj.room_info and obj.room_info.required_staff
+            if req and (req.Doctor or req.Psychiatrist or req.Surgeon or req.Researcher) then
+              demand = demand + 1
+              counted_rooms[obj] = true
+            end
           end
         end
       end
     end
   end
-  return false
+
+  if world.rooms then
+    for _, room in pairs(world.rooms) do
+      if room.hospital == hospital and room.is_active and not room.crashed and not counted_rooms[room] then
+        local req = room.room_info and room.room_info.required_staff
+        if req and (req.Doctor or req.Psychiatrist or req.Surgeon or req.Researcher) then
+          local qsize = (room.door and room.door.queue and room.door.queue.reportedSize)
+              and room.door.queue:reportedSize() or 0
+          local has_waiting = (qsize > 0) or (room.getPatientCount and room:getPatientCount() > 0)
+          local is_gp = room.room_info and room.room_info.id == "gp"
+          if (is_gp or has_waiting) and room.getMissingStaff and room.getRequiredStaffCriteria then
+            local missing = room:getMissingStaff(room:getRequiredStaffCriteria())
+            local msum = 0
+            for _, cnt in pairs(missing) do
+              if cnt > 0 then msum = msum + cnt end
+            end
+            if msum > 0 then
+              demand = demand + msum
+            end
+          end
+        end
+      end
+    end
+  end
+
+  return demand
+end
+
+-- Count actual lecture chairs inside a TrainingRoom so we never overfill it.
+local function countLectureChairs(room)
+  local chairs = 0
+  if room and room.objects then
+    for obj, _ in pairs(room.objects) do
+      if obj.object_type and obj.object_type.id == "lecture_chair" then
+        chairs = chairs + 1
+      end
+    end
+  end
+  local max_from_cfg = (room and room.maximum_staff and room.maximum_staff.Doctor)
+      and math.max(0, room.maximum_staff.Doctor - 1) or 0
+  if chairs > 0 and max_from_cfg > 0 then
+    return math.min(chairs, max_from_cfg)
+  end
+  return chairs > 0 and chairs or max_from_cfg
 end
 
 -- Collect doctors currently inside or enroute to a TrainingRoom.
@@ -86,8 +137,7 @@ local function inspectTrainingRoom(room)
     end
   end
 
-  local max_doctors = (room.maximum_staff and room.maximum_staff.Doctor) or 2
-  local max_trainees = math.max(0, max_doctors - 1)
+  local max_trainees = countLectureChairs(room)
   return has_consultant, consultant, trainee_count, max_trainees, assigned_set
 end
 
@@ -167,19 +217,30 @@ function M.runAutoTraining(hospital)
   end
 
   local rest_limit = (hospital.policies and hospital.policies["goto_staffroom"]) or 0.6
-  local pending_calls = hasUnassignedDoctorCall(world)
+  local clinic_demand = countUnstaffedDoctorDemand(hospital)
 
-  -- Gather corridor-idle doctors not tired and not already heading to training
+  -- Never lock up the hospital's sole doctor inside a training room
+  local total_doctors = hospital:countStaffOfCategory("Doctor")
+  if total_doctors <= 1 then
+    return 0
+  end
+
+  -- Gather corridor-idle doctors not tired, not mid-action, and not already heading to training
   local idle_consultants = {}
   local idle_trainees = {}
 
   for _, staff in ipairs(hospital.staff) do
+    local act = staff.getCurrentAction and staff:getCurrentAction() or nil
+    local busy_action = act and (act.name == "seek_staffroom" or act.name == "pickup"
+        or act.name == "use_object" or act.is_entering)
     if class.is(staff, Doctor)
         and staff:isIdle()
         and not staff:getRoom()
+        and not busy_action
         and not staff.on_call
         and not staff.pickup
         and not staff.fired
+        and not staff.dead
         and not staff.going_to_staffroom
         and not staff.staffroom_needed
         and (staff:getAttribute("fatigue") or 0) < (rest_limit - 0.12)
@@ -204,8 +265,8 @@ function M.runAutoTraining(hospital)
   local total_idle = #idle_consultants + #idle_trainees
   local assigned = 0
 
-  -- Leave at least 1 idle doctor available if clinics currently have unanswered doctor calls
-  local min_reserve = pending_calls and 1 or 0
+  -- Reserve idle doctors for any unstaffed GP offices or queued doctor clinics
+  local min_reserve = clinic_demand
 
   for _, room in ipairs(training_rooms) do
     local has_consultant, consultant, trainee_count, max_trainees = inspectTrainingRoom(room)
@@ -272,7 +333,8 @@ function M.getTrainingSummary(hospital)
   if rooms == 0 then
     return "No active Training Room built"
   end
-  return string.format("%d room(s), %d teacher(s), %d of %d trainees", rooms, teachers, trainees, seats)
+  return string.format("%s, %s, %d of %d trainees",
+    state.plural(rooms, "room"), state.plural(teachers, "teacher"), trainees, seats)
 end
 
 -- Cycle the Auto-Grant Wage Raise cap %
@@ -308,10 +370,27 @@ function M.installHooks()
   if PlayerHospital then
     ModLoader.wrapMethod(PlayerHospital, "makeRaiseRequest", function(orig, self, amount, staff)
       if state.data.policies.auto_raise and staff and staff.profile and amount and amount > 0 then
+        local free_build = self.world and self.world.free_build_mode
+        local min_cash_floor = math.max(1000, amount * 3)
+        local cash_ok = free_build or ((self.balance or 0) >= min_cash_floor)
         local wage = staff.profile.wage or 0
         local pct = wage > 0 and (amount / wage * 100) or 0
         local cap = state.data.policies.auto_raise_max_pct or 15
-        if cap >= 100 or pct <= cap then
+        if cash_ok and (cap >= 100 or pct <= cap) then
+          -- Clean up any existing queued raise letter/dialog for this staff member
+          if self.removeMessage then
+            self:removeMessage(staff)
+          end
+          staff.message_callback = nil
+          local UIStaffRise = rawget(_G, "UIStaffRise")
+          if UIStaffRise and self.world and self.world.ui and self.world.ui.getWindows then
+            for _, w in ipairs(self.world.ui:getWindows(UIStaffRise)) do
+              if w.staff == staff and not w.closed then
+                w:close()
+              end
+            end
+          end
+
           staff:increaseWage(amount)
           auto_granted_staff[staff] = true
           state.runtime.auto_raise_count = state.runtime.auto_raise_count + 1

@@ -7,6 +7,7 @@ local analytics = ModLoader.requireModFile("director_qol", "analytics.lua")
 local handyman_ai = ModLoader.requireModFile("director_qol", "handyman_ai.lua")
 local policies = ModLoader.requireModFile("director_qol", "policies.lua")
 local unwrapStr = state.unwrapStr
+local plural = state.plural
 
 local col_bg = { red = 154, green = 146, blue = 198 }
 local col_caption = { red = 114, green = 106, blue = 162 }
@@ -180,7 +181,7 @@ function UIDirectorDashboard:buildPoliciesView()
 
   local t2p = self:addBevelPanel(358, 156, 98, 30, col_ok):setLabel("OFF")
   local t2b = t2p:makeButton(0, 0, 98, 30, nil, self.onPolicyToggle)
-    :setTooltip("Automatically grant reasonable staff pay rise requests without popups")
+    :setTooltip("Auto-grants pay raises within cap when hospital balance is over $1000")
   t2b.policy_key = "auto_raise"
   self.pol_raise_panel = t2p
   self:trackPolicyWidget(t2p, t2b)
@@ -404,10 +405,11 @@ function UIDirectorDashboard:refreshData()
       self.summary_panel:setLabel("All discovered & active diseases have required cure rooms & staff!")
       self.summary_panel:setColour(col_ok)
     else
-      self.summary_panel:setLabel(string.format("%d disease(s) uncurable - %d active patient(s) affected", #unbuilt, total_pts))
+      self.summary_panel:setLabel(string.format("%s uncurable - %s affected",
+        plural(#unbuilt, "disease"), plural(total_pts, "active patient")))
       self.summary_panel:setColour(total_pts > 0 and col_crit or col_warn)
     end
-    self.footer_panel:setLabel("BUILD: build room, RES.: needs Research Dept, STAFF: missing specialist.")
+    self.footer_panel:setLabel("BUILD: build room, RES.: research needed, STAFF: hire specialist.")
 
   elseif tab == "alerts" then
     local alerts = analytics.getBottlenecksAndAlerts(hosp)
@@ -435,7 +437,7 @@ function UIDirectorDashboard:refreshData()
       self.summary_panel:setLabel(string.format("%d Critical, %d Warning (Queues, Staff, Machines under 40%%, Low HP)", crit_n, warn_n))
       self.summary_panel:setColour(crit_n > 0 and col_crit or col_warn)
     end
-    self.footer_panel:setLabel("Click any row or Locate to scroll camera directly to the room, machine, or patient.")
+    self.footer_panel:setLabel("Click any row or Locate to jump camera to room, machine, or patient.")
 
   elseif tab == "vip" then
     local audit = analytics.getVipAuditBreakdown(hosp, state.getLastVipReport(hosp))
@@ -472,10 +474,10 @@ function UIDirectorDashboard:refreshData()
 
     local last = audit.last_report
     if last then
-      self.footer_panel:setLabel(string.format("Last VIP: %s - Score %d of 15, Cash +$%d, Rep %+d, Litter: %d (Y%d M%d)",
+      self.footer_panel:setLabel(string.format("Last VIP: %s - %d of 15, +$%d, Rep %+d, Litter %d (Y%d M%d)",
         unwrapStr(last.name, "VIP"), last.rating, last.cash, last.rep, last.litter or 0, last.year or 1, last.month or 1))
     else
-      self.footer_panel:setLabel("No VIP visit recorded yet for this hospital. Lower VIP rating (1 to 7) earns cash & rep bonuses.")
+      self.footer_panel:setLabel("No VIP visits yet. Rating 1-7 wins cash and rep (1 is best).")
     end
 
   elseif tab == "handymen" then
@@ -535,10 +537,10 @@ function UIDirectorDashboard:refreshData()
       end
     end
     local urgent_str = state.data.policies.urgent_repair_priority and "ON" or "OFF"
-    self.summary_panel:setLabel(string.format("%d Handyman(s) - Owned Plots: %s - Urgent Repair: %s",
-      #handymen, #plot_list > 0 and table.concat(plot_list, ", ") or "1", urgent_str))
+    self.summary_panel:setLabel(string.format("%s - Owned Plots: %s - Urgent Repair: %s",
+      plural(#handymen, "Handyman", "Handymen"), #plot_list > 0 and table.concat(plot_list, ", ") or "1", urgent_str))
     self.summary_panel:setColour(col_panel)
-    self.footer_panel:setLabel("Click right button to cycle Handyman Plot Zone; click name to locate. Badge shows current plot.")
+    self.footer_panel:setLabel("Click Plot button to cycle zone, or click name to jump camera.")
   end
 
   local max_val = math.max(1, #self.items)
@@ -623,31 +625,58 @@ function UIDirectorDashboard:renderPoliciesTab()
   if pol.parcel_zoning_enabled then active_n = active_n + 1 end
   if pol.casebook_bulk_bar then active_n = active_n + 1 end
 
-  self.summary_panel:setLabel(string.format("Director Policies: %d of 5 enabled (saved automatically across sessions)", active_n))
+  self.summary_panel:setLabel(string.format("Director Policies: %d of 5 enabled (saved automatically)", active_n))
   self.summary_panel:setColour(col_panel)
-  self.footer_panel:setLabel("All settings persist cleanly via ModLoader data without altering vanilla save compatibility.")
+  self.footer_panel:setLabel("Settings auto-save via ModLoader without modifying vanilla saves.")
 end
 
 function UIDirectorDashboard:scrollToTarget(item)
   if not item or not item.target or not self.ui or not self.ui.app or not self.ui.app.map then
-    return
+    return false
   end
   local target = item.target
+  local world = self.hospital and self.hospital.world
   if item.target_type == "room" then
-    if target.x and target.y and target.width and target.height then
-      local sx, sy = self.ui.app.map:WorldToScreen(target.x + target.width / 2, target.y + target.height / 2)
-      self.ui:scrollMapTo(sx, sy)
-    end
-  elseif item.target_type == "entity" then
-    if target.tile_x and target.tile_y then
-      local sx, sy = self.ui.app.map:WorldToScreen(target.tile_x, target.tile_y)
-      local px, py = 0, 0
-      if target.th and target.th.getSecondaryMarker then
-        px, py = target.th:getSecondaryMarker()
+    local room_alive = target.x and target.y and target.width and target.height and not target.crashed
+    if room_alive and world and world.rooms then
+      local found = (target.id and world.rooms[target.id] == target)
+      if not found then
+        for _, r in pairs(world.rooms) do
+          if r == target then found = true; break end
+        end
       end
-      self.ui:scrollMapTo(sx + (px or 0), sy + (py or 0))
+      room_alive = found
     end
+    if not room_alive then
+      self.ui:playSound("Wrong2.wav")
+      self:refreshData()
+      return false
+    end
+    local sx, sy = self.ui.app.map:WorldToScreen(target.x + target.width / 2, target.y + target.height / 2)
+    self.ui:scrollMapTo(sx, sy)
+    return true
+  elseif item.target_type == "entity" then
+    local ent_alive = target.tile_x and target.tile_y and not target.dead and not target.fired and not target.destroyed
+    if ent_alive and target.hospital ~= nil and target.hospital ~= self.hospital then
+      ent_alive = false
+    end
+    if not ent_alive then
+      self.ui:playSound("Wrong2.wav")
+      self:refreshData()
+      return false
+    end
+    local sx, sy = self.ui.app.map:WorldToScreen(target.tile_x, target.tile_y)
+    local px, py = 0, 0
+    if target.th and target.th.getSecondaryMarker then
+      local ok, mx, my = pcall(target.th.getSecondaryMarker, target.th)
+      if ok then
+        px, py = mx or 0, my or 0
+      end
+    end
+    self.ui:scrollMapTo(sx + px, sy + py)
+    return true
   end
+  return false
 end
 
 function UIDirectorDashboard:onRowMainClick(_, btn)
@@ -674,7 +703,13 @@ function UIDirectorDashboard:onRowActionClick(_, btn)
     return
   end
   if self.active_tab == "handymen" and item.handyman then
-    handyman_ai.cycleHandymanParcel(self.hospital, item.handyman)
+    local hm = item.handyman
+    if hm.fired or hm.dead or hm.hospital ~= self.hospital then
+      self.ui:playSound("Wrong2.wav")
+      self:refreshData()
+      return
+    end
+    handyman_ai.cycleHandymanParcel(self.hospital, hm)
     self:refreshData()
   elseif self.active_tab == "alerts" then
     self:scrollToTarget(item)
@@ -700,7 +735,7 @@ function UIDirectorDashboard:onAutoTrainNow()
   local assigned = policies.runAutoTraining(self.hospital)
   self:renderPoliciesTab()
   if assigned > 0 then
-    ModLoader.notify(self.ui, string.format("Auto-Training dispatched %d doctor(s) to Training Room.", assigned))
+    ModLoader.notify(self.ui, string.format("Auto-Training dispatched %s to Training Room.", plural(assigned, "doctor")))
   else
     self.ui:playSound("Wrong2.wav")
   end

@@ -111,9 +111,9 @@ function UIRushPanel:UIRushPanel(ui)
   self.btn_start:setTooltip("Start a Hospital Rush run or Pause or Resume the current wave.")
 
   self.btn_draft_panel = self:addBevelPanel(166, 312, 148, 28, col_draft_idle)
-  self.btn_draft_panel:setLabel("Test Perk Draft", font, "center")
+  self.btn_draft_panel:setLabel("Preview Perks", font, "center")
   self.btn_draft = self.btn_draft_panel:makeButton(0, 0, 148, 28, nil, self.onOpenDraft)
-  self.btn_draft:setTooltip("Claim a pending Perk Draft or preview the 3-choice Perk Draft dialog.")
+  self.btn_draft:setTooltip("Claim an earned Perk Draft or preview the 3-choice Perk Draft dialog.")
 
   self.btn_reset_panel = self:addBevelPanel(322, 312, 146, 28, col_reset)
   self.btn_reset_panel:setLabel("Reset Run", font, "center")
@@ -136,6 +136,7 @@ function UIRushPanel:UIRushPanel(ui)
 end
 
 function UIRushPanel:refresh()
+  if self.closed then return end
   local st = Engine.getState()
   local mut = Engine.getActiveMutator()
   local world = TheApp and TheApp.world
@@ -210,14 +211,14 @@ function UIRushPanel:refresh()
     self.btn_start_panel:setLabel("Pause Rush")
   end
 
-  -- Draft button
+  -- Draft button (read-only preview when no pending draft so live runs cannot be cheesed)
   self.btn_draft:enable(true)
   if st.active and st.pending_drafts > 0 then
     setPanelColor(self.btn_draft_panel, col_draft)
     self.btn_draft_panel:setLabel(string.format("Claim Perk (%d)!", st.pending_drafts))
   else
     setPanelColor(self.btn_draft_panel, col_draft_idle)
-    self.btn_draft_panel:setLabel("Test Perk Draft")
+    self.btn_draft_panel:setLabel("Preview Perks")
   end
 
   -- Reset button
@@ -234,19 +235,25 @@ function UIRushPanel:onStartOrPause()
   else
     Engine.togglePause(self.ui)
   end
-  self:refresh()
+  if not self.closed then
+    self:refresh()
+  end
 end
 
 function UIRushPanel:onOpenDraft()
   local st = Engine.getState()
-  local existing = self.ui:getWindow(UIRushPerkDraft)
+  local ui = self.ui
+  local existing = ui:getWindow(UIRushPerkDraft)
   if existing then
+    existing.suppress_reopen = true
     existing:close()
   end
+  -- Close Rush panel cleanly while Perk Draft is open (no peeking behind it!) and reopen afterward
+  self:close()
   if st.active and st.pending_drafts > 0 then
-    ModLoader.openWindow(self.ui, UIRushPerkDraft(self.ui, false, "HOSPITAL RUSH - CLAIM PERK DRAFT"))
+    ModLoader.openWindow(ui, UIRushPerkDraft(ui, false, "HOSPITAL RUSH - CLAIM PERK DRAFT", true))
   else
-    ModLoader.openWindow(self.ui, UIRushPerkDraft(self.ui, true, "PERK DRAFT (TEST PREVIEW)"))
+    ModLoader.openWindow(ui, UIRushPerkDraft(ui, true, "PERK DRAFT (PREVIEW ONLY)", true))
   end
 end
 
@@ -304,6 +311,7 @@ function UIRushHud:UIRushHud(ui)
 end
 
 function UIRushHud:refresh()
+  if self.closed then return end
   local st = Engine.getState()
   local mut = Engine.getActiveMutator()
   local world = TheApp and TheApp.world
@@ -335,6 +343,11 @@ function UIRushHud:refresh()
 end
 
 function UIRushHud:onClickHud()
+  local draft = self.ui:getWindow(UIRushPerkDraft)
+  if draft then
+    draft.suppress_reopen = true
+    draft:close()
+  end
   local existing = self.ui:getWindow(UIRushPanel)
   if existing then
     existing:close()
@@ -346,9 +359,14 @@ end
 function UIRushHud:onRightClickHud()
   local st = Engine.getState()
   if st.active and st.pending_drafts > 0 then
+    local panel = self.ui:getWindow(UIRushPanel)
+    local had_panel = panel ~= nil
+    if panel then
+      panel:close()
+    end
     local existing = self.ui:getWindow(UIRushPerkDraft)
     if not existing then
-      ModLoader.openWindow(self.ui, UIRushPerkDraft(self.ui, false, "HOSPITAL RUSH - CLAIM PERK DRAFT"))
+      ModLoader.openWindow(self.ui, UIRushPerkDraft(self.ui, false, "HOSPITAL RUSH - CLAIM PERK DRAFT", had_panel))
     end
   else
     self:onClickHud()

@@ -1,4 +1,4 @@
--- Hospital Rush: End-of-Year / Starter / Test 3-Choice Perk Draft Dialog
+-- Hospital Rush: End-of-Year / Starter / Preview 3-Choice Perk Draft Dialog
 -- Native CorsixTH UIResizable dialog, safe at ui_scale = 3 on 4K & 640x480@1x.
 -- 100% strict.lua & persistance.lua compliant (no closures on buttons, mod_transient).
 
@@ -17,10 +17,11 @@ local col_card = { red = 60, green = 70, blue = 98 }
 local col_title = { red = 78, green = 92, blue = 128 }
 local col_inset = { red = 40, green = 48, blue = 70 }
 local col_select = { red = 58, green = 138, blue = 84 }
+local col_preview = { red = 78, green = 104, blue = 152 }
 local col_reroll = { red = 138, green = 112, blue = 52 }
 local col_close = { red = 132, green = 66, blue = 66 }
 
-function UIRushPerkDraft:UIRushPerkDraft(ui, is_test_mode, header_text)
+function UIRushPerkDraft:UIRushPerkDraft(ui, is_test_mode, header_text, reopen_panel)
   self:UIResizable(ui, 560, 330, col_bg)
 
   self.ui = ui
@@ -31,6 +32,8 @@ function UIRushPerkDraft:UIRushPerkDraft(ui, is_test_mode, header_text)
   self.default_button_sound = "selectx.wav"
 
   self.is_test_mode = is_test_mode == true
+  self.reopen_panel = reopen_panel == true
+  self.suppress_reopen = false
   self.rerolled = false
   self.choice_ids = {}
 
@@ -40,15 +43,21 @@ function UIRushPerkDraft:UIRushPerkDraft(ui, is_test_mode, header_text)
   self.rush_font = font
 
   -- Header
-  local title = header_text or (self.is_test_mode and "PERK DRAFT (PREVIEW)" or "HOSPITAL RUSH - PERK DRAFT")
+  local title = header_text or (self.is_test_mode and "PERK DRAFT (PREVIEW ONLY)" or "HOSPITAL RUSH - PERK DRAFT")
   local header = self:addBevelPanel(12, 10, 536, 24, col_header)
   header:setLabel(title, font, "center"):setAutoClip(true)
   header.lowered = true
 
   -- Subtitle
-  local sub_text = self.is_test_mode
-    and "Previewing 3 random perks. Start a Rush run to draft and stack perks!"
-    or "Choose 1 of 3 stackable perks to strengthen your hospital for the waves ahead:"
+  local st = Engine.getState()
+  local sub_text
+  if self.is_test_mode then
+    sub_text = (st and st.active)
+      and "Preview only - active Rush run perks and high score are not modified."
+      or "Previewing 3 random perks. Start a Rush run to draft and stack perks!"
+  else
+    sub_text = "Choose 1 of 3 stackable perks to strengthen your hospital for the waves ahead:"
+  end
   self.subtitle_panel = self:addBevelPanel(12, 38, 536, 20, col_sub)
   self.subtitle_panel:setLabel(sub_text, font, "center"):setAutoClip(true)
   self.subtitle_panel.lowered = true
@@ -59,6 +68,12 @@ function UIRushPerkDraft:UIRushPerkDraft(ui, is_test_mode, header_text)
   self.card_effects = {}
   self.card_flavors = {}
   self.card_buttons = {}
+
+  local btn_col = self.is_test_mode and col_preview or col_select
+  local btn_text = self.is_test_mode and "PREVIEW PERK" or "SELECT PERK"
+  local btn_tip = self.is_test_mode
+    and "Preview this perk description without changing any active run."
+    or "Draft this perk and apply its effect immediately."
 
   for i = 1, 3 do
     local cx = 12 + (i - 1) * 182
@@ -82,11 +97,11 @@ function UIRushPerkDraft:UIRushPerkDraft(ui, is_test_mode, header_text)
     flv:setLabel({""}, font, "left")
     self.card_flavors[i] = flv
 
-    local btn_panel = self:addBevelPanel(cx + 12, 244, 148, 26, col_select)
-    btn_panel:setLabel("SELECT PERK", font, "center")
+    local btn_panel = self:addBevelPanel(cx + 12, 244, 148, 26, btn_col)
+    btn_panel:setLabel(btn_text, font, "center")
     local btn = btn_panel:makeButton(0, 0, 148, 26, nil, self.onSelectPerk)
     btn.perk_index = i
-    btn:setTooltip("Draft this perk and apply its effect immediately.")
+    btn:setTooltip(btn_tip)
     self.card_buttons[i] = btn
   end
 
@@ -118,9 +133,16 @@ function UIRushPerkDraft:rollChoices()
     if perk then
       self.choice_ids[i] = perk.id
       local cur = perks_owned[perk.id] or 0
-      local badge_txt = cur > 0
-        and string.format("(%s) Lv.%d to Lv.%d", perk.category, cur, cur + 1)
-        or string.format("(%s) NEW PERK", perk.category)
+      local badge_txt
+      if self.is_test_mode then
+        badge_txt = cur > 0
+          and string.format("(%s) Owned x%d", perk.category, cur)
+          or string.format("(%s) PREVIEW", perk.category)
+      else
+        badge_txt = cur > 0
+          and string.format("(%s) Lv.%d to Lv.%d", perk.category, cur, cur + 1)
+          or string.format("(%s) NEW PERK", perk.category)
+      end
 
       self.card_badges[i]:setColour(perk.accent)
       self.card_badges[i]:setLabel(badge_txt)
@@ -148,7 +170,20 @@ function UIRushPerkDraft:onReroll()
   self.reroll_btn:enable(false)
 end
 
+function UIRushPerkDraft:close()
+  local should_reopen = self.reopen_panel and not self.suppress_reopen
+  self.reopen_panel = false
+  UIResizable.close(self)
+  if should_reopen and self.ui and not self.ui.map_editor and TheApp and TheApp.world then
+    local RushPanelClass = rawget(_G, "UIRushPanel")
+    if RushPanelClass and not self.ui:getWindow(RushPanelClass) then
+      ModLoader.openWindow(self.ui, RushPanelClass(self.ui))
+    end
+  end
+end
+
 function UIRushPerkDraft:afterLoad(old, new)
+  self.suppress_reopen = true
   self:close()
   UIResizable.afterLoad(self, old, new)
 end

@@ -11,6 +11,9 @@ local M = {}
 
 -- Safely unwrap CorsixTH v0.70.3 TH.stringProxy userdata into a plain Lua string.
 function M.unwrapStr(val, fallback)
+  if ModLoader and ModLoader.unwrapString then
+    return ModLoader.unwrapString(val, fallback)
+  end
   if val == nil then
     return fallback or ""
   end
@@ -25,6 +28,14 @@ function M.unwrapStr(val, fallback)
     end
   end
   return tostring(val)
+end
+
+-- Clean singular/plural formatting helper.
+function M.plural(n, singular, plural_form)
+  if n == 1 then
+    return tostring(n) .. " " .. singular
+  end
+  return tostring(n) .. " " .. (plural_form or (singular .. "s"))
 end
 
 local DEFAULT_POLICIES = {
@@ -135,6 +146,60 @@ function M.setHandymanZone(hospital, staff, parcel_id)
   M.save()
 end
 
+function M.clearHospitalZones(hospital)
+  if not hospital then
+    return
+  end
+  local hkey = M.getHospitalKey(hospital)
+  if M.data.handyman_zones[hkey] then
+    M.data.handyman_zones[hkey] = nil
+    M.save()
+  end
+end
+
+function M.removeHandymanZone(hospital, staff)
+  if not hospital or not staff then
+    return
+  end
+  local hkey = M.getHospitalKey(hospital)
+  local saved = M.data.handyman_zones[hkey]
+  if type(saved) ~= "table" then
+    return
+  end
+  local skey = M.getHandymanKey(staff)
+  if skey and saved[skey] ~= nil then
+    saved[skey] = nil
+    M.save()
+  end
+end
+
+function M.syncHandymanZonesFromHospital(hospital)
+  if not hospital or not hospital.staff then
+    return
+  end
+  local Handyman = rawget(_G, "Handyman")
+  if not Handyman then
+    return
+  end
+  local hkey = M.getHospitalKey(hospital)
+  local fresh = {}
+  local any = false
+  for _, staff in ipairs(hospital.staff) do
+    if class.is(staff, Handyman) and not staff.fired and not staff.dead then
+      local pid = staff.parcelNr or 0
+      if pid ~= 0 then
+        local skey = M.getHandymanKey(staff)
+        if skey then
+          fresh[skey] = pid
+          any = true
+        end
+      end
+    end
+  end
+  M.data.handyman_zones[hkey] = any and fresh or nil
+  M.save()
+end
+
 function M.restoreHandymanZones(hospital)
   if not hospital or not hospital.staff then
     return
@@ -156,17 +221,35 @@ function M.restoreHandymanZones(hospital)
   if not Handyman then
     return
   end
+  local live_keys = {}
   for _, staff in ipairs(hospital.staff) do
-    if class.is(staff, Handyman) then
-      -- Respect vanilla persisted parcelNr if already non-zero; otherwise restore saved zone
-      if not staff.parcelNr or staff.parcelNr == 0 then
-        local skey = M.getHandymanKey(staff)
-        local pid = skey and saved[skey] or nil
-        if pid and owned[pid] then
-          staff.parcelNr = pid
+    if class.is(staff, Handyman) and not staff.fired and not staff.dead then
+      local skey = M.getHandymanKey(staff)
+      if skey then
+        live_keys[skey] = true
+        -- Respect native persisted parcelNr if non-zero; otherwise restore saved zone if plot is owned
+        if not staff.parcelNr or staff.parcelNr == 0 then
+          local pid = saved[skey]
+          if pid and owned[pid] then
+            staff.parcelNr = pid
+          end
+        else
+          -- Keep ModData in sync with native save value
+          saved[skey] = staff.parcelNr
         end
       end
     end
+  end
+  -- Prune stale entries for fired/removed handymen
+  local changed = false
+  for skey, pid in pairs(saved) do
+    if not live_keys[skey] or not owned[pid] then
+      saved[skey] = nil
+      changed = true
+    end
+  end
+  if changed then
+    M.save()
   end
 end
 

@@ -28,6 +28,9 @@ local mod_file_cache = {}        -- ["modId::relPath"] -> packed return values
 local event_listeners = {}       -- [eventName] -> array of { fn, mod_id, active }
 local registered_hotkeys = {}    -- array of { key, mods, label, fn, ingame_only, mod_id, active }
 local registered_menu_actions = {} -- array of { label, fn, check, condition, mod_id, active }
+local last_exited_world = nil    -- guards against duplicate world_exited fires for the same world
+
+local MAX_SERIALIZE_DEPTH = 64
 
 --------------------------------------------------------------------------------
 -- Path & Filesystem Helpers
@@ -157,44 +160,58 @@ local LUA_KEYWORDS = {
   ["until"] = true, ["while"] = true,
 }
 
-local function serializeValue(val, indent, seen)
+local function isFiniteNumber(n)
+  return type(n) == "number" and n == n and n ~= math.huge and n ~= -math.huge
+end
+
+local function serializeValue(val, indent, seen, depth)
+  depth = depth or 0
   local t = type(val)
   if t == "nil" then
     return "nil"
   elseif t == "boolean" then
     return val and "true" or "false"
   elseif t == "number" then
-    if val ~= val or val == math.huge or val == -math.huge then
+    if not isFiniteNumber(val) then
       return "0"
     end
     return tostring(val)
   elseif t == "string" then
     return string.format("%q", val)
   elseif t == "table" then
+    if depth >= MAX_SERIALIZE_DEPTH then
+      return "{} --[[max_depth]]"
+    end
     if seen[val] then
       return "nil --[[cycle]]"
     end
     seen[val] = true
 
     local next_indent = indent .. "  "
+    local next_depth = depth + 1
     local parts = {}
 
-    -- Array part first
-    local n = #val
+    -- Contiguous 1..k array part only (prevents sparse-array index shifting!)
     local array_keys = {}
-    for i = 1, n do
-      if val[i] ~= nil then
-        array_keys[i] = true
-        parts[#parts + 1] = next_indent .. serializeValue(val[i], next_indent, seen) .. ","
+    local idx = 1
+    while val[idx] ~= nil do
+      local elem = val[idx]
+      local et = type(elem)
+      if et == "boolean" or et == "number" or et == "string" or et == "table" then
+        array_keys[idx] = true
+        parts[#parts + 1] = next_indent .. serializeValue(elem, next_indent, seen, next_depth) .. ","
+        idx = idx + 1
+      else
+        break
       end
     end
 
-    -- Hash keys sorted deterministically
+    -- Hash & non-contiguous numeric keys sorted deterministically
     local keys = {}
     for k in pairs(val) do
       if not array_keys[k] then
         local kt = type(k)
-        if kt == "string" or kt == "number" or kt == "boolean" then
+        if kt == "string" or kt == "boolean" or (kt == "number" and isFiniteNumber(k)) then
           keys[#keys + 1] = k
         end
       end
@@ -210,14 +227,14 @@ local function serializeValue(val, indent, seen)
       local v = val[k]
       if v ~= nil then
         local vt = type(v)
-        if vt == "nil" or vt == "boolean" or vt == "number" or vt == "string" or vt == "table" then
+        if vt == "boolean" or vt == "number" or vt == "string" or vt == "table" then
           local key_str
           if isValidIdentifier(k) and not LUA_KEYWORDS[k] then
             key_str = k
           else
-            key_str = "[" .. serializeValue(k, next_indent, seen) .. "]"
+            key_str = "[" .. serializeValue(k, next_indent, seen, next_depth) .. "]"
           end
-          parts[#parts + 1] = next_indent .. key_str .. " = " .. serializeValue(v, next_indent, seen) .. ","
+          parts[#parts + 1] = next_indent .. key_str .. " = " .. serializeValue(v, next_indent, seen, next_depth) .. ","
         end
       end
     end
@@ -232,73 +249,123 @@ local function serializeValue(val, indent, seen)
   end
 end
 
-local function writeLuaTableFile(filepath, tbl)
-  local body = "return " .. serializeValue(tbl, "", {}) .. "\n"
-  local tmp_path = filepath .. ".tmp"
-  local f, err = io.open(tmp_path, "wb")
-  if not f then
-    -- Fallback to direct write if .tmp cannot be created
-    f, err = io.open(filepath, "wb")
-    if not f then
-      return nil, err
+local function compileSandboxedLua(content, chunkname)
+  if content:sub(1, 3) == "\239\187\191" then
+    content = content:sub(4)
+  end
+  if _VERSION == "Lua 5.1" then
+    local chunk, err = loadstring(content, chunkname)
+    if chunk then
+      setfenv(chunk, {})
     end
-    f:write(body)
-    f:close()
-    return true
+    return chunk, err
+  else
+    return load(content, chunkname, "t", {})
+  end
+end
+
+local function writeFileRaw(path, content)
+  local f, err = io.open(path, "wb")
+  if not f then
+    return nil, err
+  end
+  local ok, write_err = f:write(content)
+  f:close()
+  if not ok then
+    return nil, write_err
+  end
+  return true
+end
+
+local function writeLuaTableFile(filepath, tbl)
+  local body = "return " .. serializeValue(tbl, "", {}, 0) .. "\n"
+
+  -- Verify serialized Lua compiles cleanly before touching disk
+  local check_chunk, check_err = compileSandboxedLua(body, "@verify")
+  if not check_chunk then
+    return nil, "Serialization produced invalid Lua: " .. tostring(check_err)
   end
 
-  f:write(body)
-  f:close()
+  local tmp_path = filepath .. ".tmp"
+  local bak_path = filepath .. ".bak"
+
+  local ok_tmp, tmp_err = writeFileRaw(tmp_path, body)
+  if not ok_tmp then
+    -- Fallback to direct write if .tmp cannot be created
+    return writeFileRaw(filepath, body)
+  end
+
+  -- Preserve previous existing file as .bak before replacing
+  local prev = io.open(filepath, "rb")
+  if prev then
+    local prev_content = prev:read("*a")
+    prev:close()
+    if prev_content and prev_content ~= "" then
+      writeFileRaw(bak_path, prev_content)
+    end
+  end
 
   -- Atomic-ish replace on Windows (os.rename fails if target exists)
   os.remove(filepath)
   local ok, rename_err = os.rename(tmp_path, filepath)
   if not ok then
-    -- Fallback: write directly
-    local f2, err2 = io.open(filepath, "wb")
-    if not f2 then
-      return nil, rename_err or err2
-    end
-    f2:write(body)
-    f2:close()
+    local ok_direct, direct_err = writeFileRaw(filepath, body)
     os.remove(tmp_path)
+    if not ok_direct then
+      return nil, rename_err or direct_err
+    end
   end
   return true
 end
 
-local function loadLuaDataFile(filepath)
+local function loadSingleLuaDataFile(filepath)
   local f = io.open(filepath, "rb")
   if not f then
-    return nil
+    return nil, nil, false -- missing
   end
   local content = f:read("*a")
   f:close()
   if not content or content == "" then
-    return nil
-  end
-  -- Strip UTF-8 BOM if present
-  if content:sub(1, 3) == "\239\187\191" then
-    content = content:sub(4)
+    return nil, "empty file", true
   end
 
-  local chunk, load_err
-  if _VERSION == "Lua 5.1" then
-    chunk, load_err = loadstring(content, "@" .. filepath)
-    if chunk then
-      setfenv(chunk, {})
-    end
-  else
-    chunk, load_err = load(content, "@" .. filepath, "t", {})
-  end
+  local chunk, load_err = compileSandboxedLua(content, "@" .. filepath)
   if not chunk then
-    return nil, load_err
+    return nil, load_err, true
   end
 
   local ok, result = pcall(chunk)
   if not ok then
-    return nil, result
+    return nil, result, true
   end
-  return result
+  if type(result) ~= "table" then
+    return nil, "data file did not return a table", true
+  end
+  return result, nil, true
+end
+
+local function loadLuaDataFile(filepath, allow_bak_recovery)
+  local res, err, existed = loadSingleLuaDataFile(filepath)
+  if res ~= nil then
+    return res
+  end
+
+  -- If primary file was missing or corrupt, try recovering from .bak if allowed
+  if allow_bak_recovery ~= false then
+    local bak_path = filepath .. ".bak"
+    local bak_res, _, bak_existed = loadSingleLuaDataFile(bak_path)
+    if bak_res ~= nil then
+      ModLoader.log(nil, "Recovered corrupt/missing data file from backup: " .. tostring(bak_path))
+      return bak_res
+    end
+    if not existed and not bak_existed then
+      return nil
+    end
+  elseif not existed then
+    return nil
+  end
+
+  return nil, err
 end
 
 --------------------------------------------------------------------------------
@@ -354,7 +421,7 @@ function ModLoader.listDataFiles(modId)
     return files
   end
   for entry in iter, state do
-    if entry ~= "." and entry ~= ".." and not entry:match("%.tmp$") then
+    if entry ~= "." and entry ~= ".." and not entry:match("%.tmp$") and not entry:match("%.bak$") then
       local mode = lfs.attributes(dir .. entry, "mode")
       if mode == "file" then
         files[#files + 1] = entry
@@ -368,7 +435,55 @@ end
 function ModLoader.deleteData(modId, filename)
   local dir = ModLoader.getModDataDir(modId)
   filename = sanitizeFilename(filename)
+  os.remove(dir .. filename .. ".bak")
   return os.remove(dir .. filename)
+end
+
+--------------------------------------------------------------------------------
+-- Shared String Unwrap & Context Helpers
+--------------------------------------------------------------------------------
+
+--! Safely converts a CorsixTH TH.stringProxy userdata (or plain value) to a Lua string.
+function ModLoader.unwrapString(val, fallback)
+  if val == nil then
+    return fallback or ""
+  end
+  local t = type(val)
+  if t == "string" then
+    return val
+  end
+  if t == "userdata" then
+    local ok_th, TH = pcall(require, "TH")
+    if ok_th and type(TH) == "table" and TH.stringProxy and type(TH.stringProxy._unwrap) == "function" then
+      local ok, unwrapped = pcall(TH.stringProxy._unwrap, val)
+      if ok and type(unwrapped) == "string" then
+        return unwrapped
+      end
+    end
+    local s = tostring(val)
+    local extracted = s:match("Current value:(.*)$")
+    if extracted then
+      return extracted
+    end
+    return fallback or s
+  end
+  if t == "number" or t == "boolean" then
+    return tostring(val)
+  end
+  return fallback or tostring(val)
+end
+
+--! Returns true when CorsixTH is currently running the Map Editor.
+function ModLoader.isMapEditor(ui)
+  local app = rawget(_G, "TheApp")
+  local target_ui = ui or (app and app.ui)
+  if target_ui and target_ui.map_editor then
+    return true
+  end
+  if app and app.map and app.map.level_number == "MAP EDITOR" then
+    return true
+  end
+  return false
 end
 
 --------------------------------------------------------------------------------
@@ -521,22 +636,59 @@ end
 -- Hotkey Registry
 --------------------------------------------------------------------------------
 
+local MODIFIER_ALIASES = {
+  ["ctrl"] = "ctrl",
+  ["control"] = "ctrl",
+  ["lctrl"] = "ctrl",
+  ["rctrl"] = "ctrl",
+  ["left ctrl"] = "ctrl",
+  ["right ctrl"] = "ctrl",
+  ["shift"] = "shift",
+  ["lshift"] = "shift",
+  ["rshift"] = "shift",
+  ["left shift"] = "shift",
+  ["right shift"] = "shift",
+  ["alt"] = "alt",
+  ["lalt"] = "alt",
+  ["ralt"] = "alt",
+  ["left alt"] = "alt",
+  ["right alt"] = "alt",
+  ["altgr"] = "alt",
+  ["gui"] = "gui",
+  ["lgui"] = "gui",
+  ["rgui"] = "gui",
+  ["meta"] = "gui",
+  ["super"] = "gui",
+  ["cmd"] = "gui",
+}
+
+local IGNORED_MODIFIERS = {
+  ["numlockactive"] = true,
+  ["numlock"] = true,
+  ["capslock"] = true,
+  ["caps"] = true,
+  ["scrolllock"] = true,
+  ["mode"] = true,
+}
+
 local function normalizeModifiers(mods)
   local set = {}
   if type(mods) ~= "table" then
     return set
   end
+  local function addMod(name)
+    local low = name:lower()
+    if IGNORED_MODIFIERS[low] then
+      return
+    end
+    local canonical = MODIFIER_ALIASES[low] or low
+    set[canonical] = true
+  end
   for k, v in pairs(mods) do
     if type(k) == "number" and type(v) == "string" then
-      local low = v:lower()
-      if low ~= "numlockactive" and low ~= "capslock" then
-        set[low] = true
-      end
+      addMod(v)
     elseif type(k) == "string" and v then
-      local low = k:lower()
-      if low ~= "numlockactive" and low ~= "capslock" then
-        set[low] = true
-      end
+      addMod(k)
     end
   end
   return set
@@ -765,7 +917,7 @@ local function discoverMods()
   for _, folder in ipairs(folders) do
     local dir = mods_dir .. folder .. pathsep
     local manifest_path = dir .. "mod.lua"
-    local manifest, manifest_err = loadLuaDataFile(manifest_path)
+    local manifest, manifest_err = loadLuaDataFile(manifest_path, false)
 
     local rec
     if type(manifest) ~= "table" then
@@ -1003,6 +1155,18 @@ local function installCoreHooks()
       self._modloader_mods_menu = mods_menu
       self:addMenu("  MODS  ", mods_menu)
     end)
+
+    -- Map Editor menu bar: expose Mod Manager in Options without injecting gameplay mod actions
+    if type(UIMenuBar.makeMapeditorMenu) == "function" then
+      ModLoader.wrapMethod(UIMenuBar, "makeMapeditorMenu", function(orig, self, app)
+        orig(self, app)
+        if self.menus and self.menus[2] and self.menus[2].menu then
+          self.menus[2].menu:appendItem("  MOD MANAGER (F9)  ", function()
+            ModLoader.openModManager(self.ui, "game")
+          end)
+        end
+      end)
+    end
   end
 
   -- 3. Keyboard dispatch: F9 Mod Manager + registered hotkeys + key_press event
@@ -1061,20 +1225,47 @@ local function installCoreHooks()
   end
 
   -- 4. App lifecycle hooks
+  local function emitWorldExitedOnce(world, app)
+    if not world or world == last_exited_world then
+      return
+    end
+    last_exited_world = world
+    if app and app.ui then
+      closeTransientModWindows(app.ui)
+    end
+    emitEvent("world_exited", world, app)
+  end
+
   local App = rawget(_G, "App")
   if App then
+    if type(App.loadMainMenu) == "function" then
+      ModLoader.wrapMethod(App, "loadMainMenu", function(orig, self, ...)
+        if self.world then
+          emitWorldExitedOnce(self.world, self)
+        elseif self.ui then
+          closeTransientModWindows(self.ui)
+        end
+        return orig(self, ...)
+      end)
+    end
+
     ModLoader.wrapMethod(App, "_loadLevel", function(orig, self, ...)
       local results = table.pack(orig(self, ...))
       if self.world and self.ui then
-        emitEvent("world_created", self.world, self)
-        emitEvent("game_ui_ready", self.ui, self.world, self)
+        last_exited_world = nil
+        if ModLoader.isMapEditor(self.ui) then
+          emitEvent("map_editor_ready", self.ui, self.world, self)
+        else
+          emitEvent("world_created", self.world, self)
+          emitEvent("game_ui_ready", self.ui, self.world, self)
+        end
       end
       return unpack(results, 1, results.n)
     end)
 
     ModLoader.wrapMethod(App, "worldExited", function(orig, self, ...)
       if self.world then
-        emitEvent("world_exited", self.world, self)
+        emitWorldExitedOnce(self.world, self)
       end
       return orig(self, ...)
     end)
@@ -1088,12 +1279,15 @@ local function installCoreHooks()
     end)
   end
 
-  -- 5. World tick hook (respects pause & game speed)
+  -- 5. World tick hook (respects pause & game speed; skipped in Map Editor)
   local World = rawget(_G, "World")
   if World then
     ModLoader.wrapMethod(World, "onTick", function(orig, self, ...)
       local res = orig(self, ...)
-      emitEvent("world_tick", self, rawget(_G, "TheApp"))
+      local app = rawget(_G, "TheApp")
+      if not ModLoader.isMapEditor(app and app.ui) then
+        emitEvent("world_tick", self, app)
+      end
       return res
     end)
   end
@@ -1119,11 +1313,20 @@ local function installCoreHooks()
   local orig_load_game = rawget(_G, "LoadGame")
   if type(orig_load_game) == "function" then
     _G["LoadGame"] = function(...)
-      local results = table.pack(orig_load_game(...))
       local app = rawget(_G, "TheApp")
+      if app and app.world then
+        emitWorldExitedOnce(app.world, app)
+      end
+      local results = table.pack(orig_load_game(...))
+      app = rawget(_G, "TheApp")
       if app and app.world and app.ui then
-        emitEvent("world_loaded", app.world, app)
-        emitEvent("game_ui_ready", app.ui, app.world, app)
+        last_exited_world = nil
+        if ModLoader.isMapEditor(app.ui) then
+          emitEvent("map_editor_ready", app.ui, app.world, app)
+        else
+          emitEvent("world_loaded", app.world, app)
+          emitEvent("game_ui_ready", app.ui, app.world, app)
+        end
       end
       return unpack(results, 1, results.n)
     end

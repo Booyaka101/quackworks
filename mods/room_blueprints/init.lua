@@ -95,11 +95,13 @@ local function makeUniqueName(base_name)
 end
 
 local function isGameplayUI(ui)
-  return ui ~= nil
-      and ui.app ~= nil
-      and ui.app.world ~= nil
-      and ui.hospital ~= nil
-      and not ui.map_editor
+  if not ui or not ui.app or not ui.app.world or not ui.hospital then
+    return false
+  end
+  if ModLoader.isMapEditor and ModLoader.isMapEditor(ui) then
+    return false
+  end
+  return not ui.map_editor
 end
 
 local function closeOverlay()
@@ -147,9 +149,10 @@ local function executeStampNow(ui, bp, tx, ty)
   return true
 end
 
-local function executeMoveNow(ui, source_room, bp, tx, ty)
+local function executeMoveNow(ui, source_room, bp, tx, ty, rotation_steps)
   local world = ui.app.world
   local hospital = ui.hospital
+  local rot_n = ((rotation_steps or 0) % 4 + 4) % 4
 
   -- Verify source room still exists and is intact
   if not source_room or not world.rooms[source_room.id] or source_room.crashed then
@@ -157,7 +160,7 @@ local function executeMoveNow(ui, source_room, bp, tx, ty)
     return false
   end
 
-  local val = Core.validatePlacement(bp, tx, ty, world, hospital, source_room)
+  local val = Core.validatePlacement(bp, tx, ty, world, hospital, source_room, rot_n)
   if not val.valid then
     if not source_room.is_active then
       world:markRoomAsBuilt(source_room)
@@ -178,10 +181,12 @@ local function executeMoveNow(ui, source_room, bp, tx, ty)
     return false
   end
 
+  local final_bp = (rot_n ~= 0) and Core.rotateBlueprint(fresh_bp, rot_n) or fresh_bp
+
   local old_x, old_y = source_room.x, source_room.y
   Core.removeRoomClean(source_room, world, ui)
 
-  local new_room, err = Core.buildRoomFromBlueprint(fresh_bp, tx, ty, world, hospital, ui, {
+  local new_room, err = Core.buildRoomFromBlueprint(final_bp, tx, ty, world, hospital, ui, {
     is_move = true,
     saved_states = saved_states,
     cost = val.cost,
@@ -189,15 +194,20 @@ local function executeMoveNow(ui, source_room, bp, tx, ty)
   if not new_room then
     -- Attempt clean rollback to original coordinates
     ModLoader.log(MOD_ID, "Move build failed (" .. tostring(err) .. "), rolling back to original position.")
-    Core.buildRoomFromBlueprint(fresh_bp, old_x, old_y, world, hospital, ui, {
+    local restored = Core.buildRoomFromBlueprint(fresh_bp, old_x, old_y, world, hospital, ui, {
       is_move = true,
       saved_states = saved_states,
       cost = 0,
     })
+    if restored then
+      Core.remapStaffLastRoom(source_room, restored, hospital)
+    end
     ui:playSound("wrong2.wav")
     ModLoader.notify(ui, "Move failed and was restored cleanly.")
     return false
   end
+
+  Core.remapStaffLastRoom(source_room, new_room, hospital)
 
   ui:playSound("YesX.wav")
   local fee_str = (val.cost > 0 and not world.free_build_mode) and (" ($" .. tostring(val.cost) .. " relocation fee)") or ""
@@ -220,7 +230,7 @@ local function tryFinishPendingOp()
         op.tx, op.ty, op.bp.width, op.bp.height, world, op.source_room, false)
     if occupants == 0 and #blockers == 0 then
       pending_op = nil
-      executeMoveNow(op.ui, op.source_room, op.bp, op.tx, op.ty)
+      executeMoveNow(op.ui, op.source_room, op.bp, op.tx, op.ty, op.rotation)
     end
   elseif op.kind == "stamp" then
     local blockers = Core.findAndNudgeObscuringHumanoids(
@@ -409,16 +419,17 @@ function Controller.onStampConfirmed(ui, bp, tx, ty)
   end
 end
 
-function Controller.onMoveConfirmed(ui, source_room, bp, tx, ty)
+function Controller.onMoveConfirmed(ui, source_room, bp, tx, ty, rotation_steps)
   local world = ui.app.world
   cancelPendingOp(true)
+  local rot_n = ((rotation_steps or 0) % 4 + 4) % 4
 
   local occupants = Core.countRoomOccupants(source_room)
   local blockers = Core.findAndNudgeObscuringHumanoids(
       tx, ty, bp.width, bp.height, world, source_room, true)
 
   if occupants == 0 and #blockers == 0 then
-    executeMoveNow(ui, source_room, bp, tx, ty)
+    executeMoveNow(ui, source_room, bp, tx, ty, rot_n)
   else
     Core.evacuateRoom(source_room)
     pending_op = {
@@ -430,6 +441,7 @@ function Controller.onMoveConfirmed(ui, source_room, bp, tx, ty)
       bp = cloneBlueprint(bp),
       tx = tx,
       ty = ty,
+      rotation = rot_n,
       ticks = 0,
       max_ticks = 600,
     }
@@ -511,14 +523,22 @@ ModLoader.on("world_tick", function(world)
   end
 end, MOD_ID)
 
--- Escape cancels active placement/picker overlay cleanly
-ModLoader.on("key_press", function(key)
-  if key == "escape" and active_overlay and not active_overlay.closed then
+-- Escape cancels active overlay; R rotates 90 degrees clockwise during Stamp/Move
+ModLoader.on("key_press", function(key, modifiers)
+  if not active_overlay or active_overlay.closed then
+    return
+  end
+  if key == "escape" then
     if active_overlay.ui then
       active_overlay.ui:playSound("no4.wav")
     end
     closeOverlay()
     return true
+  end
+  if key == "r" and (not modifiers or (not modifiers.ctrl and not modifiers.alt and not modifiers.shift)) then
+    if active_overlay:rotate90() then
+      return true
+    end
   end
 end, MOD_ID)
 
@@ -530,7 +550,7 @@ end, MOD_ID)
 
 -- Reset transient state when leaving a level
 ModLoader.on("world_exited", function()
-  active_overlay = nil
+  closeOverlay()
   pending_op = nil
 end, MOD_ID)
 

@@ -1,4 +1,5 @@
 -- Room Blueprints & Relocator: Interactive map preview & room picker overlay
+-- Supports 90-degree clockwise rotation (R key or HUD Rotate button) for Stamp & Move.
 -- Transient window (mod_transient = true) auto-closed before save; restores all layer-4 tiles on close.
 
 local Core = ModLoader.requireModFile("room_blueprints", "blueprint_core.lua")
@@ -21,6 +22,11 @@ local WINDOW_MARKERS = {
   west = 36,
 }
 
+local function capitalize(str)
+  if not str or #str == 0 then return "" end
+  return str:sub(1, 1):upper() .. str:sub(2)
+end
+
 if not rawget(_G, "UIRoomBlueprintOverlay") then
   class "UIRoomBlueprintOverlay" (Window)
 end
@@ -34,7 +40,9 @@ function UIRoomBlueprintOverlay:UIRoomBlueprintOverlay(ui, mode, payload, contro
   self.world = ui.app.world
   self.hospital = ui.hospital
   self.mode = mode
-  self.blueprint = payload and payload.blueprint or nil
+  self.base_blueprint = payload and payload.blueprint or nil
+  self.rotation = 0
+  self.blueprint = self.base_blueprint and Core.rotateBlueprint(self.base_blueprint, 0) or nil
   self.source_room = payload and payload.source_room or nil
   self.controller = controller
 
@@ -54,6 +62,7 @@ function UIRoomBlueprintOverlay:UIRoomBlueprintOverlay(ui, mode, payload, contro
   self.validation = nil
   self.cursor_x = ui.cursor_x or 0
   self.cursor_y = ui.cursor_y or 0
+  self.rotate_btn_rect = nil
 
   self.white_font = ui.app.gfx:loadFontAndSpriteTable(
       "QData", "Font01V", nil, nil, { ttf_shadow = true, apply_ui_scale = true })
@@ -67,6 +76,21 @@ function UIRoomBlueprintOverlay:UIRoomBlueprintOverlay(ui, mode, payload, contro
   end
 
   self:refreshAtScreenPos(self.cursor_x, self.cursor_y)
+end
+
+function UIRoomBlueprintOverlay:rotate90()
+  if (self.mode ~= "stamp" and self.mode ~= "move") or not self.base_blueprint then
+    return false
+  end
+  self.rotation = (self.rotation + 1) % 4
+  self.blueprint = Core.rotateBlueprint(self.base_blueprint, self.rotation)
+  self.last_wx = nil
+  self.last_wy = nil
+  if self.ui then
+    self.ui:playSound("swoosh.wav")
+  end
+  self:refreshAtScreenPos(self.cursor_x, self.cursor_y)
+  return true
 end
 
 function UIRoomBlueprintOverlay:clearPreview()
@@ -105,6 +129,12 @@ function UIRoomBlueprintOverlay:isOverSystemChrome(x, y)
     end
   end
   return false
+end
+
+function UIRoomBlueprintOverlay:hitTestRotateButton(x, y)
+  local r = self.rotate_btn_rect
+  if not r then return false end
+  return x >= r.x and x < r.x + r.w and y >= r.y and y < r.y + r.h
 end
 
 function UIRoomBlueprintOverlay:refreshAtScreenPos(sx, sy)
@@ -156,11 +186,15 @@ function UIRoomBlueprintOverlay:refreshAtScreenPos(sx, sy)
   self.last_ty = ty
 
   local ignore_room = (self.mode == "move") and self.source_room or nil
-  local val = Core.validatePlacement(bp, tx, ty, self.world, self.hospital, ignore_room)
+  local val = Core.validatePlacement(bp, tx, ty, self.world, self.hospital, ignore_room, self.rotation)
   self.validation = val
 
   local w, h = bp.width, bp.height
-  local all_red = (not val.valid) and (not val.affordable or val.reason == "Would block off part of the hospital")
+  local all_red = (not val.valid) and (
+      not val.affordable
+      or val.reason == "Would block off part of the hospital"
+      or (val.reason and val.reason:find("press R", 1, true) ~= nil)
+  )
 
   for dy = 0, h - 1 do
     for dx = 0, w - 1 do
@@ -203,6 +237,12 @@ function UIRoomBlueprintOverlay:onMouseDown(button, x, y)
   end
 
   if button == "left" then
+    -- Check clickable HUD Rotate button before map click
+    if (self.mode == "stamp" or self.mode == "move") and self:hitTestRotateButton(x, y) then
+      self:rotate90()
+      return true
+    end
+
     if self:isOverSystemChrome(x, y) then
       return false
     end
@@ -258,10 +298,10 @@ function UIRoomBlueprintOverlay:onMouseDown(button, x, y)
       local val = self.validation
       if val and val.valid and self.last_tx and self.last_ty then
         local tx, ty = self.last_tx, self.last_ty
-        local src, bp = self.source_room, self.blueprint
+        local src, bp, rot = self.source_room, self.blueprint, self.rotation
         self:close()
         if self.controller and self.controller.onMoveConfirmed then
-          self.controller.onMoveConfirmed(self.ui, src, bp, tx, ty)
+          self.controller.onMoveConfirmed(self.ui, src, bp, tx, ty, rot)
         end
       else
         self.ui:playSound("wrong2.wav")
@@ -292,6 +332,7 @@ function UIRoomBlueprintOverlay:draw(canvas, x, y)
 
   local title_line, sub_line, badge_text
   local border_r, border_g, border_b = 96, 156, 224
+  local show_rotate = (self.mode == "stamp" or self.mode == "move")
 
   if self.mode == "pick_copy" then
     title_line = "COPY BLUEPRINT - Click any built room"
@@ -322,43 +363,66 @@ function UIRoomBlueprintOverlay:draw(canvas, x, y)
   else
     local bp = self.blueprint
     local val = self.validation
-    local action_word = (self.mode == "move") and "MOVE ROOM" or "STAMP BLUEPRINT"
+    local action_word = (self.mode == "move") and "MOVE" or "STAMP"
     local cost_str = (val and val.cost and val.cost > 0) and ("$" .. tostring(val.cost)) or "FREE"
-    title_line = string.format("%s: %s (%dx%d) - %s",
-        action_word, bp and Core.unwrapString(bp.name, bp.room_name) or "", bp and bp.width or 0, bp and bp.height or 0, cost_str)
+    local door_dir = capitalize(bp and bp.door and bp.door.wall or "north")
+    local deg = (self.rotation or 0) * 90
+    title_line = string.format("%s: %s (%dx%d) - %s - Door: %s (%d deg)",
+        action_word,
+        bp and Core.unwrapString(bp.name, bp.room_name) or "",
+        bp and bp.width or 0, bp and bp.height or 0,
+        cost_str, door_dir, deg)
 
     if val and val.valid then
       border_r, border_g, border_b = 46, 204, 113
       if self.mode == "stamp" then
-        sub_line = "Left-click: Build - Shift+Click: Multi - Right-click or Esc: Cancel"
-        badge_text = string.format("READY  %s", cost_str)
+        sub_line = "Left-click: Build - Rotate: R (" .. door_dir .. ") - Shift: Multi - Esc: Cancel"
+        badge_text = string.format("READY %s (%s)", cost_str, door_dir)
       else
-        sub_line = "Left-click: Relocate here - Right-click or Esc: Cancel"
-        badge_text = string.format("MOVE HERE  (%s fee)", cost_str)
+        sub_line = "Left-click: Move here - Rotate: R (" .. door_dir .. ") - Right-click or Esc: Cancel"
+        badge_text = string.format("MOVE %s (%s)", cost_str, door_dir)
       end
     else
       border_r, border_g, border_b = 220, 62, 62
       local reason = (val and val.reason) or "Invalid location"
-      sub_line = "BLOCKED: " .. reason .. " - Right-click or Esc: Cancel"
+      sub_line = "BLOCKED: " .. reason .. " - Rotate: R (" .. door_dir .. ")"
       badge_text = "X " .. reason
     end
   end
 
-  -- Top-center HUD banner
-  local bw = math.min(math.floor(380 * s), scr_w - 20 * s)
+  -- Top-center HUD banner (with integrated clickable Rotate button in Stamp/Move modes)
+  local rot_btn_w = show_rotate and math.floor(74 * s) or 0
+  local gap = show_rotate and math.floor(6 * s) or 0
+  local main_bw = math.min(math.floor(410 * s), scr_w - 20 * s - rot_btn_w - gap)
   local bh = math.floor(34 * s)
-  local bx = math.floor((scr_w - bw) / 2)
+  local total_w = main_bw + gap + rot_btn_w
+  local bx = math.floor((scr_w - total_w) / 2)
   local by = math.floor(20 * s)
 
   local col_border = canvas:mapRGB(border_r, border_g, border_b)
   local col_bg = canvas:mapRGB(28, 34, 48)
   local pad = math.max(1, math.floor(2 * s))
 
-  canvas:drawRect(col_border, bx, by, bw, bh)
-  canvas:drawRect(col_bg, bx + pad, by + pad, bw - pad * 2, bh - pad * 2)
+  canvas:drawRect(col_border, bx, by, main_bw, bh)
+  canvas:drawRect(col_bg, bx + pad, by + pad, main_bw - pad * 2, bh - pad * 2)
 
-  self.white_font:draw(canvas, title_line, bx + 6 * s, by + 4 * s, bw - 12 * s, 0, "center")
-  self.white_font:draw(canvas, sub_line, bx + 6 * s, by + 18 * s, bw - 12 * s, 0, "center")
+  self.white_font:draw(canvas, title_line, bx + 6 * s, by + 4 * s, main_bw - 12 * s, 0, "center")
+  self.white_font:draw(canvas, sub_line, bx + 6 * s, by + 18 * s, main_bw - 12 * s, 0, "center")
+
+  if show_rotate then
+    local rx = bx + main_bw + gap
+    local ry = by
+    local hovered = self.cursor_x >= rx and self.cursor_x < rx + rot_btn_w
+        and self.cursor_y >= ry and self.cursor_y < ry + bh
+    local col_btn_bg = hovered and canvas:mapRGB(78, 128, 196) or canvas:mapRGB(56, 86, 134)
+    local col_btn_bdr = canvas:mapRGB(146, 190, 245)
+    canvas:drawRect(col_btn_bdr, rx, ry, rot_btn_w, bh)
+    canvas:drawRect(col_btn_bg, rx + pad, ry + pad, rot_btn_w - pad * 2, bh - pad * 2)
+    self.white_font:draw(canvas, "Rotate (R)", rx + 4 * s, ry + 11 * s, rot_btn_w - 8 * s, 0, "center")
+    self.rotate_btn_rect = { x = rx, y = ry, w = rot_btn_w, h = bh }
+  else
+    self.rotate_btn_rect = nil
+  end
 
   -- Compact cursor badge near mouse pointer
   if badge_text then
@@ -387,6 +451,7 @@ end
 function UIRoomBlueprintOverlay:close()
   if self.closed then return end
   self:clearPreview()
+  self.rotate_btn_rect = nil
   if self.ui then
     self.ui:setWorldHitTest(true)
     if self.ui.default_cursor then

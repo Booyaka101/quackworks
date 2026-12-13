@@ -43,30 +43,53 @@ local function findUrgentRepairIndex(hospital, handyman, allow_cross_parcel)
   local best_score = 2^30
 
   for i, task in ipairs(subTable) do
-    if M.isUrgentRepairTask(task) then
+    local obj = task and task.object
+    local obj_room = obj and obj.getRoom and obj:getRoom() or nil
+    local obj_alive = obj and obj.tile_x and obj.tile_y and (not obj_room or not obj_room.crashed)
+    if obj_alive and M.isUrgentRepairTask(task) then
       if not task.parcelId and task.tile_x and task.tile_y then
         task.parcelId = world.map.th:getCellFlags(task.tile_x, task.tile_y).parcelId
       end
 
+      local call_assigned = task.call and task.call.assigned or nil
+      local is_unassigned = (not task.assignedHandyman) and (not call_assigned) and (not obj.repairing)
       local same_parcel = (parcel_nr == 0) or (task.parcelId == parcel_nr)
-      local parcel_ok = same_parcel or (allow_cross_parcel and not task.assignedHandyman)
+      -- Cross-parcel emergency rescue ONLY takes completely unassigned smoking machines
+      local parcel_ok = same_parcel or (allow_cross_parcel and is_unassigned)
 
       if parcel_ok and task.tile_x and task.tile_y then
         local dist = world:getPathDistance(task.tile_x, task.tile_y, handyman.tile_x, handyman.tile_y)
         if dist ~= false then
           local can_take = true
-          if task.assignedHandyman and task.assignedHandyman ~= handyman then
-            local other = task.assignedHandyman
-            if other.fired or not other.hospital then
-              other:unassignTask()
+          local other = task.assignedHandyman or call_assigned or obj.repairing
+          if other and other ~= handyman then
+            if allow_cross_parcel and not same_parcel then
+              -- Never steal an already-assigned task across parcels
+              can_take = false
+            elseif other.fired or other.dead or not other.hospital then
+              if other.unassignTask then
+                other:unassignTask()
+              end
             else
               local target_room = world:getRoom(task.tile_x, task.tile_y)
               if other:getRoom() == target_room then
                 can_take = false
-              else
+              elseif other.tile_x and other.tile_y then
                 local other_dist = world:getPathDistance(task.tile_x, task.tile_y, other.tile_x, other.tile_y)
-                if other_dist ~= false and (dist + 5 > other_dist) then
+                if other_dist == false or other_dist <= 6 then
+                  -- Avoid oscillation when assigned handyman is already close or unreachable check fails
                   can_take = false
+                else
+                  local my_mult = 1
+                  if handyman.profile and handyman.profile.is_consultant then my_mult = 0.5
+                  elseif handyman.profile and handyman.profile.is_junior then my_mult = 2 end
+                  local other_mult = 1
+                  if other.profile and other.profile.is_consultant then other_mult = 0.5
+                  elseif other.profile and other.profile.is_junior then other_mult = 2 end
+                  -- Require a clear >= 6 tile advantage to prevent task-stealing ping-pong
+                  if (dist * my_mult) + 6 > (other_dist * other_mult) then
+                    can_take = false
+                  end
                 end
               end
             end
@@ -75,8 +98,8 @@ local function findUrgentRepairIndex(hospital, handyman, allow_cross_parcel)
           if can_take then
             -- Strongly favor same-parcel and lower remaining uses
             local rem = 4
-            if task.object and task.object.getRemainingUses then
-              rem = math.max(0, task.object:getRemainingUses())
+            if obj.getRemainingUses then
+              rem = math.max(0, obj:getRemainingUses())
             end
             local score = dist + rem * 4 + (same_parcel and 0 or 500)
             if score < best_score then
@@ -142,6 +165,8 @@ end
 function M.installHooks()
   local Handyman = rawget(_G, "Handyman")
   local Hospital = rawget(_G, "Hospital")
+  local UIStaff = rawget(_G, "UIStaff")
+  local Staff = rawget(_G, "Staff")
 
   if Handyman then
     -- Prioritize urgent machine repairs (<30% strength) ahead of watering plants / litter
@@ -155,6 +180,40 @@ function M.installHooks()
         end
       end
       return orig(self)
+    end, state.MOD_ID)
+
+    -- Clean up saved zone if a handyman dies
+    ModLoader.wrapMethod(Handyman, "die", function(orig, self)
+      local hosp = self.hospital
+      local res = orig(self)
+      if hosp then
+        state.removeHandymanZone(hosp, self)
+      end
+      return res
+    end, state.MOD_ID)
+  end
+
+  if Staff and Handyman then
+    -- Clean up saved zone if a handyman is fired
+    ModLoader.wrapMethod(Staff, "fire", function(orig, self)
+      local hosp = self.hospital
+      local is_hm = class.is(self, Handyman)
+      local res = orig(self)
+      if is_hm and hosp then
+        state.removeHandymanZone(hosp, self)
+      end
+      return res
+    end, state.MOD_ID)
+  end
+
+  if UIStaff and Handyman then
+    -- Keep ModData in sync if the player changes a handyman's parcel in vanilla UIStaff
+    ModLoader.wrapMethod(UIStaff, "changeParcel", function(orig, self)
+      local res = orig(self)
+      if self.staff and class.is(self.staff, Handyman) and self.staff.hospital then
+        state.setHandymanZone(self.staff.hospital, self.staff, self.staff.parcelNr or 0)
+      end
+      return res
     end, state.MOD_ID)
   end
 

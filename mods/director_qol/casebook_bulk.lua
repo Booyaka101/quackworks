@@ -66,28 +66,32 @@ function M.resetAllPrices(hospital)
   return changed, total
 end
 
--- Sets each discovered disease to the highest price that avoids CorsixTH's over-priced
--- reputation penalty (matching Patient:getPriceDistortion & Hospital:computePriceLevelImpact).
+-- Sets each discovered disease to the highest price guaranteed to avoid CorsixTH's over-priced
+-- reputation penalty even for unhappy patients (happiness = 0.0 floor).
+-- Matches Patient:getPriceDistortion & Hospital:computePriceLevelImpact exactly.
 function M.setFairMaxPrices(hospital)
   if not hospital or not hospital.disease_casebook then
     return 0, 0
   end
   local over_thresh = hospital.over_priced_threshold or 0.3
   local hosp_rep = hospital.reputation or 500
+  local rep_min = hospital.reputation_min or 0
+  local rep_max = hospital.reputation_max or 1000
   local changed = 0
   local total = 0
   for _, entry in pairs(hospital.disease_casebook) do
     if entry.discovered then
       total = total + 1
       local rep = entry.reputation or hosp_rep
+      if rep < rep_min then rep = rep_min elseif rep > rep_max then rep = rep_max end
       local eff = entry.cure_effectiveness or 100
-      -- Conservative patient happiness baseline (0.50) + small 0.03 margin below over_priced_threshold
-      local expected_level = 0.1 * 0.50 + 0.6 * (rep / 1000) + 0.3 * (eff / 100)
-      local target_level = expected_level + over_thresh - 0.03
+      -- Worst-case patient happiness = 0.0 ensures price_distortion < over_priced_threshold for ALL patients
+      local expected_min = 0.6 * (rep / 1000) + 0.3 * (eff / 100)
+      local target_level = expected_min + over_thresh - 0.01
       -- Invert price_level = ((price - 0.5) / 3) * 2  =>  price = 0.5 + price_level * 1.5
       local raw_price = 0.5 + target_level * 1.5
-      -- Snap down to clean 5% steps
-      local snapped = math.floor(raw_price * 20) / 20
+      -- Floor to exact 1% step so we never round up above the safe ceiling
+      local snapped = math.floor(raw_price * 100) / 100
       local new_p = clampPrice(snapped)
       local old_p = entry.price or 1.0
       if math.abs(new_p - old_p) >= 0.001 then
@@ -108,16 +112,20 @@ function M.getCasebookPriceStats(hospital)
   local over_count = 0
   local over_thresh = hospital.over_priced_threshold or 0.3
   local hosp_rep = hospital.reputation or 500
+  local rep_min = hospital.reputation_min or 0
+  local rep_max = hospital.reputation_max or 1000
   for _, entry in pairs(hospital.disease_casebook) do
     if entry.discovered then
       count = count + 1
       local p = entry.price or 1.0
       sum = sum + p
       local rep = entry.reputation or hosp_rep
+      if rep < rep_min then rep = rep_min elseif rep > rep_max then rep = rep_max end
       local eff = entry.cure_effectiveness or 100
-      local expected_level = 0.1 * 0.50 + 0.6 * (rep / 1000) + 0.3 * (eff / 100)
+      -- Evaluate against worst-case patient happiness = 0.0 so "reputation-safe" is strict
+      local expected_min = 0.6 * (rep / 1000) + 0.3 * (eff / 100)
       local price_level = ((p - 0.5) / 3) * 2
-      if (price_level - expected_level) > over_thresh then
+      if (price_level - expected_min) > over_thresh then
         over_count = over_count + 1
       end
     end
@@ -183,7 +191,7 @@ end
 
 function UIDirectorCasebookBar:refreshSummary()
   local count, avg_pct, over_count = M.getCasebookPriceStats(self.hospital)
-  self.summary_panel:setLabel(string.format("%d entries - Avg: %d%%", count, avg_pct))
+  self.summary_panel:setLabel(string.format("%s - Avg: %d%%", state.plural(count, "entry", "entries"), avg_pct))
   if over_count > 0 then
     self.warn_panel:setLabel(string.format("Warning: %d may hurt rep", over_count))
     self.warn_panel:setColour(col_btn_warn)
@@ -198,6 +206,9 @@ function UIDirectorCasebookBar:notifyCasebookUpdated(changed)
   local cb = UICasebook and self.ui:getWindow(UICasebook) or self.casebook_window
   if cb and not cb.closed then
     cb.percentage_counter = 50
+    if self.ui and self.ui.updateTooltip then
+      self.ui:updateTooltip()
+    end
   end
   if changed == 0 then
     self.ui:playSound("Wrong2.wav")
@@ -227,11 +238,31 @@ end
 
 function UIDirectorCasebookBar:onTick()
   local UICasebook = rawget(_G, "UICasebook")
-  if not UICasebook or not self.ui:getWindow(UICasebook) then
+  local active_cb = UICasebook and self.ui and self.ui:getWindow(UICasebook) or nil
+  if not active_cb or active_cb.closed or (self.casebook_window and active_cb ~= self.casebook_window) then
     self:close()
     return
   end
   return UIResizable.onTick(self)
+end
+
+local function closeBarsForCasebook(ui, casebook_window)
+  if not ui then
+    return
+  end
+  local bars = ui.getWindows and ui:getWindows(UIDirectorCasebookBar) or nil
+  if bars then
+    for _, bar in ipairs(bars) do
+      if not bar.closed and (not casebook_window or bar.casebook_window == casebook_window) then
+        bar:close()
+      end
+    end
+  else
+    local bar = ui:getWindow(UIDirectorCasebookBar)
+    if bar and not bar.closed and (not casebook_window or bar.casebook_window == casebook_window) then
+      bar:close()
+    end
+  end
 end
 
 local function openBarForCasebook(ui, casebook_window)
@@ -261,20 +292,41 @@ function M.installHooks()
   if UI then
     ModLoader.wrapMethod(UI, "addWindow", function(orig, self, window)
       orig(self, window)
-      if window and not window.closed and class.is(window, UICasebook) then
-        openBarForCasebook(self, window)
+      if window and not window.closed then
+        if class.is(window, UICasebook) then
+          openBarForCasebook(self, window)
+        elseif window.modal_class == "fullscreen" then
+          -- Any other fullscreen dialog replaces UICasebook; ensure no orphaned bar remains
+          local active_cb = self:getWindow(UICasebook)
+          if not active_cb or active_cb.closed then
+            closeBarsForCasebook(self, nil)
+          end
+        end
       end
+    end, state.MOD_ID)
+
+    ModLoader.wrapMethod(UI, "removeWindow", function(orig, self, closing_window)
+      local res = orig(self, closing_window)
+      if closing_window and class.is(closing_window, UICasebook) then
+        closeBarsForCasebook(self, closing_window)
+      end
+      return res
     end, state.MOD_ID)
   end
 
   ModLoader.wrapMethod(UICasebook, "close", function(orig, self)
     if self.ui then
-      local bar = self.ui:getWindow(UIDirectorCasebookBar)
-      if bar and bar.casebook_window == self then
-        bar:close()
-      end
+      closeBarsForCasebook(self.ui, self)
     end
     return orig(self)
+  end, state.MOD_ID)
+
+  -- Ensure no orphaned bulk bar ever survives leaving a level
+  ModLoader.on("world_exited", function(_, app)
+    local ui = app and app.ui or (TheApp and TheApp.ui)
+    if ui then
+      closeBarsForCasebook(ui, nil)
+    end
   end, state.MOD_ID)
 
   -- Re-dock the transient bulk bar if player saved while Drug Casebook was open

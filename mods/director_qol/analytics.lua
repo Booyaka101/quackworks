@@ -3,6 +3,7 @@
 
 local state = ModLoader.requireModFile("director_qol", "state.lua")
 local unwrapStr = state.unwrapStr
+local plural = state.plural
 
 local M = {}
 
@@ -244,7 +245,7 @@ function M.getBottlenecksAndAlerts(hospital)
                 category = "Staff",
                 sort_weight = 1500 + waiting * 15,
                 title = rname .. " - Needs " .. table.concat(missing_parts, ", "),
-                detail = waiting > 0 and (tostring(waiting) .. " patient(s) waiting") or "Unstaffed room",
+                detail = waiting > 0 and (plural(waiting, "patient") .. " waiting") or "Unstaffed room",
                 target_type = "room",
                 target = room,
               }
@@ -340,13 +341,20 @@ function M.getVipAuditBreakdown(hospital, last_vip_report)
 
   -- 1. Litter & Vomit (vip.lua:259)
   local litter_count, vomit_count = countHospitalLitter(hospital)
-  local litter_ok = litter_count <= 10
+  local eval_litter = litter_count
+  local litter_val = string.format("%d total (%d vomit), max 10", litter_count, vomit_count)
+  if active_vip then
+    local seen = (active_vip.num_vomit_noninducing or 0) + (active_vip.num_vomit_inducing or 0)
+    eval_litter = seen
+    litter_val = string.format("VIP saw %d (%d total), max 10", seen, litter_count)
+  end
+  local litter_ok = eval_litter <= 10
   local litter_delta = litter_ok and -1 or 1
   est_delta = est_delta + litter_delta
   checks[#checks + 1] = {
     name = "Litter & Vomit",
     status = litter_ok and "PASS" or "FAIL",
-    value = tostring(litter_count) .. " total (" .. tostring(vomit_count) .. " vomit), max 10",
+    value = litter_val,
     impact = litter_delta,
   }
 
@@ -383,22 +391,36 @@ function M.getVipAuditBreakdown(hospital, last_vip_report)
     impact = staff_delta,
   }
 
+  -- Patient group is skipped in vip.lua:291 when patients_this_visit == 0
+  local cur_patients = hospital.patients and #hospital.patients or 0
+  local visitors = hospital.num_visitors or 0
+  local has_patients = (cur_patients > 0) or (visitors > 0)
+
   -- 3. Patient Health (vip.lua:293-298)
-  local avg_health = hospital:getAveragePatientAttribute("health", 0.19)
-  local health_ok = avg_health >= 0.20
-  local health_delta = health_ok and -1 or 1
+  local health_status, health_val, health_delta
+  if not has_patients then
+    health_status, health_val, health_delta = "OK", "No patients yet", 0
+  else
+    local avg_health = hospital:getAveragePatientAttribute("health", 0.19)
+    local health_ok = avg_health >= 0.20
+    health_status = health_ok and "PASS" or "FAIL"
+    health_delta = health_ok and -1 or 1
+    health_val = string.format("Avg %d%% (target 20%%+)", math.floor(avg_health * 100 + 0.5))
+  end
   est_delta = est_delta + health_delta
   checks[#checks + 1] = {
     name = "Patient Health",
-    status = health_ok and "PASS" or "FAIL",
-    value = string.format("Avg %d%% (target 20%%+)", math.floor(avg_health * 100 + 0.5)),
+    status = health_status,
+    value = health_val,
     impact = health_delta,
   }
 
   -- 4. Warmth & Comfort (vip.lua:301-310)
-  local avg_warmth = hospital:getAveragePatientAttribute("warmth", nil)
+  local avg_warmth = has_patients and hospital:getAveragePatientAttribute("warmth", nil) or nil
   local warmth_status, warmth_val, warmth_delta
-  if not avg_warmth then
+  if not has_patients then
+    warmth_status, warmth_val, warmth_delta = "OK", "No patients yet", 0
+  elseif not avg_warmth then
     warmth_status = "OK"
     warmth_val = "Too few patients (under 4)"
     warmth_delta = 0
@@ -424,9 +446,11 @@ function M.getVipAuditBreakdown(hospital, last_vip_report)
   }
 
   -- 5. Patient Happiness (vip.lua:313-323)
-  local avg_happy = hospital:getAveragePatientAttribute("happiness", nil)
+  local avg_happy = has_patients and hospital:getAveragePatientAttribute("happiness", nil) or nil
   local happy_status, happy_val, happy_delta
-  if not avg_happy then
+  if not has_patients then
+    happy_status, happy_val, happy_delta = "OK", "No patients yet", 0
+  elseif not avg_happy then
     happy_status = "OK"
     happy_val = "Too few patients (under 4)"
     happy_delta = 0
@@ -456,48 +480,54 @@ function M.getVipAuditBreakdown(hospital, last_vip_report)
   -- 6. Cure Rate & Deaths (vip.lua:326-353)
   local cured = hospital.num_cured or 0
   local deaths = hospital.num_deaths or 0
-  local visitors = hospital.num_visitors or 0
   local cure_pct = hospital.percentage_cured or 0
-  local cure_status, cure_delta
+  local cure_status, cure_delta, cure_val
   if visitors == 0 then
     cure_status, cure_delta = "OK", 0
-  elseif cured == 0 then
-    cure_status, cure_delta = "FAIL", 3
+    cure_val = "No visitors yet"
   else
-    local ratio = visitors / cured
-    if ratio < 2 then
-      cure_status, cure_delta = "PASS", -1
-    elseif ratio < 3 then
-      cure_status, cure_delta = "OK", 0
-    elseif ratio < 4 then
-      cure_status, cure_delta = "WARN", 1
+    if cured == 0 then
+      cure_status, cure_delta = "FAIL", 3
     else
-      cure_status, cure_delta = "FAIL", 2
+      local ratio = visitors / cured
+      if ratio < 2 then
+        cure_status, cure_delta = "PASS", -1
+      elseif ratio < 3 then
+        cure_status, cure_delta = "OK", 0
+      elseif ratio < 4 then
+        cure_status, cure_delta = "WARN", 1
+      else
+        cure_status, cure_delta = "FAIL", 2
+      end
     end
+    cure_val = string.format("%d%% cured (%d), %s", cure_pct, cured, plural(deaths, "death"))
   end
   est_delta = est_delta + cure_delta
   checks[#checks + 1] = {
     name = "Cure Rate & Deaths",
     status = cure_status,
-    value = string.format("%d%% cured (%d), %d deaths", cure_pct, cured, deaths),
+    value = cure_val,
     impact = cure_delta,
   }
 
   -- 7. Bench Seating Ratio (vip.lua:356-363)
   local sitting, standing = hospital:countSittingStanding()
-  local seat_status, seat_delta
+  local seat_status, seat_delta, seat_val
   if sitting + standing == 0 then
     seat_status, seat_delta = "OK", 0
+    seat_val = "No waiting patients"
   elseif sitting >= standing or standing == 0 then
     seat_status, seat_delta = "PASS", -1
+    seat_val = string.format("%d sitting, %d standing", sitting, standing)
   else
     seat_status, seat_delta = "WARN", 1
+    seat_val = string.format("%d sitting, %d standing", sitting, standing)
   end
   est_delta = est_delta + seat_delta
   checks[#checks + 1] = {
     name = "Seating Ratio",
     status = seat_status,
-    value = string.format("%d sitting, %d standing", sitting, standing),
+    value = seat_val,
     impact = seat_delta,
   }
 
@@ -525,7 +555,9 @@ function M.getVipAuditBreakdown(hospital, last_vip_report)
   end
 
   local q_status, q_delta
-  if max_queue <= 3 then
+  if not has_patients then
+    q_status, q_delta = "OK", 0
+  elseif max_queue <= 3 then
     q_status, q_delta = "PASS", -1
   elseif max_queue <= 6 then
     q_status, q_delta = "OK", 0
@@ -558,7 +590,7 @@ function M.getVipAuditBreakdown(hospital, last_vip_report)
     doc_val = string.format("%d of %d Juniors (over 50%%)", num_juniors, num_docs)
   else
     doc_status, doc_delta = "OK", 0
-    doc_val = string.format("%d Cons, %d Jun of %d Docs", num_cons, num_juniors, num_docs)
+    doc_val = string.format("%d Cons, %d Jun of %s", num_cons, num_juniors, plural(num_docs, "Doc"))
   end
   est_delta = est_delta + doc_delta
   checks[#checks + 1] = {
@@ -576,14 +608,16 @@ function M.getVipAuditBreakdown(hospital, last_vip_report)
   else
     local avg_eval = active_rooms > 0 and (total_room_eval / active_rooms) or 0
     local decor_delta = 0
-    if avg_eval < 1.5 then
-      decor_delta = 3
-    elseif avg_eval < 2.0 then
-      decor_delta = 1
-    elseif avg_eval < 3.0 then
-      decor_delta = 0
-    else
-      decor_delta = -1
+    if active_rooms > 0 then
+      if avg_eval < 1.5 then
+        decor_delta = 3
+      elseif avg_eval < 2.0 then
+        decor_delta = 1
+      elseif avg_eval < 3.0 then
+        decor_delta = 0
+      else
+        decor_delta = -1
+      end
     end
     room_delta = (count_rooms < 3 and 1 or 0) + decor_delta
     if room_delta <= -1 then
@@ -595,7 +629,7 @@ function M.getVipAuditBreakdown(hospital, last_vip_report)
     else
       room_status = "FAIL"
     end
-    room_val = string.format("Decor %.1f (%d rms), Rep %d", avg_eval, count_rooms, hospital.reputation or 0)
+    room_val = string.format("Decor %.1f (%s), Rep %d", avg_eval, plural(count_rooms, "rm"), hospital.reputation or 0)
   end
   est_delta = est_delta + room_delta
   checks[#checks + 1] = {

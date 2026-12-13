@@ -1,4 +1,4 @@
--- Room Blueprints & Relocator: Core capture, validation, build, and relocation engine
+-- Room Blueprints & Relocator: Core capture, 90-degree rotation, validation, build, and relocation engine
 -- Targets CorsixTH v0.70.3 (Lua 5.5). Strictly local; no undeclared globals.
 
 local M = {}
@@ -8,8 +8,33 @@ if not ok_th then
   TH = nil
 end
 
+local WALL_CW = {
+  north = "east",
+  east = "south",
+  south = "west",
+  west = "north",
+}
+
+local DIR_CW = {
+  north = "east",
+  east = "south",
+  south = "west",
+  west = "north",
+}
+
+local DIR_OPP = {
+  north = "south",
+  south = "north",
+  east = "west",
+  west = "east",
+}
+
 -- Unwrap CorsixTH v0.70.3 TH.stringProxy userdata into a plain Lua string.
 function M.unwrapString(val, fallback)
+  local loader = rawget(_G, "ModLoader")
+  if loader and loader.unwrapString then
+    return loader.unwrapString(val, fallback)
+  end
   if val == nil then
     return fallback or ""
   end
@@ -57,6 +82,24 @@ local function getObjectFootprintSize(obj_def)
     return #orient.footprint
   end
   return 0
+end
+
+local function getFootprintBounds(obj_def, direction)
+  local orient = obj_def and obj_def.orientations and obj_def.orientations[direction]
+  local fp = orient and orient.footprint
+  if not fp or #fp == 0 then
+    return 0, 0, 0, 0
+  end
+  local min_x, max_x = fp[1][1], fp[1][1]
+  local min_y, max_y = fp[1][2], fp[1][2]
+  for i = 2, #fp do
+    local px, py = fp[i][1], fp[i][2]
+    if px < min_x then min_x = px end
+    if px > max_x then max_x = px end
+    if py < min_y then min_y = py end
+    if py > max_y then max_y = py end
+  end
+  return min_x, max_x, min_y, max_y
 end
 
 local function isRoomValidForBlueprint(room)
@@ -117,6 +160,250 @@ function M.getDoorGeometry(bp, tx, ty)
     step_y = step_y,
     wall = wall,
   }
+end
+
+-- Rotate a blueprint 90 degrees clockwise once, preserving exact multi-tile object bounding boxes.
+-- Coordinates map (x, y) in W x H -> (H - 1 - y, x) in H x W.
+local function rotateBlueprintOnce90CW(bp)
+  local W, H = bp.width, bp.height
+  local new_W, new_H = H, W
+
+  -- Rotate door (single or swing)
+  local old_d = bp.door
+  local new_wall = WALL_CW[old_d.wall] or "north"
+  local new_ddx = H - 1 - old_d.dy
+  local new_ddy = old_d.dx
+
+  if bp.swing_doors then
+    -- Clamp swing-door center to CorsixTH's legal non-corner span (edit_room.lua:830-867)
+    if new_wall == "north" then
+      local min_c = math.min(3, math.max(1, new_W - 2))
+      local max_c = math.max(min_c, new_W - 2)
+      if new_ddx < min_c then new_ddx = min_c end
+      if new_ddx > max_c then new_ddx = max_c end
+      new_ddy = 0
+    elseif new_wall == "south" then
+      local min_c = math.min(2, math.max(1, new_W - 2))
+      local max_c = math.max(min_c, new_W - 2)
+      if new_ddx < min_c then new_ddx = min_c end
+      if new_ddx > max_c then new_ddx = max_c end
+      new_ddy = new_H - 1
+    elseif new_wall == "west" then
+      local min_c = math.min(2, math.max(1, new_H - 2))
+      local max_c = math.max(min_c, new_H - 2)
+      if new_ddy < min_c then new_ddy = min_c end
+      if new_ddy > max_c then new_ddy = max_c end
+      new_ddx = 0
+    else -- "east"
+      local min_c = math.min(2, math.max(1, new_H - 2))
+      local max_c = math.max(min_c, new_H - 2)
+      if new_ddy < min_c then new_ddy = min_c end
+      if new_ddy > max_c then new_ddy = max_c end
+      new_ddx = new_W - 1
+    end
+  else
+    -- Keep single door off corner tiles
+    if new_wall == "north" or new_wall == "south" then
+      if new_ddx < 1 then new_ddx = 1 end
+      if new_ddx > new_W - 2 then new_ddx = new_W - 2 end
+      new_ddy = (new_wall == "north") and 0 or (new_H - 1)
+    else
+      if new_ddy < 1 then new_ddy = 1 end
+      if new_ddy > new_H - 2 then new_ddy = new_H - 2 end
+      new_ddx = (new_wall == "west") and 0 or (new_W - 1)
+    end
+  end
+
+  -- Rotate windows (skip any window that would collide with the rotated door span)
+  local new_windows = {}
+  for _, win in ipairs(bp.windows or {}) do
+    local w_wall = WALL_CW[win.wall] or win.wall
+    local w_dx = H - 1 - win.dy
+    local w_dy = win.dx
+    local hits_door = false
+    if w_wall == new_wall then
+      if bp.swing_doors then
+        if w_wall == "north" or w_wall == "south" then
+          hits_door = math.abs(w_dx - new_ddx) <= 1
+        else
+          hits_door = math.abs(w_dy - new_ddy) <= 1
+        end
+      else
+        hits_door = (w_dx == new_ddx and w_dy == new_ddy)
+      end
+    end
+    if not hits_door then
+      new_windows[#new_windows + 1] = { dx = w_dx, dy = w_dy, wall = w_wall }
+    end
+  end
+
+  -- Rotate interior objects using real CorsixTH footprint bounding boxes
+  local new_objects = {}
+  for i, item in ipairs(bp.objects or {}) do
+    local obj_def = TheApp.objects and TheApp.objects[item.id]
+    local old_dir = item.direction
+    local fp_min_x, fp_max_x, fp_min_y, fp_max_y = getFootprintBounds(obj_def, old_dir)
+
+    -- Current bounding box in blueprint coordinates
+    local cur_min_x = item.dx + fp_min_x
+    local cur_max_x = item.dx + fp_max_x
+    local cur_min_y = item.dy + fp_min_y
+    local cur_max_y = item.dy + fp_max_y
+
+    -- Exact 90-degree CW rotated bounding box in new_W x new_H
+    local rot_min_x = H - 1 - cur_max_y
+    local rot_min_y = cur_min_x
+
+    -- Pick the best available rotated orientation on this object type
+    local new_dir = old_dir
+    if obj_def and obj_def.orientations then
+      local wanted = DIR_CW[old_dir]
+      if wanted and obj_def.orientations[wanted] then
+        new_dir = wanted
+      elseif wanted and obj_def.orientations[DIR_OPP[wanted]] then
+        -- 2-way north/east objects swap cleanly between north and east (swapping W <-> H)
+        new_dir = DIR_OPP[wanted]
+      end
+    end
+
+    -- Align new orientation's footprint bbox exactly onto the rotated bbox
+    local nfp_min_x, _, nfp_min_y, _ = getFootprintBounds(obj_def, new_dir)
+    local new_dx = rot_min_x - nfp_min_x
+    local new_dy = rot_min_y - nfp_min_y
+
+    new_objects[i] = {
+      id = item.id,
+      dx = new_dx,
+      dy = new_dy,
+      direction = new_dir,
+    }
+  end
+
+  return {
+    name = bp.name,
+    room_id = bp.room_id,
+    room_name = bp.room_name,
+    width = new_W,
+    height = new_H,
+    swing_doors = bp.swing_doors and true or false,
+    door = {
+      dx = new_ddx,
+      dy = new_ddy,
+      wall = new_wall,
+    },
+    windows = new_windows,
+    objects = new_objects,
+    estimated_cost = bp.estimated_cost or 0,
+  }
+end
+
+-- Rotate blueprint by `steps` * 90 degrees clockwise (steps in 0..3).
+-- Always returns a fresh blueprint without mutating the input.
+function M.rotateBlueprint(bp, steps)
+  if not bp then return nil end
+  local n = ((steps or 0) % 4 + 4) % 4
+  if n == 0 then
+    local windows = {}
+    for i, w in ipairs(bp.windows or {}) do
+      windows[i] = { dx = w.dx, dy = w.dy, wall = w.wall }
+    end
+    local objects = {}
+    for i, o in ipairs(bp.objects or {}) do
+      objects[i] = { id = o.id, dx = o.dx, dy = o.dy, direction = o.direction }
+    end
+    return {
+      name = bp.name,
+      room_id = bp.room_id,
+      room_name = bp.room_name,
+      width = bp.width,
+      height = bp.height,
+      swing_doors = bp.swing_doors and true or false,
+      door = { dx = bp.door.dx, dy = bp.door.dy, wall = bp.door.wall },
+      windows = windows,
+      objects = objects,
+      estimated_cost = bp.estimated_cost or 0,
+    }
+  end
+
+  local cur = bp
+  for _ = 1, n do
+    cur = rotateBlueprintOnce90CW(cur)
+  end
+  return cur
+end
+
+-- Validate that a (possibly rotated) blueprint's internal objects all fit cleanly within
+-- the room walls, respect locked_to_wall constraints, don't collide, and don't block the door.
+function M.validateBlueprintLayout(bp)
+  if not bp or not bp.width or not bp.height or not bp.door then
+    return false, "Invalid blueprint data"
+  end
+  local w, h = bp.width, bp.height
+  local d = bp.door
+
+  -- Collect interior tiles directly inside the door (must stay clear of solid objects)
+  local door_interior = {}
+  local function tileKey(x, y)
+    return y * 256 + x
+  end
+  if bp.swing_doors then
+    local sx = (d.wall == "north" or d.wall == "south") and 1 or 0
+    local sy = (d.wall == "west" or d.wall == "east") and 1 or 0
+    for off = -1, 1 do
+      door_interior[tileKey(d.dx + sx * off, d.dy + sy * off)] = true
+    end
+  else
+    door_interior[tileKey(d.dx, d.dy)] = true
+  end
+
+  local occupied_solid = {}
+
+  for _, item in ipairs(bp.objects or {}) do
+    local obj_def = TheApp.objects and TheApp.objects[item.id]
+    if not obj_def or not obj_def.orientations or not obj_def.orientations[item.direction] then
+      return false, "Invalid object orientation: " .. tostring(item.id)
+    end
+
+    local orient = obj_def.orientations[item.direction]
+    local fp = orient.footprint or {}
+    local min_x, max_x, min_y, max_y = getFootprintBounds(obj_def, item.direction)
+
+    -- Check locked_to_wall objects (e.g. op_sink1, x_ray_viewer only mount on North or West walls)
+    if obj_def.locked_to_wall then
+      local on_north = (obj_def.locked_to_wall.north == item.direction) and (item.dy + min_y == 0)
+      local on_west = (obj_def.locked_to_wall.west == item.direction) and (item.dx + min_x == 0)
+      if not on_north and not on_west then
+        return false, "Wall-mounted item needs North or West wall (press R)"
+      end
+    end
+
+    -- Check every tile in footprint lies inside the room
+    for _, pt in ipairs(fp) do
+      local gx = item.dx + pt[1]
+      local gy = item.dy + pt[2]
+      if gx < 0 or gy < 0 or gx >= w or gy >= h then
+        if not pt.optional then
+          return false, "Rotated item overflows room bounds (press R)"
+        end
+      else
+        if not pt.only_passable and not pt.only_side then
+          local k = tileKey(gx, gy)
+          if door_interior[k] then
+            return false, "Rotated item blocks room door (press R)"
+          end
+          if occupied_solid[k] then
+            return false, "Rotated items overlap inside room (press R)"
+          end
+          occupied_solid[k] = true
+        end
+      end
+    end
+
+    local _ = max_x
+    local _2 = max_y
+  end
+
+  return true, nil
 end
 
 -- Capture an existing built room into a serializable blueprint table.
@@ -331,7 +618,6 @@ function M.computeCost(bp, hospital, world)
     local cfg_rooms = world.map and world.map.level_config and world.map.level_config.rooms
     if cfg_rooms and room_info.level_config_id and cfg_rooms[room_info.level_config_id] then
       shell_cost = cfg_rooms[room_info.level_config_id].Cost or 0
-      -- cfg_rooms.Cost excludes objects_needed, so skip subtracting below
       local objects_cost = 0
       for _, item in ipairs(bp.objects or {}) do
         if TheApp.objects[item.id] then
@@ -452,15 +738,58 @@ local function isTileFreeOfOtherObjects(x, y, world, ignore_room)
   return true
 end
 
--- Helper: returns true if (x, y) is one of ignore_room's door walkable tiles.
+-- Helper: returns true if an object belongs exclusively to ignore_room (including doors/slaves).
+local function isObjectOwnedByRoom(o, room)
+  if not o or not room then return false end
+  if o == room.door or o == room.door2 then return true end
+  if room.door and o == room.door.slave then return true end
+  if room.door2 and o == room.door2.slave then return true end
+  if room.objects and room.objects[o] then return true end
+  if o.master then
+    if o.master == room.door or o.master == room.door2 then return true end
+    if room.objects and room.objects[o.master] then return true end
+  end
+  return false
+end
+
+-- Helper: returns true if (x, y) is one of ignore_room's door or door-walkable tiles.
 local function isIgnoreRoomDoorTile(x, y, ignore_room)
-  if not ignore_room or not ignore_room.door then return false end
-  for _, wt in ipairs(ignore_room.door:getWalkableTiles()) do
-    if wt[1] == x and wt[2] == y then
-      return true
+  if not ignore_room then return false end
+  local doors = { ignore_room.door, ignore_room.door2 }
+  for _, d in ipairs(doors) do
+    if d then
+      if d.tile_x == x and d.tile_y == y then
+        return true
+      end
+      if d.slave and d.slave.tile_x == x and d.slave.tile_y == y then
+        return true
+      end
+      if d.getWalkableTiles then
+        for _, wt in ipairs(d:getWalkableTiles()) do
+          if wt[1] == x and wt[2] == y then
+            return true
+          end
+        end
+      end
     end
   end
   return false
+end
+
+-- Helper: returns true if every non-transient object on (x, y) belongs to ignore_room.
+local function isTileOnlyIgnoreRoomObjects(x, y, world, ignore_room)
+  if not ignore_room then return false end
+  local objs = world:getObjects(x, y)
+  if not objs or #objs == 0 then
+    return isIgnoreRoomDoorTile(x, y, ignore_room)
+  end
+  for _, o in ipairs(objs) do
+    local oid = o.object_type and o.object_type.id
+    if not TRANSIENT_OBJECT_IDS[oid] and not isObjectOwnedByRoom(o, ignore_room) then
+      return false
+    end
+  end
+  return true
 end
 
 -- Helper: returns true if the wall at (wx, wy, layer) belongs exclusively to ignore_room
@@ -561,7 +890,7 @@ end
 
 -- Validate placing blueprint `bp` at top-left tile (tx, ty).
 -- Returns { valid, reason, cost, tile_ok, door_ok, affordable }.
-function M.validatePlacement(bp, tx, ty, world, hospital, ignore_room)
+function M.validatePlacement(bp, tx, ty, world, hospital, ignore_room, rotation_steps)
   local w, h = bp.width, bp.height
   local is_move = ignore_room ~= nil
   local cost = is_move and M.computeMoveFee(bp, hospital, world) or M.computeCost(bp, hospital, world)
@@ -582,15 +911,22 @@ function M.validatePlacement(bp, tx, ty, world, hospital, ignore_room)
     return result
   end
 
+  local layout_ok, layout_err = M.validateBlueprintLayout(bp)
+  if not layout_ok then
+    result.reason = layout_err
+    return result
+  end
+
   local room_info = TheApp.rooms[bp.room_id]
   if w < room_info.minimum_size or h < room_info.minimum_size then
     result.reason = "Room smaller than minimum size"
     return result
   end
 
-  -- Prevent moving a room onto its exact same coordinates
-  if ignore_room and tx == ignore_room.x and ty == ignore_room.y then
-    result.reason = "Select a new location to move room"
+  -- Prevent no-op move onto exact same coordinates at 0 rotation (rotating in-place IS allowed!)
+  local rot_n = ((rotation_steps or 0) % 4 + 4) % 4
+  if ignore_room and tx == ignore_room.x and ty == ignore_room.y and rot_n == 0 then
+    result.reason = "Pick a new spot or press R to rotate"
     return result
   end
 
@@ -620,7 +956,9 @@ function M.validatePlacement(bp, tx, ty, world, hospital, ignore_room)
           ok = false
           tile_reason = "Overlaps existing room"
         elseif flags.roomId == 0 then
-          if flags.thob ~= 0 and flags.thob ~= 62 and flags.thob ~= 64 then
+          local thob = flags.thob or 0
+          local blocked_by_obj = thob ~= 0 and thob ~= 62 and thob ~= 64
+          if blocked_by_obj and not (ignore_room and isTileOnlyIgnoreRoomObjects(x, y, world, ignore_room)) then
             ok = false
             tile_reason = "Blocked by corridor object"
           elseif not flags.buildable then
@@ -808,11 +1146,87 @@ function M.countRoomOccupants(room)
   return count
 end
 
--- Deactivate a room and safely ask all patients and staff inside to leave.
+-- Drop all CallsDispatcher calls & handyman tasks referencing objects inside a room,
+-- releasing any en-route handymen cleanly so they never walk to a demolished room.
+function M.dropRoomObjectCalls(room, world)
+  if not room or not world then return end
+  local dispatcher = world.dispatcher
+  local hosp = room.hospital
+
+  if dispatcher and dispatcher.dropFromQueue then
+    dispatcher:dropFromQueue(room)
+  end
+
+  local seen = {}
+  local function cleanObjectCalls(obj)
+    if not obj or seen[obj] then return end
+    seen[obj] = true
+
+    if dispatcher and dispatcher.dropFromQueue then
+      dispatcher:dropFromQueue(obj)
+    end
+
+    if hosp and obj.tile_x and obj.tile_y and hosp.getIndexOfTask and hosp.removeHandymanTask then
+      if obj.isMachine and obj:isMachine() then
+        local idx = hosp:getIndexOfTask(obj.tile_x, obj.tile_y, "repairing")
+        if idx ~= -1 then
+          hosp:removeHandymanTask(idx, "repairing")
+        end
+        if obj.repairing then
+          obj.repairing = nil
+        end
+      elseif class.is(obj, Plant) then
+        local idx = hosp:getIndexOfTask(obj.tile_x, obj.tile_y, "watering")
+        if idx ~= -1 then
+          hosp:removeHandymanTask(idx, "watering")
+        end
+      end
+    end
+  end
+
+  if room.objects then
+    for obj in pairs(room.objects) do
+      cleanObjectCalls(obj)
+    end
+  end
+  for x = room.x, room.x + room.width - 1 do
+    for y = room.y, room.y + room.height - 1 do
+      local list = world:getObjects(x, y)
+      if list then
+        for _, obj in ipairs(list) do
+          if obj ~= room.door and obj ~= room.door2 then
+            cleanObjectCalls(obj)
+          end
+        end
+      end
+    end
+  end
+end
+
+-- Deactivate a room and safely ask all patients, staff, and handymen inside to leave,
+-- while dropping en-route repair/watering/staff calls so nobody enters during evacuation.
 function M.evacuateRoom(room)
   if not room then return 0 end
   if room.is_active then
     room:deactivate()
+  end
+
+  -- Release en-route handymen & cancel pending repair/watering calls for objects in this room
+  if room.world then
+    M.dropRoomObjectCalls(room, room.world)
+  end
+
+  -- Clear any door reservation so nobody outside waits forever on this door
+  if room.door and room.door.reserved_for then
+    local res = room.door.reserved_for
+    if res.isLeaving and not res:isLeaving() then
+      if class.is(res, Patient) then
+        res:setNextAction(SeekRoomAction(room.room_info.id))
+      else
+        res:setNextAction(MeanderAction())
+      end
+    end
+    room.door.reserved_for = nil
   end
 
   local count = 0
@@ -823,6 +1237,7 @@ function M.evacuateRoom(room)
     end
   end
 
+  local HandymanCls = rawget(_G, "Handyman")
   if room.humanoids then
     for humanoid in pairs(room.humanoids) do
       if not humanoid:isLeaving() then
@@ -830,8 +1245,20 @@ function M.evacuateRoom(room)
           room:makeHumanoidLeave(humanoid)
           humanoid:queueAction(SeekRoomAction(room.room_info.id))
         else
+          if humanoid.on_call and humanoid.setCallCompleted then
+            humanoid:setCallCompleted()
+          end
           humanoid:setNextAction(room:createLeaveAction())
-          humanoid:queueAction(MeanderAction())
+          if HandymanCls and class.is(humanoid, HandymanCls) then
+            local AnswerCallCls = rawget(_G, "AnswerCallAction")
+            if AnswerCallCls then
+              humanoid:queueAction(AnswerCallCls())
+            else
+              humanoid:queueAction(MeanderAction())
+            end
+          else
+            humanoid:queueAction(MeanderAction())
+          end
         end
       end
       count = count + 1
@@ -876,7 +1303,7 @@ local function removeWallLine(x, y, step_x, step_y, n_steps, layer, neigh_x, nei
   end
 end
 
--- Cleanly tear down an evacuated room without leaking entities, tasks, or wall artifacts.
+-- Cleanly tear down an evacuated room without leaking entities, dispatcher calls, tasks, or wall artifacts.
 function M.removeRoomClean(room, world, ui)
   if not room then return end
 
@@ -901,6 +1328,7 @@ function M.removeRoomClean(room, world, ui)
   if room.is_active then
     room:deactivate()
   end
+  M.dropRoomObjectCalls(room, world)
   room.built = false
   if room.door and room.door.queue then
     room.door.queue:rerouteAllPatients(room.room_info.id)
@@ -944,6 +1372,16 @@ function M.removeRoomClean(room, world, ui)
   world:resetSideObjects()
   world:clearCaches()
   world.map.th:updateShadows()
+end
+
+-- Remap staff.last_room from a moved old_room to new_room so resting staff return to the relocated room.
+function M.remapStaffLastRoom(old_room, new_room, hospital)
+  if not old_room or not new_room or not hospital or not hospital.staff then return end
+  for _, staff in ipairs(hospital.staff) do
+    if staff.last_room == old_room then
+      staff.last_room = new_room
+    end
+  end
 end
 
 -- Adjust external window tiles when a new perpendicular wall meets them (mirrors UIEditRoom:finishRoom).
@@ -1081,7 +1519,7 @@ function M.buildRoomFromBlueprint(bp, tx, ty, world, hospital, ui, opts)
     if wx then
       local k = tagKey(wx, wy, wlayer)
       if not tags[k] then
-        -- Only place window if there is no existing wall at this edge
+        -- Only place window if there is no existing wall (preserves external & adjacent walls)
         if map:getCell(wx, wy, wlayer) % 0x100 == 0 then
           tags[k] = "window"
         end
@@ -1239,7 +1677,7 @@ function M.buildRoomFromBlueprint(bp, tx, ty, world, hospital, ui, opts)
   return room, nil
 end
 
--- Summarize blueprint objects as a short human-readable list of lines for UI display.
+-- Summarize blueprint objects as a short human-readable list for UI display.
 function M.summarizeObjects(bp)
   local counts = {}
   local order = {}

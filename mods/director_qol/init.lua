@@ -37,14 +37,37 @@ ModLoader.addMenuAction("Hospital Director Dashboard (F8)", function(ui)
   toggleDashboard(ui)
 end)
 
--- Restore saved handyman parcel zones on level load / save load
-ModLoader.on("game_ui_ready", function(ui, world)
-  if not ui or ui.map_editor or not world then
+-- Fresh level starts should not inherit handyman zones from an earlier playthrough
+ModLoader.on("world_created", function(world)
+  if not world or (world.ui and world.ui.map_editor) then
+    return
+  end
+  local hosp = world:getLocalPlayerHospital()
+  if hosp then
+    state.clearHospitalZones(hosp)
+  end
+end, state.MOD_ID)
+
+-- Restore saved handyman parcel zones on savegame load (respecting native parcelNr)
+ModLoader.on("world_loaded", function(world)
+  if not world or (world.ui and world.ui.map_editor) then
     return
   end
   local hosp = world:getLocalPlayerHospital()
   if hosp then
     state.restoreHandymanZones(hosp)
+  end
+end, state.MOD_ID)
+
+-- Keep ModData handyman zones synced right before saving
+ModLoader.on("save_pre", function(app)
+  local world = app and app.world
+  if not world then
+    return
+  end
+  local hosp = world:getLocalPlayerHospital()
+  if hosp then
+    state.syncHandymanZonesFromHospital(hosp)
   end
 end, state.MOD_ID)
 

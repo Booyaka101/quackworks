@@ -141,7 +141,7 @@ function UIRoomBlueprints:UIRoomBlueprints(ui, controller, initial_tab, status_m
   -- Bottom-left hotkey hint box
   self.hint_panel = self:addBevelPanel(10, 292, 248, 58, COL_PANEL)
       :setLabel({
-        "F6: Toggle Blueprints Library",
+        "F6: Toggle Library - R: Rotate 90 deg",
         "Ctrl+Shift+C: Copy hovered room",
         "Shift+Click: Stamp multiple copies",
       }, self.font, "left")

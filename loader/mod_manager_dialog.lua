@@ -34,7 +34,7 @@ local COL = {
   button_accent = { red = 188, green = 148, blue = 98  },
 }
 
-local WIN_W = 560
+local WIN_W = 580
 local WIN_H = 390
 local NUM_ROWS = 8
 local ROW_H = 28
@@ -120,7 +120,7 @@ function UIModManager:UIModManager(ui, mode)
 
   -- Right column: details inspector
   local det_x = 302
-  local det_w = WIN_W - det_x - 15 -- 243
+  local det_w = WIN_W - det_x - 15 -- 263
 
   self.detail_title = self:addBevelPanel(det_x, 42, det_w, 22, COL.caption)
   self.detail_title:setLabel("No Mod Selected"):setAutoClip(true)
@@ -143,29 +143,29 @@ function UIModManager:UIModManager(ui, mode)
   self.banner_panel:setLabel("", nil, "center"):setAutoClip(true)
   self.banner_panel.lowered = true
 
-  -- Bottom action buttons
+  -- Bottom action buttons (total usable width 550: 15..565)
   local btn_y = 330
   local btn_h = 44
 
-  self.btn_enable_all = self:addBevelPanel(15, btn_y, 118, btn_h, COL.button)
+  self.btn_enable_all = self:addBevelPanel(15, btn_y, 122, btn_h, COL.button)
     :setLabel("Enable All")
-    :makeButton(0, 0, 118, btn_h, nil, self.onEnableAll)
+    :makeButton(0, 0, 122, btn_h, nil, self.onEnableAll)
     :setTooltip("Enable all discovered mods")
 
-  self.btn_disable_all = self:addBevelPanel(141, btn_y, 118, btn_h, COL.button)
+  self.btn_disable_all = self:addBevelPanel(145, btn_y, 122, btn_h, COL.button)
     :setLabel("Disable All")
-    :makeButton(0, 0, 118, btn_h, nil, self.onDisableAll)
+    :makeButton(0, 0, 122, btn_h, nil, self.onDisableAll)
     :setTooltip("Disable all discovered mods")
 
-  self.restart_panel = self:addBevelPanel(267, btn_y, 146, btn_h, COL.button)
+  self.restart_panel = self:addBevelPanel(275, btn_y, 152, btn_h, COL.button)
   self.restart_panel:setLabel("Restart Game")
   self.btn_restart = self.restart_panel
-    :makeButton(0, 0, 146, btn_h, nil, self.onRestartApp)
+    :makeButton(0, 0, 152, btn_h, nil, self.onRestartApp)
     :setTooltip("Restart CorsixTH to apply mod changes")
 
-  self.btn_close = self:addBevelPanel(421, btn_y, 124, btn_h, COL.button)
+  self.btn_close = self:addBevelPanel(435, btn_y, 130, btn_h, COL.button)
     :setLabel("Close")
-    :makeButton(0, 0, 124, btn_h, nil, self.onClose)
+    :makeButton(0, 0, 130, btn_h, nil, self.onClose)
     :setTooltip("Close Mod Manager (Esc or F9)")
 
   self:refreshAll()
@@ -215,16 +215,28 @@ function UIModManager:onDisableAll()
   self:refreshAll()
 end
 
+local function performSafeRestart()
+  if TheApp then
+    if type(TheApp.saveConfig) == "function" then
+      pcall(TheApp.saveConfig, TheApp)
+    end
+    if type(TheApp.saveHotkeys) == "function" then
+      pcall(TheApp.saveHotkeys, TheApp)
+    end
+    TheApp:reset()
+  end
+end
+
 function UIModManager:onRestartApp()
   if self.mode == "menu" then
-    TheApp:reset()
+    performSafeRestart()
   else
     self.ui:addWindow(UIConfirmDialog(
       self.ui,
       true,
       "Restart CorsixTH now to apply mod changes? Any unsaved game progress will be lost.",
       --[[persistable:mod_manager_confirm_restart]] function()
-        TheApp:reset()
+        performSafeRestart()
       end
     ))
   end
@@ -242,20 +254,20 @@ function UIModManager:close()
 end
 
 function UIModManager:onMouseWheel(x, y)
-  if not self.scrollbar or #self.mods <= NUM_ROWS then
-    return false
-  end
   if not self:hitTest(self.cursor_x, self.cursor_y) then
     return false
+  end
+  if y == 0 or not self.scrollbar or #self.mods <= NUM_ROWS then
+    -- Consume wheel over dialog so the hospital map behind does not zoom
+    return true
   end
   local max_start = math.max(1, #self.mods - NUM_ROWS + 1)
   local new_val = math.max(1, math.min(max_start, self.scrollbar.value - y))
   if new_val ~= self.scrollbar.value then
     self.scrollbar:setRange(1, math.max(#self.mods, 1), NUM_ROWS, new_val)
     self:refreshList()
-    return true
   end
-  return false
+  return true
 end
 
 function UIModManager:refreshAll()
@@ -330,7 +342,8 @@ function UIModManager:refreshDetails()
   end
 
   self.detail_title:setLabel(mod.name)
-  self.detail_meta:setLabel("v" .. mod.version .. " - by " .. mod.author .. " (" .. mod.id .. ")", nil, "left")
+  self.detail_meta:setLabel("v" .. mod.version .. " - by " .. mod.author, nil, "left")
+  self.detail_meta:setTooltip("Mod ID: " .. mod.id)
 
   local status_text, status_col
   if mod.enabled ~= mod.initial_enabled then
@@ -364,6 +377,9 @@ function UIModManager:refreshDetails()
       lines[#lines + 1] = "  " .. formatHotkey(hk) .. " - " .. hk.label
     end
   end
+
+  lines[#lines + 1] = ""
+  lines[#lines + 1] = "ID: " .. mod.id
 
   -- Show error details if load or runtime error occurred
   if mod.error then

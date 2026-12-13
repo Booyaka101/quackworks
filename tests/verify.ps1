@@ -8,6 +8,7 @@ param(
     [switch]$SkipLive,
     [switch]$RequireAllMods,
     [switch]$E2E,
+    [switch]$TestUninstall,
     [string]$GameDir = "D:\SteamLibrary\steamapps\common\Theme Hospital\DOSBOX",
     [string]$AppDataDir = (Join-Path $env:APPDATA "CorsixTH"),
     [string]$ScreenshotDir = "",
@@ -159,12 +160,24 @@ if ($SkipLive -and -not $E2E) {
     exit 0
 }
 
-# 2. Install & Idempotency Check
+# 2. Install, Optional Uninstall Round-Trip & Idempotency Check
 Write-Section "2. install.ps1 Execution & Idempotency"
 $installScript = Join-Path $RepoDir "install.ps1"
+$uninstallScript = Join-Path $RepoDir "uninstall.ps1"
 if (-not (Test-Path $installScript)) {
     Add-Failure "install.ps1 not found at $installScript"
 } else {
+    if ($TestUninstall -and (Test-Path $uninstallScript)) {
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $uninstallScript
+        if ($LASTEXITCODE -ne 0) {
+            Add-Failure "uninstall.ps1 failed during round-trip check (exit $LASTEXITCODE)"
+        } elseif ((Test-Path (Join-Path $GameDir "Lua\mod_loader.lua")) -or (Test-Path $CorsixTHVanilla)) {
+            Add-Failure "uninstall.ps1 left loader files or CorsixTH.lua.vanilla behind"
+        } else {
+            Write-Pass "uninstall.ps1 cleanly restored vanilla CorsixTH.lua and removed loader files"
+        }
+    }
+
     & powershell -NoProfile -ExecutionPolicy Bypass -File $installScript
     if ($LASTEXITCODE -ne 0) {
         Add-Failure "First install.ps1 run failed (exit $LASTEXITCODE)"
@@ -198,8 +211,8 @@ if (-not (Test-Path $installScript)) {
 if (-not $SkipLive -and $script:Failures.Count -eq 0) {
     Write-Section "3. Live CorsixTH Clean Boot (Main Menu)"
     $startUtc = [DateTime]::UtcNow
-    $bootOut = Join-Path $TestsDir "boot_stdout.log"
-    $bootErr = Join-Path $TestsDir "boot_stderr.log"
+    $bootOut = Join-Path $env:TEMP "corsixth_plus_boot_stdout.log"
+    $bootErr = Join-Path $env:TEMP "corsixth_plus_boot_stderr.log"
     if (Test-Path $bootOut) { Remove-Item $bootOut -Force }
     if (Test-Path $bootErr) { Remove-Item $bootErr -Force }
 
@@ -244,7 +257,7 @@ if ($E2E -and $script:Failures.Count -eq 0) {
         Add-Failure "E2E driver template not found at $driverTemplateDir"
     } else {
         if (-not $ScreenshotDir) {
-            $ScreenshotDir = Join-Path $TestsDir "artifacts"
+            $ScreenshotDir = Join-Path $env:TEMP "corsixth_plus_e2e_shots"
         }
         if (-not (Test-Path $ScreenshotDir)) {
             New-Item -ItemType Directory -Path $ScreenshotDir -Force | Out-Null
@@ -263,15 +276,19 @@ if ($E2E -and $script:Failures.Count -eq 0) {
             Add-Failure "E2E: No savegame found under $SavesDir\Autosaves"
         } else {
             $stagedDriverDir = Join-Path $ModsDir "_verify_driver"
-            $reportPath = Join-Path $TestsDir "e2e_report.txt"
+            $reportPath = Join-Path $env:TEMP "corsixth_plus_e2e_report.txt"
             $cfgLuaPath = Join-Path $stagedDriverDir "config_generated.lua"
             $testSavePath = Join-Path $SavesDir "_verify_roundtrip.sav"
-            $e2eOut = Join-Path $TestsDir "e2e_stdout.log"
-            $e2eErr = Join-Path $TestsDir "e2e_stderr.log"
+            $e2eOut = Join-Path $env:TEMP "corsixth_plus_e2e_stdout.log"
+            $e2eErr = Join-Path $env:TEMP "corsixth_plus_e2e_stderr.log"
             $tmpE2eCfg = Join-Path $AppDataDir "_verify_e2e_config.txt"
             $origCfg = Join-Path $AppDataDir "config.txt"
             $enabledPath = Join-Path $AppDataDir "mods_enabled.lua"
             $enabledBackup = if (Test-Path $enabledPath) { Get-Content -Path $enabledPath -Raw } else { $null }
+            $modDataDir = Join-Path $AppDataDir "ModData"
+            $modDataBackup = Join-Path $env:TEMP "corsixth_plus_moddata_backup"
+            if (Test-Path $modDataBackup) { Remove-Item $modDataBackup -Recurse -Force -ErrorAction SilentlyContinue }
+            if (Test-Path $modDataDir) { Copy-Item -Path $modDataDir -Destination $modDataBackup -Recurse -Force }
 
             if (Test-Path $reportPath) { Remove-Item $reportPath -Force }
             if (Test-Path $testSavePath) { Remove-Item $testSavePath -Force }
@@ -325,6 +342,11 @@ return {
                 if ($null -ne $enabledBackup) {
                     [System.IO.File]::WriteAllText($enabledPath, $enabledBackup, (New-Object System.Text.UTF8Encoding($false)))
                 }
+                if (Test-Path $modDataBackup) {
+                    if (Test-Path $modDataDir) { Remove-Item $modDataDir -Recurse -Force -ErrorAction SilentlyContinue }
+                    Copy-Item -Path $modDataBackup -Destination $modDataDir -Recurse -Force
+                    Remove-Item $modDataBackup -Recurse -Force -ErrorAction SilentlyContinue
+                }
             }
 
             $logFile = Get-NewestLogFile -Dir $LogsDir -AfterUtc $startUtc
@@ -338,6 +360,7 @@ return {
                 $rep = Get-Content -Path $reportPath -Raw
                 Write-Host "--- E2E Report ---" -ForegroundColor DarkGray
                 Write-Host $rep.TrimEnd()
+                Remove-Item $reportPath -Force -ErrorAction SilentlyContinue
                 if ($rep -match "\[FAIL\]") {
                     Add-Failure "E2E: Report contains one or more [FAIL] assertions"
                 } elseif ($rep -notmatch "\[DONE\] ALL_PASSED") {

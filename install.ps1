@@ -13,11 +13,15 @@
 
 .PARAMETER AppDataDir
   Path to the CorsixTH user data directory (default: %APPDATA%\CorsixTH).
+
+.PARAMETER Status
+  Inspect and print current CorsixTH+ installation status (backup, bootstrap, loader files, and enabled mods) without modifying any files.
 #>
 [CmdletBinding()]
 param(
   [string]$GameDir = "D:\SteamLibrary\steamapps\common\Theme Hospital\DOSBOX",
-  [string]$AppDataDir = (Join-Path $env:APPDATA "CorsixTH")
+  [string]$AppDataDir = (Join-Path $env:APPDATA "CorsixTH"),
+  [switch]$Status
 )
 
 $ErrorActionPreference = "Stop"
@@ -62,6 +66,97 @@ function Remove-BootstrapBlock {
   return [regex]::Replace($Text, $pattern, "`r`n")
 }
 
+$LoaderFiles = @("mod_loader.lua", "mod_manager_dialog.lua")
+
+function Show-InstallStatus {
+  Write-Host "=== CorsixTH+ Status ===" -ForegroundColor Cyan
+  Write-Host "Game dir:    $GameDir"
+  Write-Host "AppData dir: $AppDataDir"
+
+  # Vanilla backup
+  if (Test-Path -LiteralPath $VanillaBak -PathType Leaf) {
+    Write-Host "Vanilla backup:  PRESENT ($VanillaBak)" -ForegroundColor Green
+  } else {
+    Write-Host "Vanilla backup:  ABSENT" -ForegroundColor Yellow
+  }
+
+  # CorsixTH.lua bootstrap
+  if (-not (Test-Path -LiteralPath $CorsixLua -PathType Leaf)) {
+    Write-Host "CorsixTH.lua:    MISSING ($CorsixLua)" -ForegroundColor Red
+  } else {
+    $txt = [System.IO.File]::ReadAllText($CorsixLua)
+    $count = ([regex]::Matches($txt, [regex]::Escape($StartMarker))).Count
+    if ($count -eq 1) {
+      Write-Host "CorsixTH.lua:    PATCHED (1 bootstrap block)" -ForegroundColor Green
+    } elseif ($count -eq 0) {
+      Write-Host "CorsixTH.lua:    VANILLA (not patched)" -ForegroundColor Yellow
+    } else {
+      Write-Host "CorsixTH.lua:    WARNING ($count bootstrap blocks found; re-run install.ps1)" -ForegroundColor Red
+    }
+  }
+
+  # Loader files
+  Write-Host "Loader files:"
+  foreach ($file in $LoaderFiles) {
+    $src  = Join-Path $LoaderSrcDir $file
+    $dest = Join-Path $LuaDestDir $file
+    if (-not (Test-Path -LiteralPath $dest -PathType Leaf)) {
+      Write-Host "  - $file : MISSING" -ForegroundColor Yellow
+    } elseif (Test-Path -LiteralPath $src -PathType Leaf) {
+      $hSrc  = (Get-FileHash -LiteralPath $src  -Algorithm SHA256).Hash
+      $hDest = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash
+      if ($hSrc -eq $hDest) {
+        Write-Host "  - $file : INSTALLED (up to date)" -ForegroundColor Green
+      } else {
+        Write-Host "  - $file : INSTALLED (out of date vs repo)" -ForegroundColor Yellow
+      }
+    } else {
+      Write-Host "  - $file : INSTALLED" -ForegroundColor Green
+    }
+  }
+
+  # Enabled state map from mods_enabled.lua
+  $enabledStateFile = Join-Path $AppDataDir "mods_enabled.lua"
+  $enabledMap = @{}
+  if (Test-Path -LiteralPath $enabledStateFile -PathType Leaf) {
+    $enabledText = [System.IO.File]::ReadAllText($enabledStateFile)
+    $kvMatches = [regex]::Matches($enabledText, '(?:\["([^"]+)"\]|([A-Za-z_][A-Za-z0-9_]*))\s*=\s*(true|false)')
+    foreach ($m in $kvMatches) {
+      $modKey = if ($m.Groups[1].Success) { $m.Groups[1].Value } else { $m.Groups[2].Value }
+      $enabledMap[$modKey] = ($m.Groups[3].Value -eq "true")
+    }
+  }
+
+  # Installed mods in AppData\Mods
+  Write-Host "Installed mods ($ModsDestDir):"
+  if (Test-Path -LiteralPath $ModsDestDir -PathType Container) {
+    $dirs = Get-ChildItem -LiteralPath $ModsDestDir -Directory | Sort-Object Name
+    $foundAny = $false
+    foreach ($d in $dirs) {
+      $manifest = Join-Path $d.FullName "mod.lua"
+      if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { continue }
+      $foundAny = $true
+      $stateLabel = if ($enabledMap.ContainsKey($d.Name)) {
+        if ($enabledMap[$d.Name]) { "ENABLED" } else { "DISABLED" }
+      } else {
+        "DEFAULT"
+      }
+      $color = if ($stateLabel -eq "DISABLED") { "DarkGray" } else { "Green" }
+      Write-Host "  - $($d.Name) : $stateLabel" -ForegroundColor $color
+    }
+    if (-not $foundAny) {
+      Write-Host "  (none)" -ForegroundColor DarkGray
+    }
+  } else {
+    Write-Host "  (Mods directory does not exist)" -ForegroundColor DarkGray
+  }
+}
+
+if ($Status) {
+  Show-InstallStatus
+  return
+}
+
 Write-Host "=== CorsixTH+ Installer ===" -ForegroundColor Cyan
 Write-Host "Game dir:    $GameDir"
 Write-Host "AppData dir: $AppDataDir"
@@ -74,7 +169,6 @@ if (-not (Test-Path -LiteralPath $LuaDestDir -PathType Container)) {
   throw "CorsixTH Lua directory not found at '$LuaDestDir'."
 }
 
-$LoaderFiles = @("mod_loader.lua", "mod_manager_dialog.lua")
 foreach ($file in $LoaderFiles) {
   $src = Join-Path $LoaderSrcDir $file
   if (-not (Test-Path -LiteralPath $src -PathType Leaf)) {

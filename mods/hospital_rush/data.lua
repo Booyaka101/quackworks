@@ -66,14 +66,14 @@ for _, mut in ipairs(M.MUTATORS) do
   M.MUTATOR_BY_ID[mut.id] = mut
 end
 
--- 8 stackable perks for the 3-choice Perk Draft dialog
+-- 8 stackable perks for the 3-choice Perk Draft dialog (all caps enforced in engine.lua)
 M.PERKS = {
   {
     id = "turbo_handymen",
     name = "Turbo Handymen",
     category = "OPS",
     accent = { red = 188, green = 122, blue = 52 },
-    effect = "+25% faster repair, watering & cleaning + fast stride",
+    effect = "+25% faster repair, watering & cleaning (max +150%) + fast stride",
     flavor = "Caffeinated toolbelts keep machines humming and floors spotless.",
   },
   {
@@ -81,7 +81,7 @@ M.PERKS = {
     name = "Research Grant",
     category = "LAB",
     accent = { red = 56, green = 148, blue = 158 },
-    effect = "+30% research points generated per stack",
+    effect = "+30% research points generated per stack (max +150%)",
     flavor = "Federal innovation funding accelerates every discovery and upgrade.",
   },
   {
@@ -89,7 +89,7 @@ M.PERKS = {
     name = "Ergonomic Chairs",
     category = "STAFF",
     accent = { red = 84, green = 148, blue = 96 },
-    effect = "-25% staff fatigue buildup per stack (up to -75%)",
+    effect = "-25% staff fatigue buildup per stack (max -75%)",
     flavor = "Lumbar support keeps doctors, nurses & handymen fresh far longer.",
   },
   {
@@ -97,7 +97,7 @@ M.PERKS = {
     name = "VIP Insurance Deals",
     category = "CASH",
     accent = { red = 72, green = 122, blue = 188 },
-    effect = "+15% treatment & cure income per stack",
+    effect = "+15% treatment & cure income per stack (max +75%)",
     flavor = "Negotiated platinum tiers boost every patient payout.",
   },
   {
@@ -105,7 +105,7 @@ M.PERKS = {
     name = "Heavy-Duty Machinery",
     category = "TECH",
     accent = { red = 154, green = 104, blue = 68 },
-    effect = "+25% starting strength on new & replaced machines",
+    effect = "+25% starting strength on new & replaced machines (max +125%)",
     flavor = "Reinforced casings withstand intense rush-wave patient loads.",
   },
   {
@@ -113,7 +113,7 @@ M.PERKS = {
     name = "Fast-Track Residency",
     category = "TRAIN",
     accent = { red = 138, green = 92, blue = 172 },
-    effect = "+35% doctor training speed per stack",
+    effect = "+35% doctor training speed per stack (max +175%)",
     flavor = "Intensive clinical rounds turn juniors into specialists fast.",
   },
   {
@@ -121,7 +121,7 @@ M.PERKS = {
     name = "Hospital Prestige",
     category = "REP",
     accent = { red = 178, green = 142, blue = 54 },
-    effect = "-25% reputation loss cushion & +1 bonus rep per cure",
+    effect = "-25% reputation loss cushion (max -75%) & +1 bonus rep per cure (max +5)",
     flavor = "Glowing press coverage softens setbacks and rewards every cure.",
   },
   {
@@ -145,10 +145,59 @@ function M.getWaveSpawnMultiplier(wave)
   return 1.0 + math.min(0.15 * (w - 1), 1.05)
 end
 
--- Rush score multiplier by wave
+-- Rush score multiplier by wave (capped cleanly at 5.0x)
 function M.getWaveScoreMultiplier(wave)
   local w = math.max(1, tonumber(wave) or 1)
-  return 1.0 + 0.25 * (w - 1)
+  return 1.0 + math.min(0.25 * (w - 1), 4.0)
+end
+
+-- Perk scaling helpers (clean caps for stacks x1..x5+)
+function M.getTurboHandymanBonus(stacks)
+  local n = math.max(0, math.floor(tonumber(stacks) or 0))
+  return math.min(1.50, 0.25 * n)
+end
+
+function M.getResearchGrantBonus(stacks)
+  local n = math.max(0, math.floor(tonumber(stacks) or 0))
+  return math.min(1.50, 0.30 * n)
+end
+
+function M.getFatigueMultiplier(stacks)
+  local n = math.max(0, math.floor(tonumber(stacks) or 0))
+  if n <= 0 then return 1.0 end
+  return math.max(0.25, 0.75 ^ n)
+end
+
+function M.getVipInsuranceBonus(stacks)
+  local n = math.max(0, math.floor(tonumber(stacks) or 0))
+  return math.min(0.75, 0.15 * n)
+end
+
+function M.getHeavyDutyBonus(stacks)
+  local n = math.max(0, math.floor(tonumber(stacks) or 0))
+  return math.min(1.25, 0.25 * n)
+end
+
+function M.getFastTrackBonus(stacks)
+  local n = math.max(0, math.floor(tonumber(stacks) or 0))
+  return math.min(1.75, 0.35 * n)
+end
+
+function M.getPrestigeCureBonus(stacks)
+  local n = math.max(0, math.floor(tonumber(stacks) or 0))
+  return math.min(5, n)
+end
+
+function M.getPrestigeLossMultiplier(stacks)
+  local n = math.max(0, math.floor(tonumber(stacks) or 0))
+  if n <= 0 then return 1.0 end
+  return math.max(0.25, 0.75 ^ n)
+end
+
+function M.getBulkSupplyDiscount(stacks)
+  local n = math.max(0, math.floor(tonumber(stacks) or 0))
+  if n <= 0 then return 0 end
+  return math.min(0.45, 1.0 - (0.80 ^ n))
 end
 
 -- Draw N distinct random perks from M.PERKS

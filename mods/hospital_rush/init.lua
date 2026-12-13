@@ -10,7 +10,28 @@ local UIRushHud = RushUI.UIRushHud
 local MOD_ID = "hospital_rush"
 
 local function isGameplayUI(ui)
-  return ui ~= nil and TheApp and TheApp.world ~= nil and not ui.map_editor
+  if ui == nil or not TheApp or TheApp.world == nil then return false end
+  if ModLoader and ModLoader.isMapEditor and ModLoader.isMapEditor(ui) then return false end
+  return not ui.map_editor
+    and not (TheApp.world.map and TheApp.world.map.level_number == "MAP EDITOR")
+end
+
+local function closeAllDialogs(ui)
+  local u = ui or (TheApp and TheApp.ui)
+  if not u or not u.getWindow then return end
+  local draft = u:getWindow(UIRushPerkDraft)
+  if draft then
+    draft.suppress_reopen = true
+    draft:close()
+  end
+  local panel = u:getWindow(UIRushPanel)
+  if panel then
+    panel:close()
+  end
+  local hud = u:getWindow(UIRushHud)
+  if hud then
+    hud:close()
+  end
 end
 
 local function syncHud(ui)
@@ -47,6 +68,12 @@ end
 local function toggleRushPanel(ui)
   local u = ui or (TheApp and TheApp.ui)
   if not isGameplayUI(u) then return false end
+  -- Never overlap RushPanel and PerkDraft
+  local draft = u:getWindow(UIRushPerkDraft)
+  if draft then
+    draft.suppress_reopen = true
+    draft:close()
+  end
   local existing = u:getWindow(UIRushPanel)
   if existing then
     existing:close()
@@ -59,15 +86,24 @@ end
 local function openPerkDraft(ui, is_test_mode, header_text)
   local u = ui or (TheApp and TheApp.ui)
   if not isGameplayUI(u) then return false end
+  -- Hide/close UIRushPanel while PerkDraft is open so it never peeks behind it,
+  -- and remember to restore UIRushPanel cleanly once PerkDraft closes.
+  local panel = u:getWindow(UIRushPanel)
+  local reopen_panel = panel ~= nil
+  if panel then
+    panel:close()
+  end
   local existing = u:getWindow(UIRushPerkDraft)
   if existing then
+    reopen_panel = reopen_panel or existing.reopen_panel
+    existing.suppress_reopen = true
     existing:close()
   end
   local st = Engine.getState()
   if is_test_mode == nil then
     is_test_mode = not (st.active and st.pending_drafts > 0)
   end
-  ModLoader.openWindow(u, UIRushPerkDraft(u, is_test_mode, header_text))
+  ModLoader.openWindow(u, UIRushPerkDraft(u, is_test_mode, header_text, reopen_panel))
   return true
 end
 
@@ -76,6 +112,7 @@ Engine.setUICallbacks({
   onStateChanged = refreshOpenWindows,
   onOpenPerkDraft = openPerkDraft,
   onSyncHud = function() syncHud() end,
+  onCloseAllDialogs = function() closeAllDialogs() end,
 })
 
 -- Install gameplay method hooks
@@ -114,9 +151,16 @@ ModLoader.on("world_exited", function()
 end, MOD_ID)
 
 ModLoader.on("save_pre", function()
+  -- Prevent PerkDraft:close() from spawning UIRushPanel when ModLoader auto-closes mod_transient windows!
+  local u = TheApp and TheApp.ui
+  if u and u.getWindow then
+    local draft = u:getWindow(UIRushPerkDraft)
+    if draft then
+      draft.suppress_reopen = true
+    end
+  end
   -- Persist Rush state cleanly into ModData/hospital_rush/runs.lua before persist.dump
-  -- (ModLoader auto-closes all mod_transient windows right before persist.dump.)
-  Engine.saveStore()
+  Engine.saveStore(true)
 end, MOD_ID)
 
 ModLoader.on("save_post", function()
