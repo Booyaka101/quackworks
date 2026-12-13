@@ -9,15 +9,24 @@ local SAVE_FILE = "market.lua"
 local MAX_SNAPSHOTS = 40
 local MAX_LOG_ENTRIES = 45
 local MAX_ACTIVE_PATENTS = 6
+local MAX_GAZETTE_FEED = 24
 local APEX_BOOST_COST = 3500
 local APEX_BOOST_POINTS = 25000
+local ALLIANCE_COST = 1500
+local COUNTER_PR_COST = 800
+local COUNTER_PR_REP_GAIN = 25
+local COUNTER_PR_RIVAL_HIT = -15
 
 local M = {}
 
 M.MOD_ID = MOD_ID
 M.MAX_ACTIVE_PATENTS = MAX_ACTIVE_PATENTS
+M.MAX_GAZETTE_FEED = MAX_GAZETTE_FEED
 M.APEX_BOOST_COST = APEX_BOOST_COST
 M.APEX_BOOST_POINTS = APEX_BOOST_POINTS
+M.ALLIANCE_COST = ALLIANCE_COST
+M.COUNTER_PR_COST = COUNTER_PR_COST
+M.COUNTER_PR_REP_GAIN = COUNTER_PR_REP_GAIN
 
 -- 3 authentic Bullfrog Director Archetypes (used with real AIHospital rivals or fallback rivals on sandbox maps)
 local RIVAL_ARCHETYPES = {
@@ -420,6 +429,38 @@ local function makeDefaultRivals(world)
   return list
 end
 
+local function makeDefaultDiplomacy()
+  local d = {}
+  for _, tpl in ipairs(RIVAL_ARCHETYPES) do
+    d[tpl.id] = {
+      allied = false,
+      ally_stamp = "",
+      last_pr_month = 0,
+    }
+  end
+  return d
+end
+
+local function makeDefaultGazette(world)
+  local hosp = world and world.getLocalPlayerHospital and world:getLocalPlayerHospital()
+  return {
+    edition = 1,
+    lead_headline = "REGIONAL MEDICAL MARKET OPENS!",
+    lead_body = "Local hospitals brace for fierce competition, cure patents, and medical gossip.",
+    lead_tag = "MARKET",
+    gossip = {},
+    feed = {},
+    records = {
+      best_day_profit = 0,
+      day_start_cash = hosp and math.floor(tonumber(hosp.balance) or 0) or 0,
+      zero_death_days = 0,
+      longest_zero_death = 0,
+      total_cured_peak = hosp and math.floor(tonumber(hosp.num_cured) or 0) or 0,
+      staff_legend = "None yet",
+    },
+  }
+end
+
 local function makeDefaultState(world)
   local m, d = M.getDateTuple(world)
   return {
@@ -427,6 +468,8 @@ local function makeDefaultState(world)
     last_sim_month = m,
     last_sim_day = d,
     rivals = makeDefaultRivals(world),
+    diplomacy = makeDefaultDiplomacy(),
+    gazette = makeDefaultGazette(world),
     patents = {},          -- array of { disease_id, disease_name, rival_id, rival_name, royalty, licensed_stamp }
     headhunt_pool = {},    -- array of class-scaled specialist candidates (3)
     poach_bid = nil,       -- { rival_id, rival_name, staff_name, staff_seed, bonus, days_left }
@@ -570,6 +613,69 @@ local function sanitizeState(raw, world)
     end
   end
 
+  if type(raw.diplomacy) == "table" then
+    for _, tpl in ipairs(RIVAL_ARCHETYPES) do
+      local rd = raw.diplomacy[tpl.id]
+      if type(rd) == "table" then
+        s.diplomacy[tpl.id] = {
+          allied = rd.allied == true,
+          ally_stamp = M.safeFontText(rd.ally_stamp or ""),
+          last_pr_month = math.max(0, math.floor(tonumber(rd.last_pr_month) or 0)),
+        }
+      end
+    end
+  end
+
+  if type(raw.gazette) == "table" then
+    local rg = raw.gazette
+    s.gazette.edition = math.max(1, math.floor(tonumber(rg.edition) or 1))
+    if type(rg.lead_headline) == "string" and rg.lead_headline ~= "" then
+      s.gazette.lead_headline = M.safeFontText(rg.lead_headline)
+    end
+    if type(rg.lead_body) == "string" and rg.lead_body ~= "" then
+      s.gazette.lead_body = M.safeFontText(rg.lead_body)
+    end
+    if type(rg.lead_tag) == "string" and rg.lead_tag ~= "" then
+      s.gazette.lead_tag = M.safeFontText(rg.lead_tag)
+    end
+    if type(rg.gossip) == "table" then
+      for i = 1, math.min(#rg.gossip, 3) do
+        local g = rg.gossip[i]
+        if type(g) == "table" and type(g.short) == "string" then
+          s.gazette.gossip[#s.gazette.gossip + 1] = {
+            short = M.safeFontText(g.short),
+            full = M.safeFontText(g.full or g.short),
+            rival_id = type(g.rival_id) == "string" and g.rival_id or "",
+          }
+        end
+      end
+    end
+    if type(rg.feed) == "table" then
+      for i = 1, math.min(#rg.feed, MAX_GAZETTE_FEED) do
+        local f = rg.feed[i]
+        if type(f) == "table" and type(f.headline) == "string" then
+          s.gazette.feed[#s.gazette.feed + 1] = {
+            stamp = M.safeFontText(f.stamp or "Y1 M1 D1"),
+            tag = M.safeFontText(f.tag or "NEWS"),
+            headline = M.safeFontText(f.headline),
+            body = M.safeFontText(f.body or f.headline),
+          }
+        end
+      end
+    end
+    if type(rg.records) == "table" then
+      local rr = rg.records
+      s.gazette.records.best_day_profit = math.max(0, math.floor(tonumber(rr.best_day_profit) or 0))
+      s.gazette.records.day_start_cash = math.floor(tonumber(rr.day_start_cash) or s.gazette.records.day_start_cash or 0)
+      s.gazette.records.zero_death_days = math.max(0, math.floor(tonumber(rr.zero_death_days) or 0))
+      s.gazette.records.longest_zero_death = math.max(0, math.floor(tonumber(rr.longest_zero_death) or 0))
+      s.gazette.records.total_cured_peak = math.max(0, math.floor(tonumber(rr.total_cured_peak) or 0))
+      if type(rr.staff_legend) == "string" and rr.staff_legend ~= "" then
+        s.gazette.records.staff_legend = M.safeFontText(rr.staff_legend)
+      end
+    end
+  end
+
   return s
 end
 
@@ -609,6 +715,34 @@ local function cloneStateForSave(s, seq)
   for i, e in ipairs(s.market_log) do
     log_copy[i] = shallowCopyScalarTable(e)
   end
+  local diplo_copy = {}
+  if type(s.diplomacy) == "table" then
+    for rid, rd in pairs(s.diplomacy) do
+      if type(rd) == "table" then
+        diplo_copy[rid] = shallowCopyScalarTable(rd)
+      end
+    end
+  end
+  local gaz_copy = nil
+  if type(s.gazette) == "table" then
+    local gossip_copy = {}
+    for i, g in ipairs(s.gazette.gossip or {}) do
+      gossip_copy[i] = shallowCopyScalarTable(g)
+    end
+    local feed_copy = {}
+    for i, f in ipairs(s.gazette.feed or {}) do
+      feed_copy[i] = shallowCopyScalarTable(f)
+    end
+    gaz_copy = {
+      edition = s.gazette.edition or 1,
+      lead_headline = s.gazette.lead_headline or "",
+      lead_body = s.gazette.lead_body or "",
+      lead_tag = s.gazette.lead_tag or "MARKET",
+      gossip = gossip_copy,
+      feed = feed_copy,
+      records = s.gazette.records and shallowCopyScalarTable(s.gazette.records) or {},
+    }
+  end
 
   return {
     seq = seq,
@@ -616,6 +750,8 @@ local function cloneStateForSave(s, seq)
     last_sim_month = s.last_sim_month,
     last_sim_day = s.last_sim_day,
     rivals = rivals_copy,
+    diplomacy = diplo_copy,
+    gazette = gaz_copy,
     patents = patents_copy,
     headhunt_pool = pool_copy,
     poach_bid = s.poach_bid and shallowCopyScalarTable(s.poach_bid) or nil,
@@ -1103,8 +1239,174 @@ function M.getTotalMonthlyRoyalties()
   return sum
 end
 
--- Royalty scales directly with real cure_effectiveness (rewarding Research Dept!) and cure_price
-function M.computeDiseaseRoyalty(casebook_entry)
+function M.getDiplomacy(rival_id)
+  local st = M.getState()
+  if not st.diplomacy then
+    st.diplomacy = makeDefaultDiplomacy()
+  end
+  if not st.diplomacy[rival_id] then
+    st.diplomacy[rival_id] = { allied = false, ally_stamp = "", last_pr_month = 0 }
+  end
+  return st.diplomacy[rival_id]
+end
+
+function M.isAllied(rival_id)
+  if not rival_id then return false end
+  local d = M.getDiplomacy(rival_id)
+  return d and d.allied == true
+end
+
+function M.getAlliedCount()
+  local st = M.getState()
+  local count = 0
+  if type(st.diplomacy) == "table" then
+    for _, d in pairs(st.diplomacy) do
+      if type(d) == "table" and d.allied then count = count + 1 end
+    end
+  end
+  return count
+end
+
+function M.formAlliance(rival_id, ui, world)
+  local w = world or (rawget(_G, "TheApp") and TheApp.world)
+  local u = ui or (w and w.ui) or (rawget(_G, "TheApp") and TheApp.ui)
+  local hosp = w and w.getLocalPlayerHospital and w:getLocalPlayerHospital()
+  if not w or not hosp then
+    return false, "Hospital not available."
+  end
+
+  local rival = M.getRival(rival_id)
+  if not rival then
+    return false, "Rival not found."
+  end
+  local diplo = M.getDiplomacy(rival.id)
+  if diplo.allied then
+    return false, "Already allied with " .. rival.name .. "."
+  end
+
+  if not w.free_build_mode and (hosp.balance or 0) < ALLIANCE_COST then
+    local msg = string.format("Need %s to form a Medical Alliance with %s.", M.formatCash(ALLIANCE_COST), rival.name)
+    if u then ModLoader.notify(u, msg) end
+    return false, msg
+  end
+
+  if not w.free_build_mode then
+    hosp:spendMoney(ALLIANCE_COST, "Medical Alliance: " .. rival.name)
+  end
+  diplo.allied = true
+  diplo.ally_stamp = M.formatDateStamp(w)
+  rival.cash = rival.cash + ALLIANCE_COST
+  rival.reputation = math.min(990, rival.reputation + 10)
+
+  -- Immediately boost existing patents held by this newly allied rival (+15%!)
+  local st = M.getState(w)
+  for _, pat in ipairs(st.patents) do
+    if pat.rival_id == rival.id then
+      local cb = hosp.disease_casebook and hosp.disease_casebook[pat.disease_id]
+      if cb then
+        pat.royalty = M.computeDiseaseRoyalty(cb, rival.id)
+      else
+        pat.royalty = math.min(690, math.floor(pat.royalty * 1.15 / 25 + 0.5) * 25)
+      end
+    end
+  end
+
+  -- Cancel any active poaching bid from this rival immediately!
+  if st.poach_bid and st.poach_bid.rival_id == rival.id then
+    st.poach_bid = nil
+    poach_target_weak.staff = nil
+  end
+  M.syncToAIHospitals(w)
+
+  local msg = string.format("Medical Alliance signed with %s! +15%% royalties, +15%% trials, and zero Consultant poaching.",
+    rival.name)
+  M.addLog("ALLY", msg, w)
+  if ModLoader and type(ModLoader.emit) == "function" then
+    ModLoader.emit("gazette_news", {
+      tag = "ALLY",
+      headline = string.format("ALLIANCE SIGNED: %s!", rival.name:upper()),
+      body = msg,
+      is_major = true,
+    })
+  end
+  if u then
+    if u.playSound then pcall(u.playSound, u, "cheer.wav") end
+    ModLoader.notify(u, msg)
+  end
+  M.emitFloatingText("ALLIANCE SIGNED!", "gold", w)
+  M.notifyChanged()
+  return true
+end
+
+local PR_SCOOPS = {
+  "%s caught recycling lukewarm bedpans as lobby ashtrays!",
+  "%s director admits diagnosis wheel is just a painted dartboard!",
+  "%s billed an inpatient $900 for complimentary waiting room air!",
+  "%s pharmacists filmed shaking cough syrup to look busy!",
+  "%s accused of hiring mannequins to pad corridor staff counts!",
+}
+
+function M.launchCounterPR(rival_id, ui, world)
+  local w = world or (rawget(_G, "TheApp") and TheApp.world)
+  local u = ui or (w and w.ui) or (rawget(_G, "TheApp") and TheApp.ui)
+  local hosp = w and w.getLocalPlayerHospital and w:getLocalPlayerHospital()
+  if not w or not hosp then
+    return false, "Hospital not available."
+  end
+
+  local rival = M.getRival(rival_id)
+  if not rival then
+    return false, "Rival not found."
+  end
+
+  local diplo = M.getDiplomacy(rival.id)
+  local cur_month = M.getDateTuple(w)
+  if diplo.last_pr_month == cur_month and cur_month > 0 then
+    local msg = string.format("Already ran a Counter-PR campaign against %s this month.", rival.name)
+    if u then ModLoader.notify(u, msg) end
+    return false, msg
+  end
+
+  if not w.free_build_mode and (hosp.balance or 0) < COUNTER_PR_COST then
+    local msg = string.format("Need %s for a Counter-PR campaign against %s.", M.formatCash(COUNTER_PR_COST), rival.name)
+    if u then ModLoader.notify(u, msg) end
+    return false, msg
+  end
+
+  if not w.free_build_mode then
+    hosp:spendMoney(COUNTER_PR_COST, "Counter-PR vs " .. rival.name)
+  end
+  diplo.last_pr_month = cur_month
+  if hosp.unconditionalChangeReputation then
+    hosp:unconditionalChangeReputation(COUNTER_PR_REP_GAIN)
+  end
+  rival.reputation = math.max(100, rival.reputation + COUNTER_PR_RIVAL_HIT)
+  M.syncToAIHospitals(w)
+
+  local scoop_tpl = PR_SCOOPS[math.random(1, #PR_SCOOPS)]
+  local scoop_body = string.format(scoop_tpl, rival.name)
+  local headline = string.format("SCANDAL ROCKS %s!", rival.name:upper())
+
+  M.addLog("SCOOP", string.format("Counter-PR vs %s (+%d Rep): %s", rival.short_name, COUNTER_PR_REP_GAIN, scoop_body), w)
+  if ModLoader and type(ModLoader.emit) == "function" then
+    ModLoader.emit("gazette_news", {
+      tag = "SCOOP",
+      headline = headline,
+      body = scoop_body,
+      is_major = true,
+    })
+  end
+  if u then
+    if u.playSound then pcall(u.playSound, u, "YesX.wav") end
+    ModLoader.notify(u, string.format("Counter-PR scoop printed in The Daily Quack! +%d Reputation!", COUNTER_PR_REP_GAIN))
+  end
+  M.emitFloatingText("+" .. tostring(COUNTER_PR_REP_GAIN) .. " REP PR SCOOP!", "gold", w)
+  M.notifyChanged()
+  return true, scoop_body
+end
+
+-- Royalty scales directly with real cure_effectiveness (rewarding Research Dept!), cure_price, and +15% if allied!
+function M.computeDiseaseRoyalty(casebook_entry, rival_id)
   local cure_price = (casebook_entry and casebook_entry.disease and tonumber(casebook_entry.disease.cure_price)) or 800
   local eff = (casebook_entry and tonumber(casebook_entry.cure_effectiveness)) or 90
   eff = math.max(50, math.min(100, eff))
@@ -1112,8 +1414,12 @@ function M.computeDiseaseRoyalty(casebook_entry)
   local eff_bonus = math.floor((eff - 70) * 6)
   local price_component = math.floor(cure_price * 0.11)
   local raw = 260 + price_component + eff_bonus
+  if rival_id and M.isAllied(rival_id) then
+    raw = raw * 1.15
+  end
   local rounded = math.floor(raw / 25 + 0.5) * 25
-  return math.max(275, math.min(600, rounded))
+  local max_cap = (rival_id and M.isAllied(rival_id)) and 690 or 600
+  return math.max(275, math.min(max_cap, rounded))
 end
 
 -- Returns sorted list of genuinely discovered non-pseudo diseases eligible for patent licensing
@@ -1184,13 +1490,15 @@ function M.licenseCurePatent(disease_id, ui, world)
   local arch_order = { "research", "luxury", "budget" }
   local buyer_arch = arch_order[(#st.patents % #arch_order) + 1]
   local rival = M.getRivalByArchetype(buyer_arch)
+  local cb_entry = hosp.disease_casebook and hosp.disease_casebook[chosen.disease_id]
+  local final_royalty = cb_entry and M.computeDiseaseRoyalty(cb_entry, rival.id) or chosen.royalty
 
   local patent = {
     disease_id = chosen.disease_id,
     disease_name = chosen.disease_name,
     rival_id = rival.id,
     rival_name = rival.name,
-    royalty = chosen.royalty,
+    royalty = final_royalty,
     effectiveness = chosen.effectiveness,
     licensed_stamp = M.formatDateStamp(w),
   }
@@ -1359,9 +1667,20 @@ function M.triggerPoachingBid(world, force)
     return false
   end
 
-  local r_roll = math.random(1, 6)
-  local arch = (r_roll <= 3) and "luxury" or ((r_roll <= 5) and "research" or "budget")
-  local rival = M.getRivalByArchetype(arch)
+  -- Allied rivals NEVER poach your Consultants!
+  local candidates = {}
+  for _, rv in ipairs(st.rivals) do
+    if not M.isAllied(rv.id) then
+      local wgt = (rv.archetype == "luxury") and 3 or ((rv.archetype == "research") and 2 or 1)
+      for _ = 1, wgt do
+        candidates[#candidates + 1] = rv
+      end
+    end
+  end
+  if #candidates == 0 then
+    return false
+  end
+  local rival = candidates[math.random(1, #candidates)]
 
   local wage = tonumber(target.profile.wage) or 250
   local skill = tonumber(target.profile.skill) or 0.85
@@ -1521,15 +1840,17 @@ function M.getLeaderboard(world)
 
   for _, rv in ipairs(st.rivals) do
     local tpl = ARCHETYPE_BY_ID[rv.id] or ARCHETYPE_BY_KEY[rv.archetype] or RIVAL_ARCHETYPES[1]
+    local allied = M.isAllied(rv.id)
     local dname = rv.name
-    local tag = rv.short_tag or tpl.short_tag
-    if rv.is_real_ai and tag and (#dname + #tag + 3) <= 25 then
+    local tag = allied and "Ally" or (rv.short_tag or tpl.short_tag)
+    if (rv.is_real_ai or allied) and tag and (#dname + #tag + 3) <= 25 then
       dname = dname .. " (" .. tag .. ")"
     end
     rows[#rows + 1] = {
       id = rv.id,
       is_player = false,
       is_real_ai = rv.is_real_ai == true,
+      allied = allied,
       name = rv.name,
       display_name = dname,
       archetype = rv.archetype or tpl.archetype,
@@ -1618,13 +1939,13 @@ function M.onEndMonth(world)
     end
   end
 
-  -- 2. Pay recurring monthly Cure Patent Royalties (dynamically refreshed if cure effectiveness rose!)
+  -- 2. Pay recurring monthly Cure Patent Royalties (dynamically refreshed if cure effectiveness or alliance changed!)
   local total_royalty = 0
   for _, pat in ipairs(state.patents) do
     local cb = hosp.disease_casebook and hosp.disease_casebook[pat.disease_id]
     if cb then
       pat.effectiveness = math.floor(tonumber(cb.cure_effectiveness) or pat.effectiveness or 90)
-      pat.royalty = M.computeDiseaseRoyalty(cb)
+      pat.royalty = M.computeDiseaseRoyalty(cb, pat.rival_id)
     end
     total_royalty = total_royalty + (pat.royalty or 0)
   end

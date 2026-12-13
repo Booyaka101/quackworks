@@ -1,9 +1,9 @@
 return {
   id = "living_staff",
   name = "Living Staff",
-  version = "1.0.0",
+  version = "2.0.0",
   author = "CorsixTH+",
-  description = "Personality traits, live career stats, service medals, docked trait cards, and Hall of Fame (Ctrl+Shift+T).",
+  description = "Class-authentic traits, Mentor Apprenticeships, Staff Chemistry, Gold Commendations, Honorifics, and Hall of Fame (Ctrl+Shift+T).",
   default_enabled = true,
   entry = "init.lua",
 }

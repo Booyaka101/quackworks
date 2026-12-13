@@ -3,6 +3,9 @@
 -- Transient window (mod_transient = true) auto-closed before save; restores all layer-4 tiles on close.
 
 local Core = ModLoader.requireModFile("room_blueprints", "blueprint_core.lua")
+local Wing = ModLoader.requireModFile("room_blueprints", "wing_blueprints.lua")
+
+local OVERLAY_PAUSE_TOKEN = "room_blueprints_overlay"
 
 local FLAG_ALPHA75 = 256 * 8
 local TILE_GOOD = 24 + FLAG_ALPHA75
@@ -41,10 +44,14 @@ function UIRoomBlueprintOverlay:UIRoomBlueprintOverlay(ui, mode, payload, contro
   self.hospital = ui.hospital
   self.mode = mode
   self.base_blueprint = payload and payload.blueprint or nil
+  self.base_wing = payload and payload.wing or nil
   self.rotation = 0
   self.blueprint = self.base_blueprint and Core.rotateBlueprint(self.base_blueprint, 0) or nil
+  self.wing = self.base_wing and Wing.rotateWing(self.base_wing, 0) or nil
   self.source_room = payload and payload.source_room or nil
   self.controller = controller
+  self.drag_x1 = nil
+  self.drag_y1 = nil
 
   self.mod_transient = true
   self.apply_ui_scale = false
@@ -68,9 +75,14 @@ function UIRoomBlueprintOverlay:UIRoomBlueprintOverlay(ui, mode, payload, contro
   self.white_font = ui.app.gfx:loadFontAndSpriteTable(
       "QData", "Font01V", nil, nil, { ttf_shadow = true, apply_ui_scale = true })
 
+  -- Pause any active Floor Heatmap while painting blueprint placement tiles
+  if ModLoader and ModLoader.pauseMapOverlay then
+    ModLoader.pauseMapOverlay(OVERLAY_PAUSE_TOKEN)
+  end
+
   -- Suppress normal entity hit-testing while picking or stamping
   ui:setWorldHitTest(false)
-  if mode == "pick_copy" or mode == "pick_move" or mode == "pick_plot" then
+  if mode == "pick_copy" or mode == "pick_move" or mode == "pick_plot" or mode == "pick_wing" then
     ui:setCursor(ui.edit_room_cursor or ui.default_cursor)
   else
     ui:setCursor(ui.app.gfx:loadMainCursor("resize_room") or ui.default_cursor)
@@ -80,6 +92,17 @@ function UIRoomBlueprintOverlay:UIRoomBlueprintOverlay(ui, mode, payload, contro
 end
 
 function UIRoomBlueprintOverlay:rotate90()
+  if self.mode == "stamp_wing" and self.base_wing then
+    self.rotation = (self.rotation + 1) % 4
+    self.wing = Wing.rotateWing(self.base_wing, self.rotation)
+    self.last_wx = nil
+    self.last_wy = nil
+    if self.ui then
+      self.ui:playSound("swoosh.wav")
+    end
+    self:refreshAtScreenPos(self.cursor_x, self.cursor_y)
+    return true
+  end
   if (self.mode ~= "stamp" and self.mode ~= "move") or not self.base_blueprint then
     return false
   end
@@ -200,6 +223,52 @@ function UIRoomBlueprintOverlay:refreshAtScreenPos(sx, sy)
       end
     end
     return true
+  elseif self.mode == "pick_wing" then
+    if self.drag_x1 and self.drag_y1 then
+      local x1 = math.min(self.drag_x1, wx)
+      local x2 = math.max(self.drag_x1, wx)
+      local y1 = math.min(self.drag_y1, wy)
+      local y2 = math.max(self.drag_y1, wy)
+      for py = y1, y2 do
+        for px = x1, x2 do
+          self:paintCell(map, px, py, TILE_GOOD)
+        end
+      end
+    elseif self.world:isOnMap(wx, wy) then
+      self:paintCell(map, wx, wy, TILE_GOOD)
+    end
+    return true
+  elseif self.mode == "stamp_wing" then
+    local wing = self.wing
+    if not wing then return false end
+    local tx = wx - math.floor(wing.width / 2)
+    local ty = wy - math.floor(wing.height / 2)
+    self.last_tx = tx
+    self.last_ty = ty
+    local val = Wing.validateWingPlacement(wing, tx, ty, self.world, self.hospital)
+    self.validation = val
+    local w, h = wing.width, wing.height
+    local all_red = (not val.valid) and (not val.affordable)
+    for _, entry in ipairs(wing.rooms or {}) do
+      local rbp = entry.blueprint
+      for dy = 0, rbp.height - 1 do
+        for dx = 0, rbp.width - 1 do
+          local wkey = (entry.dy + dy) * w + (entry.dx + dx) + 1
+          local ok = (not all_red) and (val.tile_ok[wkey] ~= false)
+          self:paintCell(map, tx + entry.dx + dx, ty + entry.dy + dy, ok and TILE_GOOD or TILE_BAD)
+        end
+      end
+      if val.valid and rbp.door and DOOR_MARKERS[rbp.door.wall] then
+        self:paintCell(map, tx + entry.dx + rbp.door.dx, ty + entry.dy + rbp.door.dy,
+            DOOR_MARKERS[rbp.door.wall])
+      end
+    end
+    for _, item in ipairs(wing.corridor_items or {}) do
+      local wkey = item.dy * w + item.dx + 1
+      local ok = (not all_red) and (val.tile_ok[wkey] ~= false)
+      self:paintCell(map, tx + item.dx, ty + item.dy, ok and TILE_GOOD or TILE_BAD)
+    end
+    return true
   end
 
   -- Stamp or Move destination preview
@@ -264,7 +333,8 @@ function UIRoomBlueprintOverlay:onMouseDown(button, x, y)
 
   if button == "left" then
     -- Check clickable HUD Rotate button before map click
-    if (self.mode == "stamp" or self.mode == "move") and self:hitTestRotateButton(x, y) then
+    if (self.mode == "stamp" or self.mode == "move" or self.mode == "stamp_wing")
+        and self:hitTestRotateButton(x, y) then
       self:rotate90()
       return true
     end
@@ -306,6 +376,29 @@ function UIRoomBlueprintOverlay:onMouseDown(button, x, y)
         end
       else
         self.ui:playSound("wrong2.wav")
+      end
+      return true
+    elseif self.mode == "pick_wing" then
+      if self.last_wx and self.last_wy then
+        self.drag_x1 = self.last_wx
+        self.drag_y1 = self.last_wy
+        self.last_wx = nil
+        self:refreshAtScreenPos(x, y)
+      end
+      return true
+    elseif self.mode == "stamp_wing" then
+      local val = self.validation
+      if val and val.valid and self.last_tx and self.last_ty and self.wing then
+        local tx, ty, wing = self.last_tx, self.last_ty, self.wing
+        self:close()
+        if self.controller and self.controller.onWingStampConfirmed then
+          self.controller.onWingStampConfirmed(self.ui, wing, tx, ty)
+        end
+      else
+        self.ui:playSound("wrong2.wav")
+        if val and val.reason then
+          ModLoader.notify(self.ui, "Cannot stamp wing: " .. val.reason)
+        end
       end
       return true
     elseif self.mode == "stamp" then
@@ -354,6 +447,18 @@ function UIRoomBlueprintOverlay:onMouseDown(button, x, y)
 end
 
 function UIRoomBlueprintOverlay:onMouseUp(button, x, y)
+  if button == "left" and self.mode == "pick_wing" and self.drag_x1 and self.drag_y1 then
+    self:refreshAtScreenPos(x, y)
+    local x1, y1 = self.drag_x1, self.drag_y1
+    local x2, y2 = self.last_wx or x1, self.last_wy or y1
+    self.drag_x1 = nil
+    self.drag_y1 = nil
+    self:close()
+    if self.controller and self.controller.onWingBoxCaptured then
+      self.controller.onWingBoxCaptured(self.ui, x1, y1, x2, y2)
+    end
+    return true
+  end
   if button == "left" or button == "right" then
     if not self:isOverSystemChrome(x, y) then
       return true
@@ -369,7 +474,7 @@ function UIRoomBlueprintOverlay:draw(canvas, x, y)
 
   local title_line, sub_line, badge_text
   local border_r, border_g, border_b = 96, 156, 224
-  local show_rotate = (self.mode == "stamp" or self.mode == "move")
+  local show_rotate = (self.mode == "stamp" or self.mode == "move" or self.mode == "stamp_wing")
 
   if self.mode == "pick_copy" then
     title_line = "COPY BLUEPRINT - Click any built room"
@@ -407,6 +512,37 @@ function UIRoomBlueprintOverlay:draw(canvas, x, y)
     else
       sub_line = "Hover over an owned hospital plot - Right-click or Esc to cancel"
       badge_text = "Pick owned plot"
+    end
+  elseif self.mode == "pick_wing" then
+    title_line = "CAPTURE WING - Drag box across hospital rooms"
+    if self.drag_x1 and self.drag_y1 and self.last_wx and self.last_wy then
+      local bw = math.abs(self.last_wx - self.drag_x1) + 1
+      local bh = math.abs(self.last_wy - self.drag_y1) + 1
+      sub_line = string.format("Selection: %dx%d - Release left mouse to capture rooms & corridor items", bw, bh)
+      badge_text = string.format("Wing Box: %dx%d", bw, bh)
+      border_r, border_g, border_b = 46, 204, 113
+    else
+      sub_line = "Click and drag over 1 or more built rooms - Right-click or Esc to cancel"
+      badge_text = "Drag box to capture wing"
+    end
+  elseif self.mode == "stamp_wing" then
+    local wing = self.wing
+    local val = self.validation
+    local cost_str = (val and val.cost and val.cost > 0) and ("$" .. tostring(val.cost)) or "FREE"
+    local deg = (self.rotation or 0) * 90
+    title_line = string.format("STAMP WING: %s (%dx%d) - %s (%d deg)",
+        wing and Core.unwrapString(wing.name, "Wing") or "",
+        wing and wing.width or 0, wing and wing.height or 0, cost_str, deg)
+    if val and val.valid then
+      border_r, border_g, border_b = 46, 204, 113
+      sub_line = string.format("Left-click: Build %d rooms - Rotate: R (%d deg) - Esc: Cancel",
+          wing and #(wing.rooms or {}) or 0, deg)
+      badge_text = string.format("READY WING %s (%d deg)", cost_str, deg)
+    else
+      border_r, border_g, border_b = 220, 62, 62
+      local reason = (val and val.reason) or "Invalid wing location"
+      sub_line = "BLOCKED: " .. reason .. " - Press R to rotate"
+      badge_text = "X " .. reason
     end
   else
     local bp = self.blueprint
@@ -500,6 +636,9 @@ function UIRoomBlueprintOverlay:close()
   if self.closed then return end
   self:clearPreview()
   self.rotate_btn_rect = nil
+  if ModLoader and ModLoader.resumeMapOverlay then
+    ModLoader.resumeMapOverlay(OVERLAY_PAUSE_TOKEN)
+  end
   if self.ui then
     self.ui:setWorldHitTest(true)
     if self.ui.default_cursor then

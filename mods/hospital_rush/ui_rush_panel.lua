@@ -154,11 +154,15 @@ function UIRushPanel:refresh()
     local days = Engine.getDaysRemainingInQuarter(world)
     self.tile_timer:setLabel({ string.format("Next Roll: %dd", days), "Scaling: Paused" })
   else
-    self.tile_wave:setLabel({ "STATUS: ACTIVE", string.format("Wave %d - Q%d of 4", st.wave, st.quarter) })
+    local is_boss_now = mut and mut.is_boss
+    local w_status = is_boss_now and "BOSS WAVE!" or "STATUS: ACTIVE"
+    self.tile_wave:setLabel({ w_status, string.format("Wave %d - Q%d of 4", st.wave, st.quarter) })
     local days = Engine.getDaysRemainingInQuarter(world)
     local spawn_mult = Data.getWaveSpawnMultiplier(st.wave)
     if st.mutator_id == "flu_surge" then
       spawn_mult = spawn_mult * 1.50
+    elseif st.mutator_id == "boss_bloaty_blitz" then
+      spawn_mult = spawn_mult * 1.80
     end
     self.tile_timer:setLabel({ string.format("Next Roll: %dd", days), string.format("Arrivals: %.2fx", spawn_mult) })
   end
@@ -170,7 +174,7 @@ function UIRushPanel:refresh()
 
   -- Mutator card
   if st.active and mut then
-    local prefix = st.paused and "(PAUSED) " or "ACTIVE MUTATOR: "
+    local prefix = st.paused and "(PAUSED) " or (mut.is_boss and "BOSS CRISIS: " or "ACTIVE MUTATOR: ")
     setPanelColor(self.mut_banner, st.paused and col_hud_paused or mut.accent)
     self.mut_banner:setLabel(prefix .. mut.name:upper())
     self.mut_summary:setLabel(mut.summary)
@@ -179,16 +183,24 @@ function UIRushPanel:refresh()
     setPanelColor(self.mut_banner, col_header)
     self.mut_banner:setLabel("NO ACTIVE MUTATOR")
     self.mut_summary:setLabel("Press 'Start Rush' to begin Wave 1 + Starter Perk Draft!")
-    self.mut_details:setLabel({ "Survive quarterly mutators and draft a new stackable perk every year." })
+    self.mut_details:setLabel({ "Survive quarterly mutators, Wave 3 Boss Crises, and draft stackable perks!" })
   end
   self.mut_impact:setLabel(Engine.getQuarterImpactText())
 
   -- Perks grid
   local total_perks = Engine.getTotalPerkCount()
-  self.perks_header:setLabel(string.format(
-    "PERKS (%d) - Cured: %d, Deaths: %d, Repairs: %d",
-    total_perks, st.cured_in_rush, st.deaths_in_rush, st.repairs_in_rush
-  ))
+  local trophies = st.boss_trophies or 0
+  if trophies > 0 then
+    self.perks_header:setLabel(string.format(
+      "PERKS (%d) - Trophies: %d - Cured: %d, Deaths: %d",
+      total_perks, trophies, st.cured_in_rush, st.deaths_in_rush
+    ))
+  else
+    self.perks_header:setLabel(string.format(
+      "PERKS (%d) - Cured: %d, Deaths: %d, Repairs: %d",
+      total_perks, st.cured_in_rush, st.deaths_in_rush, st.repairs_in_rush
+    ))
+  end
   for _, perk in ipairs(Data.PERKS) do
     local p = self.perk_panels[perk.id]
     if p then

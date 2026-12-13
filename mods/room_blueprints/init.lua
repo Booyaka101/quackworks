@@ -7,6 +7,8 @@ local DATA_FILE = "blueprints.lua"
 
 local Core = ModLoader.requireModFile(MOD_ID, "blueprint_core.lua")
 local Furnisher = ModLoader.requireModFile(MOD_ID, "corridor_furnisher.lua")
+local Heatmaps = ModLoader.requireModFile(MOD_ID, "heatmaps.lua")
+local Wing = ModLoader.requireModFile(MOD_ID, "wing_blueprints.lua")
 local UIRoomBlueprintOverlay = ModLoader.requireModFile(MOD_ID, "overlay.lua")
 local UIRoomBlueprints = ModLoader.requireModFile(MOD_ID, "ui_blueprints.lua")
 local UIBlueprintShareDialog = ModLoader.requireModFile(MOD_ID, "ui_share_dialog.lua")
@@ -15,6 +17,7 @@ local DockCards = ModLoader.requireModFile(MOD_ID, "ui_dock_cards.lua")
 
 -- Module-local state (never attached to World/Hospital/Room for 100% save safety)
 local blueprints = {}
+local wings = {}
 local auto_thermostat = false
 local active_overlay = nil
 local pending_op = nil
@@ -74,8 +77,19 @@ local function loadLibrary()
     else
       blueprints = {}
     end
+    if type(data.wings) == "table" then
+      wings = {}
+      for _, w in ipairs(data.wings) do
+        if type(w) == "table" and type(w.rooms) == "table" and #w.rooms > 0 and w.width and w.height then
+          wings[#wings + 1] = Wing.cloneWing(w)
+        end
+      end
+    else
+      wings = {}
+    end
   else
     blueprints = {}
+    wings = {}
   end
   if dirty then
     saveLibrary()
@@ -84,8 +98,9 @@ end
 
 saveLibrary = function()
   local ok, err = ModLoader.saveData(MOD_ID, {
-    version = 2,
+    version = 3,
     blueprints = blueprints,
+    wings = wings,
     auto_thermostat = auto_thermostat,
   }, DATA_FILE)
   if not ok then
@@ -371,14 +386,107 @@ end
 function Controller.importShareCode(ui, raw_str)
   local world = ui and ui.app and ui.app.world or nil
   local hospital = ui and ui.hospital or nil
-  local bp, err = Core.importShareCode(raw_str, hospital, world)
+  local cleaned = tostring(raw_str or ""):gsub("%s+", "")
+  if cleaned:sub(1, 7) == "CTHWP1:" then
+    local wing, err = Wing.importShareCode(cleaned, hospital, world)
+    if not wing then
+      return false, err or "Invalid wing share code."
+    end
+    wing.is_starter = nil
+    table.insert(wings, 1, wing)
+    saveLibrary()
+    return true, "Imported wing: " .. wing.name, "wings"
+  end
+
+  local bp, err = Core.importShareCode(cleaned, hospital, world)
   if not bp then
     return false, err or "Invalid blueprint share code."
   end
   bp.name = makeUniqueName(bp.name)
   table.insert(blueprints, 1, bp)
   saveLibrary()
-  return true, "Imported blueprint: " .. bp.name
+  return true, "Imported blueprint: " .. bp.name, "blueprints"
+end
+
+function Controller.getWings()
+  return wings
+end
+
+function Controller.getAllWings(hospital, world)
+  local list = {}
+  for i, w in ipairs(wings) do
+    local copy = Wing.cloneWing(w)
+    copy.is_starter = false
+    copy._saved_index = i
+    if hospital and world then
+      copy.estimated_cost = Wing.computeCost(copy, hospital, world)
+    end
+    list[#list + 1] = copy
+  end
+  for _, sw in ipairs(Wing.getStarterWings(hospital, world)) do
+    sw.is_starter = true
+    list[#list + 1] = sw
+  end
+  return list
+end
+
+function Controller.saveWingToLibrary(wing_bp)
+  if not wing_bp then return false, "Invalid wing." end
+  local copy = Wing.cloneWing(wing_bp)
+  copy.is_starter = nil
+  table.insert(wings, 1, copy)
+  saveLibrary()
+  return true, "Saved wing: " .. copy.name
+end
+
+function Controller.deleteWing(index)
+  if not wings[index] then return false end
+  table.remove(wings, index)
+  saveLibrary()
+  return true
+end
+
+function Controller.startPickWing(ui)
+  if not isGameplayUI(ui) then return end
+  closeConflictingWindows(ui)
+  active_overlay = UIRoomBlueprintOverlay(ui, "pick_wing", nil, Controller)
+  ModLoader.openWindow(ui, active_overlay)
+end
+
+function Controller.onWingBoxCaptured(ui, x1, y1, x2, y2)
+  if not isGameplayUI(ui) then return end
+  local wing, err = Wing.captureBox(x1, y1, x2, y2, ui.app.world, ui.hospital)
+  if not wing then
+    ui:playSound("wrong2.wav")
+    ModLoader.notify(ui, err or "Could not capture wing.")
+    return
+  end
+  table.insert(wings, 1, wing)
+  saveLibrary()
+  ui:playSound("YesX.wav")
+  local msg = string.format("Saved %s (%d rooms)!", wing.name, #(wing.rooms or {}))
+  ModLoader.notify(ui, msg)
+  Controller.openLibrary(ui, "wings", msg)
+end
+
+function Controller.startStampWing(ui, wing)
+  if not isGameplayUI(ui) or not wing then return end
+  closeConflictingWindows(ui)
+  active_overlay = UIRoomBlueprintOverlay(ui, "stamp_wing", { wing = wing }, Controller)
+  ModLoader.openWindow(ui, active_overlay)
+end
+
+function Controller.onWingStampConfirmed(ui, wing, tx, ty)
+  if not isGameplayUI(ui) or not wing then return end
+  local built_rooms, placed_corr, spent, err = Wing.buildWing(wing, tx, ty, ui.app.world, ui.hospital, ui)
+  if not built_rooms or #built_rooms == 0 then
+    ui:playSound("wrong2.wav")
+    ModLoader.notify(ui, "Wing stamp failed: " .. tostring(err or "invalid location"))
+    return
+  end
+  ui:playSound("cashreg.wav")
+  ModLoader.notify(ui, string.format("Stamped %s (%d rooms, %d items, $%d)!",
+      Core.unwrapString(wing.name, "Wing"), #built_rooms, placed_corr, spent))
 end
 
 function Controller.openShareExport(ui, bp)
@@ -713,7 +821,15 @@ ModLoader.addMenuAction("Pro Starter Templates", function(ui)
   Controller.openLibrary(ui, "starters")
 end)
 
-ModLoader.addMenuAction("Import Blueprint Code (CTHBP1)", function(ui)
+ModLoader.addMenuAction("Wing Blueprints & Architect", function(ui)
+  Controller.openLibrary(ui, "wings")
+end)
+
+ModLoader.addMenuAction("Capture Hospital Wing", function(ui)
+  Controller.startPickWing(ui)
+end)
+
+ModLoader.addMenuAction("Import Blueprint or Wing Code", function(ui)
   Controller.openShareImport(ui)
 end)
 
@@ -810,5 +926,8 @@ if ModLoader.registerHudPill then
   })
 end
 
-ModLoader.log(MOD_ID, string.format("Loaded (%d saved blueprints, thermostat=%s).",
-    #blueprints, auto_thermostat and "ON" or "OFF"))
+-- Register 4 Live Floor Heatmaps via shared ModLoader map overlay registry
+Heatmaps.registerAll(MOD_ID)
+
+ModLoader.log(MOD_ID, string.format("Loaded (%d saved blueprints, %d wings, thermostat=%s).",
+    #blueprints, #wings, auto_thermostat and "ON" or "OFF"))

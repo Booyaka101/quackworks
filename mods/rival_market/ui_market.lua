@@ -31,9 +31,10 @@ local LIST_ROW_H = 26
 local LIST_ROW_STEP = 29
 
 local TABS = {
-  { id = "rivals", label = "Rivals & Market", tooltip = "Live leaderboard, cure patents, research boosts, and specialist headhunting" },
+  { id = "rivals",    label = "Rivals",    tooltip = "Live leaderboard, cure patents, research boosts, and specialist headhunting" },
+  { id = "diplomacy", label = "Diplomacy", tooltip = "Sign Medical Alliances (+15% royalties, no poaching) or run Counter-PR campaigns" },
   { id = "contracts", label = "Contracts", tooltip = "Active timed contracts and available rival offers" },
-  { id = "log", label = "Market Log", tooltip = "Timestamped history of royalties, contracts, headhunts, and poaching events" },
+  { id = "log",       label = "Log",       tooltip = "Timestamped history of royalties, contracts, headhunts, and poaching events" },
 }
 
 local function setPanelColor(panel, col)
@@ -46,12 +47,12 @@ local function setPanelColor(panel, col)
 end
 
 local function badgeColorForTag(tag)
-  if tag == "ROYALTY" or tag == "PATENT" then return col_warn end
+  if tag == "ROYALTY" or tag == "PATENT" or tag == "ALLY" then return col_warn end
   if tag == "TRIAL" or tag == "ACTIVE" then return col_ok end
   if tag == "TV CREW" then return col_purple end
   if tag == "OVERFLOW" then return col_cyan end
   if tag == "AUCTION" or tag == "RESEARCH" then return col_btn end
-  if tag == "POACH" then return col_crit end
+  if tag == "POACH" or tag == "SCOOP" then return col_crit end
   if tag == "HEADHUNT" then return col_cyan end
   if tag == "CONTRACT" then return col_ok end
   return col_neutral
@@ -84,9 +85,14 @@ function UIRivalMarket:UIRivalMarket(ui, initial_tab)
   self.market_font = font
 
   -- Header Bar (y = 8, h = 22)
-  local hdr = self:addBevelPanel(10, 8, 446, 22, col_header)
-  hdr:setLabel("RIVAL HOSPITALS & MEDICAL MARKET (Ctrl+Shift+M)", font, "center"):setAutoClip(true)
+  local hdr = self:addBevelPanel(10, 8, 372, 22, col_header)
+  hdr:setLabel("RIVAL HOSPITALS & MEDICAL MARKET", font, "center"):setAutoClip(true)
   hdr.lowered = true
+
+  local btn_gaz_p = self:addBevelPanel(386, 8, 72, 22, col_warn)
+  btn_gaz_p:setLabel("Gazette", font, "center")
+  btn_gaz_p:makeButton(0, 0, 72, 22, nil, self.onOpenGazette)
+    :setTooltip("Read The Daily Quack hospital newspaper (Ctrl+Shift+N)")
 
   local btn_ref_p = self:addBevelPanel(462, 8, 74, 22, col_btn)
   btn_ref_p:setLabel("Refresh", font, "center")
@@ -98,14 +104,15 @@ function UIRivalMarket:UIRivalMarket(ui, initial_tab)
   btn_x_p:makeButton(0, 0, 28, 22, nil, self.close)
     :setTooltip("Close Rival Market (Esc)")
 
-  -- Tab Bar (y = 34, h = 22)
+  -- Tab Bar (y = 34, h = 22, 4 crisp tabs across 10..570)
   self.tab_panels = {}
   self.tab_buttons = {}
   for idx, tab in ipairs(TABS) do
-    local tx = 10 + (idx - 1) * 189
-    local panel = self:addBevelPanel(tx, 34, 182, 22, col_tab)
+    local tx = 10 + (idx - 1) * 141
+    local tw = (idx == #TABS) and 137 or 136
+    local panel = self:addBevelPanel(tx, 34, tw, 22, col_tab)
     panel:setLabel(tab.label, font, "center"):setAutoClip(true)
-    local btn = panel:makeButton(0, 0, 182, 22, nil, self.onTabClick):setTooltip(tab.tooltip)
+    local btn = panel:makeButton(0, 0, tw, 22, nil, self.onTabClick):setTooltip(tab.tooltip)
     btn.tab_id = tab.id
     self.tab_panels[tab.id] = panel
     self.tab_buttons[tab.id] = btn
@@ -120,13 +127,15 @@ function UIRivalMarket:UIRivalMarket(ui, initial_tab)
   self.summary_action_panel:setLabel("New Offers", font, "center"):setAutoClip(true)
   self.summary_action_btn = self.summary_action_panel:makeButton(0, 0, 108, 22, nil, self.onSummaryActionClick)
 
-  -- Build all 3 tab views cleanly
+  -- Build all 4 tab views cleanly
   self.rivals_widgets = {}
   self.poach_widgets = {}
+  self.diplo_widgets = {}
   self.contract_widgets = {}
   self.log_widgets = {}
 
   self:buildRivalsView(font)
+  self:buildDiplomacyView(font)
   self:buildContractsView(font)
   self:buildLogView(font)
 
@@ -274,6 +283,62 @@ function UIRivalMarket:buildRivalsView(font)
   self.active_patents_panel:setLabel("", font, "left"):setAutoClip(true)
   self.active_patents_panel.lowered = true
   self:trackWidget(rw, self.active_patents_panel)
+end
+
+function UIRivalMarket:buildDiplomacyView(font)
+  local dw = self.diplo_widgets
+
+  -- 3 Rival Diplomacy Cards (y = 88, 162, 236, each 68px tall)
+  self.diplo_cards = {}
+  for i = 1, 3 do
+    local cy = 88 + (i - 1) * 74
+    local box = self:addBevelPanel(10, cy, 560, 68, (i % 2 == 1) and col_row or col_row_alt)
+    box.lowered = true
+    self:trackWidget(dw, box)
+
+    local hdr_p = self:addBevelPanel(16, cy + 6, 304, 22, col_subhdr)
+    hdr_p:setLabel("", font, "left"):setAutoClip(true)
+    hdr_p.lowered = true
+    self:trackWidget(dw, hdr_p)
+
+    local stat_p = self:addBevelPanel(16, cy + 34, 304, 26, col_panel)
+    stat_p:setLabel("", font, "left"):setAutoClip(true)
+    stat_p.lowered = true
+    self:trackWidget(dw, stat_p)
+
+    local ally_p = self:addBevelPanel(326, cy + 14, 116, 40, col_ok)
+    ally_p:setLabel("Ally ($1,500)", font, "center")
+    local ally_btn = ally_p:makeButton(0, 0, 116, 40, nil, self.onFormAlliance)
+    ally_btn.slot_index = i
+    self:trackWidget(dw, ally_p, ally_btn)
+
+    local pr_p = self:addBevelPanel(448, cy + 14, 116, 40, col_crit)
+    pr_p:setLabel("PR ($800)", font, "center")
+    local pr_btn = pr_p:makeButton(0, 0, 116, 40, nil, self.onLaunchCounterPR)
+    pr_btn.slot_index = i
+    self:trackWidget(dw, pr_p, pr_btn)
+
+    self.diplo_cards[i] = {
+      hdr_panel = hdr_p,
+      stat_panel = stat_p,
+      ally_panel = ally_p,
+      ally_btn = ally_btn,
+      pr_panel = pr_p,
+      pr_btn = pr_btn,
+    }
+  end
+
+  -- Bottom Gazette Press Banner inside Diplomacy tab (y = 314, h = 40)
+  local gaz_banner = self:addBevelPanel(10, 314, 372, 40, col_panel)
+  gaz_banner:setLabel("The Daily Quack: Press scoops, gossip & records", font, "left"):setAutoClip(true)
+  gaz_banner.lowered = true
+  self:trackWidget(dw, gaz_banner)
+
+  local gaz_open_p = self:addBevelPanel(388, 314, 182, 40, col_warn)
+  gaz_open_p:setLabel("Read Daily Quack", font, "center"):setAutoClip(true)
+  local gaz_open_btn = gaz_open_p:makeButton(0, 0, 182, 40, nil, self.onOpenGazette)
+    :setTooltip("Open The Daily Quack 1997 hospital newspaper (Ctrl+Shift+N)")
+  self:trackWidget(dw, gaz_open_p, gaz_open_btn)
 end
 
 function UIRivalMarket:buildContractsView(font)
@@ -442,6 +507,7 @@ function UIRivalMarket:selectTab(tab_id)
 
   setBucketVisible(self.rivals_widgets, self.active_tab == "rivals")
   setBucketVisible(self.poach_widgets, false)
+  setBucketVisible(self.diplo_widgets, self.active_tab == "diplomacy")
   setBucketVisible(self.contract_widgets, self.active_tab == "contracts")
   setBucketVisible(self.log_widgets, self.active_tab == "log")
 
@@ -461,10 +527,10 @@ function UIRivalMarket:refresh()
 
   local st = Rivals.getState(world)
 
-  -- Dynamic tab counts
+  -- Dynamic tab counts (compact for 136px tabs)
   local offer_n = #st.offers + #st.active_contracts
   self.tab_panels["contracts"]:setLabel(string.format("Contracts (%d)", offer_n))
-  self.tab_panels["log"]:setLabel(string.format("Market Log (%d)", #st.market_log))
+  self.tab_panels["log"]:setLabel(string.format("Log (%d)", #st.market_log))
 
   -- Bottom status bar (compact so Cash + Rep + Patents + Royalties never clip at 4K)
   local royalties = Rivals.getTotalMonthlyRoyalties()
@@ -478,6 +544,8 @@ function UIRivalMarket:refresh()
 
   if self.active_tab == "rivals" then
     self:renderRivalsTab(world, hosp, st)
+  elseif self.active_tab == "diplomacy" then
+    self:renderDiplomacyTab(world, hosp, st)
   elseif self.active_tab == "contracts" then
     self:renderContractsTab(world, hosp, st)
   else
@@ -677,6 +745,66 @@ function UIRivalMarket:renderHeadhuntSlot(slot, cand, world, hosp)
   row.hire_btn:enable(can_afford)
   row.hire_btn.cand_id = cand.id
   row.hire_btn:setTooltip("Pay buyout fee plus first salary and spawn specialist into your corridor")
+end
+
+function UIRivalMarket:renderDiplomacyTab(world, hosp, st)
+  local allied_n = Rivals.getAlliedCount()
+  self.summary_panel:setLabel(string.format(
+    "Alliances: %d of 3 - Allied Royalties +15%% - Zero Poaching", allied_n
+  ))
+  self.summary_action_panel:setVisible(true)
+  setPanelColor(self.summary_action_panel, col_warn)
+  self.summary_action_panel:setLabel("Open Gazette")
+  self.summary_action_btn:enable(true)
+  self.summary_action_btn:setTooltip("Read The Daily Quack hospital newspaper (Ctrl+Shift+N)")
+
+  local cur_month = Rivals.getDateTuple(world)
+  local can_ally_cash = world.free_build_mode or ((hosp.balance or 0) >= Rivals.ALLIANCE_COST)
+  local can_pr_cash = world.free_build_mode or ((hosp.balance or 0) >= Rivals.COUNTER_PR_COST)
+
+  for i = 1, 3 do
+    local card = self.diplo_cards[i]
+    local rv = st.rivals and st.rivals[i]
+    if card and rv then
+      local diplo = Rivals.getDiplomacy(rv.id)
+      local status_str = diplo.allied and "ALLIED" or "RIVAL"
+      card.hdr_panel:setLabel(string.format("%s - %s (%s)", rv.name, rv.short_tag or "Rival", status_str))
+      setPanelColor(card.hdr_panel, diplo.allied and col_player_row or col_subhdr)
+
+      if diplo.allied then
+        card.stat_panel:setLabel(string.format("Rep %d - Allied: +15%% royalties & trials", rv.reputation))
+      else
+        card.stat_panel:setLabel(string.format("Rep %d - Cash %s - Cured %d", rv.reputation, Rivals.formatCash(rv.cash), rv.cured))
+      end
+
+      if diplo.allied then
+        card.ally_panel:setLabel("ALLIED")
+        setPanelColor(card.ally_panel, col_player_row)
+        card.ally_btn:enable(false)
+        card.ally_btn:setTooltip(rv.name .. " is allied: +15% patent royalties, +15% trials, and zero Consultant poaching.")
+      else
+        card.ally_panel:setLabel("Ally (" .. Rivals.formatCash(Rivals.ALLIANCE_COST) .. ")")
+        setPanelColor(card.ally_panel, can_ally_cash and col_ok or col_neutral)
+        card.ally_btn:enable(can_ally_cash)
+        card.ally_btn:setTooltip("Pay $1,500 to form a Medical Alliance: +15% royalties, +15% trials, and stops poaching!")
+      end
+
+      local pr_cooldown = (diplo.last_pr_month == cur_month and cur_month > 0)
+      if pr_cooldown then
+        card.pr_panel:setLabel("PR Used")
+        setPanelColor(card.pr_panel, col_neutral)
+        card.pr_btn:enable(false)
+        card.pr_btn:setTooltip("Already published a Counter-PR scoop against " .. rv.name .. " this month.")
+      else
+        card.pr_panel:setLabel("PR (" .. Rivals.formatCash(Rivals.COUNTER_PR_COST) .. ")")
+        setPanelColor(card.pr_panel, can_pr_cash and col_crit or col_neutral)
+        card.pr_btn:enable(can_pr_cash)
+        card.pr_btn:setTooltip("Pay $800 for +25 Rep, -15 rival Rep, and a spicy scoop in The Daily Quack!")
+      end
+    end
+  end
+
+  self.footer_panel:setLabel("Form Medical Alliances for +15% royalties or launch Counter-PR scoops!")
 end
 
 function UIRivalMarket:renderContractsTab(world, hosp, st)
@@ -903,9 +1031,50 @@ function UIRivalMarket:onSummaryActionClick()
     Rivals.refreshHeadhuntPool(world)
     Rivals.addLog("HEADHUNT", "Scouted 3 fresh specialist candidates from rival hospitals.", world)
     self:refresh()
+  elseif self.active_tab == "diplomacy" then
+    self:onOpenGazette()
   elseif self.active_tab == "contracts" then
     Contracts.refreshOffersOnDemand(self.ui, world)
     self:refresh()
+  end
+end
+
+function UIRivalMarket:onFormAlliance(_, btn)
+  if not btn or not btn.slot_index then return end
+  local world = self.ui and self.ui.app and self.ui.app.world
+  local st = Rivals.getState(world)
+  local rv = st.rivals and st.rivals[btn.slot_index]
+  if not rv then return end
+  local ok = Rivals.formAlliance(rv.id, self.ui, world)
+  if not ok and self.ui and self.ui.playSound then
+    pcall(self.ui.playSound, self.ui, "wrong2.wav")
+  end
+  self:refresh()
+end
+
+function UIRivalMarket:onLaunchCounterPR(_, btn)
+  if not btn or not btn.slot_index then return end
+  local world = self.ui and self.ui.app and self.ui.app.world
+  local st = Rivals.getState(world)
+  local rv = st.rivals and st.rivals[btn.slot_index]
+  if not rv then return end
+  local ok = Rivals.launchCounterPR(rv.id, self.ui, world)
+  if not ok and self.ui and self.ui.playSound then
+    pcall(self.ui.playSound, self.ui, "wrong2.wav")
+  end
+  self:refresh()
+end
+
+function UIRivalMarket:onOpenGazette()
+  local u = self.ui
+  local UIGazetteCls = rawget(_G, "UIGazette")
+  if not u or not UIGazetteCls then return end
+  self:close()
+  local existing = u:getWindow(UIGazetteCls)
+  if existing then
+    existing:refresh()
+  else
+    ModLoader.openWindow(u, UIGazetteCls(u))
   end
 end
 

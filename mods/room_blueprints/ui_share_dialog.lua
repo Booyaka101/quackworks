@@ -3,6 +3,7 @@
 -- Zero closures; mod_transient = true; 100% Font01V-safe ASCII.
 
 local Core = ModLoader.requireModFile("room_blueprints", "blueprint_core.lua")
+local Wing = ModLoader.requireModFile("room_blueprints", "wing_blueprints.lua")
 
 local COL_BG      = { red = 138, green = 148, blue = 186 }
 local COL_HEADER  = { red = 78,  green = 96,  blue = 142 }
@@ -81,7 +82,7 @@ function UIBlueprintShareDialog:UIBlueprintShareDialog(ui, controller, mode, blu
   self.code_panel.lowered = true
   self.code_box = self.code_panel:makeTextbox(nil, nil)
       :allowedInput("all")
-      :characterLimit(2048)
+      :characterLimit(8192)
 
   -- Wrapped code preview panel (so full CTHBP1 code is readable at a glance)
   self.preview_panel = self:addBevelPanel(10, 96, 440, 56, COL_PANEL)
@@ -124,10 +125,17 @@ function UIBlueprintShareDialog:refreshMode()
   end
 
   if self.mode == "export" and self.blueprint then
-    local code, err = Core.exportShareCode(self.blueprint)
+    local is_wing = (self.blueprint.kind == "wing")
+    local code, err
+    if is_wing then
+      code, err = Wing.exportShareCode(self.blueprint)
+    else
+      code, err = Core.exportShareCode(self.blueprint)
+    end
     self.share_code = code or ""
-    local nm = Core.unwrapString(self.blueprint.name or self.blueprint.room_name, self.blueprint.room_id)
-    self.title_panel:setLabel("Export Blueprint Code (CTHBP1)", self.font, "center")
+    local nm = Core.unwrapString(self.blueprint.name or self.blueprint.room_name, self.blueprint.room_id or "Wing")
+    self.title_panel:setLabel(is_wing and "Export Wing Code (CTHWP1)" or "Export Blueprint Code (CTHBP1)",
+        self.font, "center")
     self.info_panel:setLabel(" Share: " .. nm, self.font, "left")
     self.code_box:setText(self.share_code)
     self:refreshPreview(self.share_code)
@@ -135,12 +143,12 @@ function UIBlueprintShareDialog:refreshMode()
     self.btn_left_panel:setLabel("Copy Clipboard", self.font, "center")
     self.btn_left_panel:setColour(COL_GREEN)
     self.btn_left:enable(#self.share_code > 0)
-    self.btn_left:setTooltip("Copy this CTHBP1 share code to your system clipboard")
+    self.btn_left:setTooltip("Copy this share code to your clipboard")
 
     self.btn_mid_panel:setLabel("Import a Code", self.font, "center")
     self.btn_mid_panel:setColour(COL_BLUE)
     self.btn_mid:enable(true)
-    self.btn_mid:setTooltip("Switch to Import mode to paste a friend's blueprint code")
+    self.btn_mid:setTooltip("Switch to Import mode to paste a CTHBP1 or CTHWP1 code")
 
     if err then
       self:setStatus("Export error: " .. tostring(err))
@@ -149,8 +157,8 @@ function UIBlueprintShareDialog:refreshMode()
     end
   else
     self.mode = "import"
-    self.title_panel:setLabel("Import Blueprint Code (CTHBP1)", self.font, "center")
-    self.info_panel:setLabel(" Click Paste & Import, or type a CTHBP1 code below:", self.font, "left")
+    self.title_panel:setLabel("Import Code (CTHBP1 or CTHWP1)", self.font, "center")
+    self.info_panel:setLabel(" Click Paste & Import, or type a CTHBP1 or CTHWP1 code:", self.font, "left")
     self.code_box:setText(self.share_code or "")
     self:refreshPreview(self.share_code or "")
 
@@ -181,14 +189,14 @@ function UIBlueprintShareDialog:runImport(raw_str)
   local cleaned = tostring(raw_str or ""):gsub("%s+", "")
   self:setCodeText(cleaned)
 
-  local ok, res_or_err = self.controller.importShareCode(self.ui, cleaned)
+  local ok, res_or_err, target_tab = self.controller.importShareCode(self.ui, cleaned)
   if ok then
     self.ui:playSound("YesX.wav")
     local ui = self.ui
     local ctrl = self.controller
     self.reopen_library_on_close = false
     self:close()
-    ctrl.openLibrary(ui, "blueprints", res_or_err)
+    ctrl.openLibrary(ui, target_tab or "blueprints", res_or_err)
     return true
   else
     self.ui:playSound("wrong2.wav")

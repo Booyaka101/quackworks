@@ -315,10 +315,24 @@ function UIStaffHallOfFame:renderRows()
       setPanelColor(row.medal_panel, entry.medal.accent)
       row.medal_panel:setLabel(medal_label)
 
+      local name_tip = entry.tooltip
+      local rec = entry.record
+      if rec then
+        if rec.honorific then
+          name_tip = name_tip .. " - Title: " .. rec.honorific
+        end
+        if rec.is_protege and rec.trained_by then
+          name_tip = name_tip .. " - Trained by " .. rec.trained_by .. " (+15%)"
+        end
+        if rec.chemistry_note then
+          name_tip = name_tip .. " - Note: " .. rec.chemistry_note
+        end
+      end
+
       setPanelColor(row.name_panel, row_col)
       row.name_panel:setLabel(entry.name .. " (" .. entry.short_class .. ")")
       row.name_btn:enable(true)
-      row.name_btn:setTooltip(entry.tooltip)
+      row.name_btn:setTooltip(name_tip)
 
       setPanelColor(row.traits_panel, row_col)
       row.traits_panel:setLabel(entry.trait_short)
@@ -365,11 +379,33 @@ function UIStaffHallOfFame:renderDetailStrip()
     return
   end
 
-  local line1 = string.format(
-    "%s (%s) - %s (Score %d) - Service: %s",
-    entry.name, entry.class_name, entry.medal.name, entry.score, entry.years_str
-  )
+  local rec = entry.record
+  local line1
+  if rec and rec.honorific then
+    line1 = string.format(
+      "%s - %s (%s) - %s (%d) - %s",
+      entry.name, rec.honorific, entry.short_class, entry.medal.name, entry.score, entry.years_str
+    )
+  else
+    line1 = string.format(
+      "%s (%s) - %s (Score %d) - Service: %s",
+      entry.name, entry.class_name, entry.medal.name, entry.score, entry.years_str
+    )
+  end
+
   local line2 = entry.compact_effects or Traits.formatCompactEffects(entry.traits)
+  if rec and rec.is_protege and rec.trained_by then
+    local badge = "Trained by " .. rec.trained_by .. " (+15%)"
+    if #badge + #line2 + 3 <= 74 then
+      line2 = badge .. " - " .. line2
+    else
+      line2 = badge .. " - " .. (entry.trait_short or "")
+    end
+  elseif rec and rec.chemistry_note and rec.chemistry_note ~= "" then
+    if #line2 + #rec.chemistry_note + 3 <= 74 then
+      line2 = line2 .. " - " .. rec.chemistry_note
+    end
+  end
   self.detail_panel:setLabel({ line1, line2 })
 
   local alive = entry.is_active and Career.isStaffAliveOnMap(entry.staff, self.hospital)

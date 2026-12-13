@@ -3,6 +3,7 @@
 -- 100% strict.lua & persistance.lua compliant (zero closures on buttons, mod_transient).
 
 local Popups = ModLoader.requireModFile("visual_juice", "popups.lua")
+local ShiftCycle = ModLoader.requireModFile("visual_juice", "shift_cycle.lua")
 
 class "UIVisualJuice" (UIResizable)
 
@@ -27,7 +28,7 @@ local function setPanelColor(panel, col)
 end
 
 function UIVisualJuice:UIVisualJuice(ui)
-  self:UIResizable(ui, 460, 356, col_bg)
+  self:UIResizable(ui, 460, 432, col_bg)
 
   self.ui = ui
   self.mod_transient = true
@@ -119,13 +120,34 @@ function UIVisualJuice:UIVisualJuice(ui)
   self.spd_note = self:addColourPanel(18, 242, 424, 18, col_box.red, col_box.green, col_box.blue)
   self.spd_note:setLabel("Popups are transient and clear on save or exit.", font, "center"):setAutoClip(true)
 
+  -- Section 2b: Dynamic Day-Night Shift Lighting Cycle
+  local shift_box = self:addBevelPanel(12, 272, 436, 74, col_box)
+  shift_box.lowered = true
+
+  self.shift_header = self:addBevelPanel(18, 278, 424, 20, col_header)
+  self.shift_header:setLabel("SHIFT CYCLE - DAY SHIFT", font, "center"):setAutoClip(true)
+  self.shift_header.lowered = true
+
+  self.btn_shift_mode_panel = self:addBevelPanel(18, 302, 224, 24, col_on)
+  self.btn_shift_mode_panel:setLabel("Shift Cycle: Visual Only", font, "center"):setAutoClip(true)
+  self.btn_shift_mode_panel:makeButton(0, 0, 224, 24, nil, self.onCycleShiftMode)
+    :setTooltip("Cycle Shift Lighting: Visual Only, Night Bonus (+25% night cures), or OFF.")
+
+  self.btn_shift_prev_panel = self:addBevelPanel(250, 302, 192, 24, col_btn)
+  self.btn_shift_prev_panel:setLabel("Preview: Auto", font, "center"):setAutoClip(true)
+  self.btn_shift_prev_panel:makeButton(0, 0, 192, 24, nil, self.onCycleShiftPreview)
+    :setTooltip("Preview Morning, Day, Evening, or Night shift tint immediately (or Auto by date).")
+
+  self.shift_note = self:addColourPanel(18, 328, 424, 16, col_box.red, col_box.green, col_box.blue)
+  self.shift_note:setLabel("Morning - Day - Evening - Night lighting below UI.", font, "center"):setAutoClip(true)
+
   -- Section 3: Preview & Footer
-  local btn_test_panel = self:addBevelPanel(12, 272, 436, 28, col_accent)
+  local btn_test_panel = self:addBevelPanel(12, 354, 436, 28, col_accent)
   btn_test_panel:setLabel("Spawn Sample Popups Now", font, "center")
   btn_test_panel:makeButton(0, 0, 436, 28, nil, self.onTestPopups)
     :setTooltip("Preview live floating popups over your hospital immediately.")
 
-  local btn_close_panel = self:addBevelPanel(12, 310, 436, 30, col_btn)
+  local btn_close_panel = self:addBevelPanel(12, 390, 436, 30, col_btn)
   btn_close_panel:setLabel("Close (Ctrl+Shift+J or Esc)", font, "center")
   btn_close_panel:makeButton(0, 0, 436, 30, nil, self.close)
     :setTooltip("Close the Visual Juice settings window.")
@@ -166,6 +188,40 @@ function UIVisualJuice:refresh()
   setPanelColor(self.btn_slow_panel, mode == "slow" and col_slow or col_btn)
   setPanelColor(self.btn_norm_panel, mode == "normal" and col_on or col_btn)
   setPanelColor(self.btn_turbo_panel, mode == "turbo" and col_turbo or col_btn)
+
+  -- Day/Night Shift Cycle status
+  local shift_mode = ShiftCycle.getMode()
+  local shift = ShiftCycle.getCurrentShift(TheApp and TheApp.world)
+  local prev = ShiftCycle.getPreviewShiftId()
+  if shift_mode.id == "off" then
+    setPanelColor(self.shift_header, col_header)
+    self.shift_header:setLabel("SHIFT CYCLE - DISABLED")
+    setPanelColor(self.btn_shift_mode_panel, col_off)
+    self.shift_note:setLabel("Enable Visual Only or Night Bonus for shift lighting.")
+  else
+    setPanelColor(self.shift_header, shift.color)
+    local suffix = (shift_mode.id == "night_bonus" and shift.id == "night") and " (BONUS ON!)" or ""
+    self.shift_header:setLabel("SHIFT CYCLE - " .. shift.label:upper() .. suffix)
+    setPanelColor(self.btn_shift_mode_panel, shift_mode.id == "night_bonus" and col_accent or col_on)
+    if shift_mode.id == "night_bonus" then
+      self.shift_note:setLabel("Night (Days 21-31): +25% cures, 0.8x flow, +15% tire")
+    else
+      self.shift_note:setLabel("Morning - Day - Evening - Night tint below UI.")
+    end
+  end
+  self.btn_shift_mode_panel:setLabel("Shift: " .. shift_mode.label)
+  local prev_lbl = prev and (prev:sub(1, 1):upper() .. prev:sub(2)) or "Auto"
+  self.btn_shift_prev_panel:setLabel("Preview: " .. prev_lbl)
+end
+
+function UIVisualJuice:onCycleShiftMode()
+  ShiftCycle.cycleMode()
+  self:refresh()
+end
+
+function UIVisualJuice:onCycleShiftPreview()
+  ShiftCycle.cyclePreviewShift()
+  self:refresh()
 end
 
 function UIVisualJuice:onToggleKey(_, btn)

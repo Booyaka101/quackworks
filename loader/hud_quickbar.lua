@@ -18,10 +18,11 @@ local BAR_Y = 22
 local BAR_H = 26
 local PILL_H = 20
 local PILL_Y = 3
-local PILL_GAP = 4
-local BAR_PAD_X = 4
-local MIN_PILL_W = 46
-local MAX_PILL_W = 128
+local PILL_GAP = 3
+local ROW_GAP = 3
+local BAR_PAD_X = 3
+local MIN_PILL_W = 36
+local MAX_PILL_W = 114
 
 local COL = {
   bg      = { red = 78,  green = 72,  blue = 116 },
@@ -94,10 +95,10 @@ function UICorsixQuickBar:measureTextWidth(text)
   if self.measure_font and type(self.measure_font.sizeOf) == "function" then
     local ok, px = pcall(self.measure_font.sizeOf, self.measure_font, text)
     if ok and type(px) == "number" and px > 0 then
-      return math.ceil(px / s) + 14
+      return math.ceil(px / s) + 10
     end
   end
-  return (#text * 7) + 14
+  return (#text * 7) + 10
 end
 
 function UICorsixQuickBar:clearPillWidgets()
@@ -155,7 +156,8 @@ function UICorsixQuickBar:layoutPills()
 
   local s = (TheApp and TheApp.config and TheApp.config.ui_scale) or 1
   local sw = (TheApp and TheApp.config and TheApp.config.width) and math.floor(TheApp.config.width / s) or 640
-  local max_bar_w = math.max(200, sw - BAR_X * 2)
+  -- On wide screens (e.g. 4K@3x sw=1280), keep generous room on the right for UIRushHud
+  local max_bar_w = (sw >= 960) and math.min(sw - BAR_X * 2, sw - 330) or math.max(200, sw - BAR_X * 2)
 
   local total_w = BAR_PAD_X * 2 + (count - 1) * PILL_GAP
   for i = 1, count do
@@ -167,7 +169,61 @@ function UICorsixQuickBar:layoutPills()
     total_w = total_w + w
   end
 
-  -- Shrink proportionally if screen is narrow (e.g. 640x480@1x with 7 pills)
+  -- Use 2 compact rows if single-row layout overflows available width with 7+ pills (e.g. 640x480@1x)
+  local use_two_rows = (total_w > max_bar_w) and (count >= 7)
+  if use_two_rows then
+    local split_at = math.ceil(count / 2)
+    local row_widths = { BAR_PAD_X * 2, BAR_PAD_X * 2 }
+    local row_counts = { split_at, count - split_at }
+    for i = 1, count do
+      local r = (i <= split_at) and 1 or 2
+      row_widths[r] = row_widths[r] + entries[i].width
+    end
+    for r = 1, 2 do
+      if row_counts[r] > 1 then
+        row_widths[r] = row_widths[r] + (row_counts[r] - 1) * PILL_GAP
+      end
+      if row_widths[r] > max_bar_w then
+        local avail = max_bar_w - BAR_PAD_X * 2 - math.max(0, row_counts[r] - 1) * PILL_GAP
+        local sum_p = row_widths[r] - BAR_PAD_X * 2 - math.max(0, row_counts[r] - 1) * PILL_GAP
+        local sc = avail / math.max(sum_p, 1)
+        row_widths[r] = BAR_PAD_X * 2 + math.max(0, row_counts[r] - 1) * PILL_GAP
+        local s_i = (r == 1) and 1 or (split_at + 1)
+        local e_i = (r == 1) and split_at or count
+        for i = s_i, e_i do
+          entries[i].width = math.max(32, math.floor(entries[i].width * sc))
+          row_widths[r] = row_widths[r] + entries[i].width
+        end
+      end
+    end
+
+    local x1, x2 = BAR_PAD_X, BAR_PAD_X
+    local y2 = PILL_Y + PILL_H + ROW_GAP
+    for i = 1, count do
+      local e = entries[i]
+      if i <= split_at then
+        e.panel:setPosition(x1, PILL_Y)
+        e.panel:setSize(e.width, PILL_H)
+        e.button:setPosition(x1, PILL_Y)
+        e.button:setSize(e.width, PILL_H)
+        x1 = x1 + e.width + PILL_GAP
+      else
+        e.panel:setPosition(x2, y2)
+        e.panel:setSize(e.width, PILL_H)
+        e.button:setPosition(x2, y2)
+        e.button:setSize(e.width, PILL_H)
+        x2 = x2 + e.width + PILL_GAP
+      end
+    end
+
+    local bar_w = math.max(row_widths[1], row_widths[2])
+    local bar_h = PILL_Y * 2 + PILL_H * 2 + ROW_GAP
+    self:setSize(bar_w, bar_h)
+    self:setPosition(BAR_X, BAR_Y)
+    return
+  end
+
+  -- Single-row layout (proportional shrink if slightly over max_bar_w)
   if total_w > max_bar_w then
     local avail = max_bar_w - BAR_PAD_X * 2 - (count - 1) * PILL_GAP
     local sum_pills = total_w - BAR_PAD_X * 2 - (count - 1) * PILL_GAP
@@ -175,7 +231,7 @@ function UICorsixQuickBar:layoutPills()
     total_w = BAR_PAD_X * 2 + (count - 1) * PILL_GAP
     for i = 1, count do
       local e = entries[i]
-      local w = math.max(36, math.floor(e.width * scale))
+      local w = math.max(34, math.floor(e.width * scale))
       e.width = w
       total_w = total_w + w
     end
@@ -278,7 +334,7 @@ function UICorsixQuickBar:syncVisibilityAndContent(force)
     if tip ~= e.last_tip or force then
       e.last_tip = tip
       if tip then
-        e.button:setTooltip(tip, math.floor(e.button.x + e.width / 2), BAR_H + 18)
+        e.button:setTooltip(tip, math.floor(e.button.x + e.width / 2), (self.height or BAR_H) + 18)
       else
         e.button:setTooltip(nil)
       end
@@ -287,10 +343,11 @@ function UICorsixQuickBar:syncVisibilityAndContent(force)
 
   if needs_layout then
     self:layoutPills()
+    local tip_y = (self.height or BAR_H) + 18
     for i = 1, #self.pill_entries do
       local e = self.pill_entries[i]
       if e.last_tip then
-        e.button:setTooltip(e.last_tip, math.floor(e.button.x + e.width / 2), BAR_H + 18)
+        e.button:setTooltip(e.last_tip, math.floor(e.button.x + e.width / 2), tip_y)
       end
     end
   end

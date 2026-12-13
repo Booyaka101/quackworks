@@ -89,6 +89,9 @@ local function makeDefaultState()
     quarter_deaths = 0,
     quarter_research_pts = 0,
     quarter_vips_pleased = 0,
+    -- Round 7 Boss Wave progression & Trophies
+    boss_trophies = 0,
+    boss_waves_cleared = 0,
   }
 end
 
@@ -137,6 +140,8 @@ local function sanitizeState(raw)
   s.quarter_deaths = math.max(0, math.floor(tonumber(raw.quarter_deaths) or 0))
   s.quarter_research_pts = math.max(0, math.floor(tonumber(raw.quarter_research_pts) or 0))
   s.quarter_vips_pleased = math.max(0, math.floor(tonumber(raw.quarter_vips_pleased) or 0))
+  s.boss_trophies = math.max(0, math.floor(tonumber(raw.boss_trophies) or 0))
+  s.boss_waves_cleared = math.max(0, math.floor(tonumber(raw.boss_waves_cleared) or 0))
   return s
 end
 
@@ -172,6 +177,8 @@ local function cloneStateForSave(s, seq)
     quarter_deaths = s.quarter_deaths,
     quarter_research_pts = s.quarter_research_pts,
     quarter_vips_pleased = s.quarter_vips_pleased,
+    boss_trophies = s.boss_trophies,
+    boss_waves_cleared = s.boss_waves_cleared,
   }
 end
 
@@ -282,6 +289,17 @@ local function emitFloating(text, color, entity)
   end
 end
 
+local function emitGazetteNews(headline, summary)
+  if ModLoader and ModLoader.emit then
+    ModLoader.emit("gazette_news", {
+      source = MOD_ID,
+      category = "hospital_rush",
+      headline = headline,
+      summary = summary,
+    })
+  end
+end
+
 -- Query helpers
 function M.getState()
   if not state then
@@ -376,6 +394,18 @@ function M.getQuarterImpactText()
   elseif id == "research_breakthrough" then
     return string.format("Quarter Impact: +%s bonus research pts",
       Data.formatNumber(state.quarter_research_pts))
+  elseif id == "boss_bloaty_blitz" then
+    local a_lbl = state.quarter_patients == 1 and "1 arrival" or string.format("%d arrivals", state.quarter_patients)
+    return string.format("BOSS Impact: %s - +$%s cure bonus",
+      a_lbl, Data.formatNumber(state.quarter_bonus_cash))
+  elseif id == "boss_inspector_audit" then
+    local chest = state.quarter_deaths == 0 and "$4,000 chest LIVE" or "0-death chest lost"
+    return string.format("BOSS Impact: %s - +$%s VIP",
+      chest, Data.formatNumber(state.quarter_bonus_cash))
+  elseif id == "boss_grid_blackout" then
+    local r_lbl = state.quarter_repairs == 1 and "1 repair" or string.format("%d repairs", state.quarter_repairs)
+    return string.format("BOSS Impact: %s - +$%s grants",
+      r_lbl, Data.formatNumber(state.quarter_bonus_cash))
   end
   return "Quarter Impact: Active"
 end
@@ -401,6 +431,7 @@ end
 function M.addScore(points)
   if not M.isRunning() then return end
   local mult = Data.getWaveScoreMultiplier(state.wave)
+    * (1.0 + Data.getBossTrophyScoreBonus(state.boss_trophies))
   local delta = math.floor(points * mult + 0.5)
   state.score = math.max(0, state.score + delta)
   if state.score > store.best_score then
@@ -476,19 +507,37 @@ local function applyMutatorEntryEffects(mutator_id, world, ui)
     local qkey = getQuarterKey()
     if state.stipend_paid_quarter_key ~= qkey then
       state.stipend_paid_quarter_key = qkey
-      if hosp and not w.free_build_mode then
+      if hosp and not (w and w.free_build_mode) then
         hosp:receiveMoney(1500, "Power Surge Maintenance Stipend")
         state.quarter_bonus_cash = state.quarter_bonus_cash + 1500
         emitFloating("+$1,500 STIPEND!", "amber")
       end
     end
-  elseif mutator_id == "vip_audit" then
+  elseif mutator_id == "boss_grid_blackout" then
+    local qkey = getQuarterKey()
+    if state.stipend_paid_quarter_key ~= qkey then
+      state.stipend_paid_quarter_key = qkey
+      if hosp and not (w and w.free_build_mode) then
+        hosp:receiveMoney(3000, "Boss Blackout Emergency Grant")
+        state.quarter_bonus_cash = state.quarter_bonus_cash + 3000
+        emitFloating("+$3,000 BOSS GRANT!", "amber")
+      end
+    end
+  elseif mutator_id == "vip_audit" or mutator_id == "boss_inspector_audit" then
     state.vip_days_until_audit = math.random(5, 10)
     state.vip_audit_sent = false
   end
 
   refreshWorldSpawnDates(w)
-  emitFloating("MUTATOR: " .. mut.short_tag, "amber")
+  if mut.is_boss then
+    emitFloating("BOSS WAVE: " .. mut.short_tag, "red")
+    emitGazetteNews(
+      "BOSS WAVE ALERT: " .. mut.name:upper() .. "!",
+      string.format("Wave %d climax hits the hospital: %s", state.wave, mut.summary)
+    )
+  else
+    emitFloating("MUTATOR: " .. mut.short_tag, "amber")
+  end
 
   if u then
     ModLoader.notify(u, mut.adviser_msg)
@@ -497,19 +546,50 @@ end
 
 function M.rollQuarterMutator(world, ui)
   if not state then return nil end
-  local candidates = {}
-  for _, mut in ipairs(Data.MUTATORS) do
-    if mut.id ~= state.last_mutator_id then
-      candidates[#candidates + 1] = mut
+  local picked
+  -- Every 3rd Wave (Wave 3, 6, 9...) culminates in a Mega-Boss Crisis in Q4!
+  if Data.isBossWave(state.wave) and state.quarter == 4 then
+    picked = Data.drawBossMutator(state.last_mutator_id)
+  else
+    local candidates = {}
+    for _, mut in ipairs(Data.MUTATORS) do
+      if mut.id ~= state.last_mutator_id then
+        candidates[#candidates + 1] = mut
+      end
     end
+    if #candidates == 0 then
+      candidates = Data.MUTATORS
+    end
+    picked = candidates[math.random(1, #candidates)]
   end
-  if #candidates == 0 then
-    candidates = Data.MUTATORS
-  end
-  local picked = candidates[math.random(1, #candidates)]
   state.mutator_id = picked.id
   state.last_mutator_id = picked.id
   applyMutatorEntryEffects(picked.id, world, ui)
+  return picked
+end
+
+-- Trigger a Wave 3/6/9 Mega-Boss Crisis cleanly (useful for testing & boss showcase)
+function M.triggerBossWave(world, ui, boss_id)
+  local w = world or (TheApp and TheApp.world)
+  local u = ui or (w and w.ui) or (TheApp and TheApp.ui)
+  if not state or not state.active then
+    M.startRun(u)
+  end
+  if not Data.isBossWave(state.wave) then
+    state.wave = 3
+  end
+  state.quarter = 4
+  state.months_in_quarter = 0
+  state.paused = false
+  local picked = (boss_id and Data.MUTATOR_BY_ID[boss_id] and Data.MUTATOR_BY_ID[boss_id].is_boss)
+    and Data.MUTATOR_BY_ID[boss_id]
+    or Data.drawBossMutator(state.last_mutator_id)
+  state.mutator_id = picked.id
+  state.last_mutator_id = picked.id
+  applyMutatorEntryEffects(picked.id, w, u)
+  M.saveStore(true)
+  syncHud()
+  notifyUIChange()
   return picked
 end
 
@@ -670,6 +750,8 @@ local function computeTreatmentMultiplier(is_cure)
   local mult = 1.0
   if is_cure and state.mutator_id == "flu_surge" then
     mult = mult + 0.25
+  elseif is_cure and state.mutator_id == "boss_bloaty_blitz" then
+    mult = mult + 0.50
   end
   if state.mutator_id == "insurance_boom" then
     mult = mult + 0.35
@@ -677,6 +759,9 @@ local function computeTreatmentMultiplier(is_cure)
   local vip_deals = M.getPerkStacks("vip_insurance_deals")
   if vip_deals > 0 then
     mult = mult + Data.getVipInsuranceBonus(vip_deals)
+  end
+  if is_cure and state.boss_trophies and state.boss_trophies > 0 then
+    mult = mult + Data.getBossTrophyCureBonus(state.boss_trophies)
   end
   return mult
 end
@@ -693,39 +778,78 @@ local function handleRushEndMonth(world)
   M.addScore(50 + rep_bonus)
 
   if state.months_in_quarter >= 3 then
+    local prev_mut = M.getActiveMutator()
+    local prev_deaths = state.quarter_deaths or 0
     state.months_in_quarter = 0
     state.quarter = state.quarter + 1
     -- Quarter survived bonus
     M.addScore(150)
 
     local year_completed = false
+    local boss_cleared = false
+    local survived_wave = state.wave
     if state.quarter > 4 then
       state.quarter = 1
-      local survived_wave = state.wave
       state.wave = state.wave + 1
       year_completed = true
       if state.wave > store.best_wave then
         store.best_wave = state.wave
       end
-      -- Year survived big score bonus
-      M.addScore(500 * survived_wave)
-      state.pending_drafts = state.pending_drafts + 1
+
+      if Data.isBossWave(survived_wave) or (prev_mut and prev_mut.is_boss) then
+        boss_cleared = true
+        -- Inspector General's Audit Zero-Death Bonus Chest (+$4,000!)
+        if prev_mut and prev_mut.id == "boss_inspector_audit" and prev_deaths == 0
+            and hosp and not (world and world.free_build_mode) then
+          hosp:receiveMoney(4000, "Inspector General Zero-Death Bonus")
+          emitFloating("+$4,000 ZERO-DEATH CHEST!", "gold")
+        end
+        state.boss_trophies = (state.boss_trophies or 0) + 1
+        state.boss_waves_cleared = (state.boss_waves_cleared or 0) + 1
+        -- Double wave-clear score + Epic 2-Pick Perk Draft!
+        M.addScore(1000 * survived_wave)
+        state.pending_drafts = state.pending_drafts + 2
+        emitGazetteNews(
+          string.format("BOSS WAVE %d CONQUERED - TROPHY #%d!", survived_wave, state.boss_trophies),
+          string.format("Hospital survived %s and claimed a permanent Boss Trophy (+5%% cures, +10%% score)!",
+            prev_mut and prev_mut.name or "Boss Crisis")
+        )
+      else
+        -- Standard year survived big score bonus + 1 Perk Draft
+        M.addScore(500 * survived_wave)
+        state.pending_drafts = state.pending_drafts + 1
+      end
     end
 
     M.rollQuarterMutator(world, world.ui)
 
     if year_completed and world.ui then
-      emitFloating(string.format("WAVE %d COMPLETE!", state.wave - 1), "gold")
+      if boss_cleared then
+        emitFloating(string.format("BOSS WAVE %d CLEARED! TROPHY #%d", survived_wave, state.boss_trophies), "gold")
+      else
+        emitFloating(string.format("WAVE %d COMPLETE!", survived_wave), "gold")
+      end
       if world.ui.playSound then
         pcall(world.ui.playSound, world.ui, "cheer.wav")
       end
-      ModLoader.notify(world.ui, string.format(
-        "Hospital Rush Wave %d COMPLETE! Choose 1 of 3 Perks for Wave %d!",
-        state.wave - 1, state.wave
-      ))
-      if ui_callbacks.onOpenPerkDraft then
-        pcall(ui_callbacks.onOpenPerkDraft, world.ui, false,
-          string.format("Wave %d Complete - Perk Draft", state.wave - 1))
+      if boss_cleared then
+        ModLoader.notify(world.ui, string.format(
+          "BOSS WAVE %d CONQUERED! Boss Trophy #%d earned + EPIC DRAFT (2 Perk Picks)!",
+          survived_wave, state.boss_trophies
+        ))
+        if ui_callbacks.onOpenPerkDraft then
+          pcall(ui_callbacks.onOpenPerkDraft, world.ui, false,
+            string.format("BOSS WAVE %d CLEARED - EPIC DRAFT (2 PICKS)", survived_wave))
+        end
+      else
+        ModLoader.notify(world.ui, string.format(
+          "Hospital Rush Wave %d COMPLETE! Choose 1 of 3 Perks for Wave %d!",
+          survived_wave, state.wave
+        ))
+        if ui_callbacks.onOpenPerkDraft then
+          pcall(ui_callbacks.onOpenPerkDraft, world.ui, false,
+            string.format("Wave %d Complete - Perk Draft", survived_wave))
+        end
       end
     end
   end
@@ -734,10 +858,11 @@ local function handleRushEndMonth(world)
   notifyUIChange()
 end
 
--- Internal helper: daily tick for VIP Audit Season bonus visit
+-- Internal helper: daily tick for VIP Audit Season & Boss Inspector Audit bonus visit
 local function handleRushEndDay(world)
   if not state or not state.active then return end
-  if M.isRunning() and state.mutator_id == "vip_audit" and not state.vip_audit_sent then
+  if M.isRunning() and (state.mutator_id == "vip_audit" or state.mutator_id == "boss_inspector_audit")
+      and not state.vip_audit_sent then
     if state.vip_days_until_audit == nil then
       state.vip_days_until_audit = 5
     elseif state.vip_days_until_audit > 0 then
@@ -774,6 +899,8 @@ function M.installHooks()
       local mult = Data.getWaveSpawnMultiplier(state.wave)
       if state.mutator_id == "flu_surge" then
         mult = mult * 1.50
+      elseif state.mutator_id == "boss_bloaty_blitz" then
+        mult = mult * 1.80
       end
       local saved_rate = self.spawn_rate
       self.spawn_rate = saved_rate * mult
@@ -814,10 +941,12 @@ function M.installHooks()
               and patient.pay_amount or self:getTreatmentPrice(disease_id)
           local boosted = math.ceil(base * mult)
           patient.pay_amount = boosted
-          -- Track live quarter mutator bonus cash (Flu Surge +25% / Insurance Boom +35%)
+          -- Track live quarter mutator bonus cash (Flu Surge +25% / Bloaty Blitz +50% / Insurance Boom +35%)
           local mut_bonus_rate = 0
           if is_cure and state.mutator_id == "flu_surge" then
             mut_bonus_rate = mut_bonus_rate + 0.25
+          elseif is_cure and state.mutator_id == "boss_bloaty_blitz" then
+            mut_bonus_rate = mut_bonus_rate + 0.50
           elseif state.mutator_id == "insurance_boom" then
             mut_bonus_rate = mut_bonus_rate + 0.35
           end
@@ -875,25 +1004,33 @@ function M.installHooks()
     return r1, r2
   end, MOD_ID)
 
-  -- 8. Machine:incrementUsageCounts -> Power Surge faster wear (50% extra wear chance)
+  -- 8. Machine:incrementUsageCounts -> Power Surge (50%) & Boss Grid Blackout (75%) extra wear
   ModLoader.wrapMethod(Machine, "incrementUsageCounts", function(orig, self, total_usage_only, is_earthquake, ...)
     local r1, r2 = orig(self, total_usage_only, is_earthquake, ...)
-    if M.isMutatorActive("power_surge") and not total_usage_only
+    if M.isRunning() and not total_usage_only
         and self.hospital and self.hospital:isPlayerHospital() then
-      if math.random() < 0.50 then
+      local chance = 0
+      if state.mutator_id == "power_surge" then
+        chance = 0.50
+      elseif state.mutator_id == "boss_grid_blackout" then
+        chance = 0.75
+      end
+      if chance > 0 and math.random() < chance then
         self.times_used = math.max(0, (self.times_used or 0) + 1)
       end
     end
     return r1, r2
   end, MOD_ID)
 
-  -- 9. Machine:createHandymanActions -> Power Surge & Turbo Handymen faster repair frames
+  -- 9. Machine:createHandymanActions -> Power Surge (+50%), Boss Blackout (+60%) & Turbo Handymen faster repair frames
   ModLoader.wrapMethod(Machine, "createHandymanActions", function(orig, self, handyman, ...)
     local r1, r2 = orig(self, handyman, ...)
     if M.isRunning() and self.hospital and self.hospital:isPlayerHospital() and handyman and handyman.action_queue then
       local speed_mult = 1.0
       if state.mutator_id == "power_surge" then
         speed_mult = speed_mult + 0.50
+      elseif state.mutator_id == "boss_grid_blackout" then
+        speed_mult = speed_mult + 0.60
       end
       local turbo = M.getPerkStacks("turbo_handymen")
       if turbo > 0 then
@@ -910,19 +1047,27 @@ function M.installHooks()
     return r1, r2
   end, MOD_ID)
 
-  -- 10. Machine:machineRepaired -> Power Surge repair cash & Rush score bonus
+  -- 10. Machine:machineRepaired -> Power Surge (+$100) & Boss Grid Blackout (+$300 triple bonus)
   ModLoader.wrapMethod(Machine, "machineRepaired", function(orig, self, room, strength_reducible, ...)
     local r1, r2 = orig(self, room, strength_reducible, ...)
     if M.isRunning() and self.hospital and self.hospital:isPlayerHospital() then
       state.repairs_in_rush = state.repairs_in_rush + 1
       M.addScore(15)
       local w = self.world or (self.hospital and self.hospital.world)
-      if state.mutator_id == "power_surge" and not (w and w.free_build_mode) then
-        self.hospital:receiveMoney(100, "Power Surge Repair Bonus")
-        state.quarter_repairs = state.quarter_repairs + 1
-        state.quarter_bonus_cash = state.quarter_bonus_cash + 100
-        M.addScore(20)
-        emitFloating("+$100 REPAIR BONUS", "cyan", self)
+      if not (w and w.free_build_mode) then
+        if state.mutator_id == "power_surge" then
+          self.hospital:receiveMoney(100, "Power Surge Repair Bonus")
+          state.quarter_repairs = state.quarter_repairs + 1
+          state.quarter_bonus_cash = state.quarter_bonus_cash + 100
+          M.addScore(20)
+          emitFloating("+$100 REPAIR BONUS", "cyan", self)
+        elseif state.mutator_id == "boss_grid_blackout" then
+          self.hospital:receiveMoney(300, "Boss Blackout Triple Repair Bonus")
+          state.quarter_repairs = state.quarter_repairs + 1
+          state.quarter_bonus_cash = state.quarter_bonus_cash + 300
+          M.addScore(40)
+          emitFloating("+$300 BLACKOUT REPAIR", "cyan", self)
+        end
       end
     end
     return r1, r2
@@ -979,7 +1124,8 @@ function M.installHooks()
     local r1, r2 = orig(self, ...)
     if M.isRunning() and self.hospital and self.hospital:isPlayerHospital() and not doubled_vips[self] then
       doubled_vips[self] = true
-      if state.mutator_id == "vip_audit" and self.vip_rating and self.vip_rating <= 7
+      if (state.mutator_id == "vip_audit" or state.mutator_id == "boss_inspector_audit")
+          and self.vip_rating and self.vip_rating <= 7
           and self.cash_reward and self.cash_reward > 0 then
         local bonus = self.cash_reward
         self.cash_reward = self.cash_reward * 2

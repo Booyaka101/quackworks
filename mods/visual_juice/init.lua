@@ -3,6 +3,7 @@
 -- subscribes to cross-mod "floating_text" events, and wires Ctrl+Shift+J + Mods menu.
 
 local Popups = ModLoader.requireModFile("visual_juice", "popups.lua")
+local ShiftCycle = ModLoader.requireModFile("visual_juice", "shift_cycle.lua")
 local UIVisualJuice = ModLoader.requireModFile("visual_juice", "ui_visual_juice.lua")
 
 local MOD_ID = "visual_juice"
@@ -36,14 +37,55 @@ local function installHooks()
   if hooks_installed then return end
   hooks_installed = true
   Popups.loadSettings()
+  ShiftCycle.loadSettings()
 
-  -- 1. Render floating popups ABOVE the hospital world map and BELOW all UI windows/dialogs
-  -- GameUI:draw draws app.map, resets canvas:scale(1), then calls Window.draw(self, canvas, 0, 0).
-  ModLoader.wrapMethod(Window, "draw", function(orig, self, canvas, x, y, ...)
-    if self == (TheApp and TheApp.ui) and isGameplayUI(self) then
-      Popups.draw(self, canvas)
+  -- 1. Render Shift Lighting (order 10) & Floating Popups (order 90) ABOVE the hospital map
+  -- and strictly BELOW all UI windows/dialogs.
+  if ModLoader.registerWorldCanvasLayer then
+    ModLoader.registerWorldCanvasLayer(MOD_ID, {
+      id = "shift_lighting",
+      order = 10,
+      draw = ShiftCycle.draw,
+    })
+    ModLoader.registerWorldCanvasLayer(MOD_ID, {
+      id = "visual_juice_popups",
+      order = 90,
+      draw = function(canvas, ui)
+        Popups.draw(ui, canvas)
+      end,
+    })
+  else
+    ModLoader.wrapMethod(Window, "draw", function(orig, self, canvas, x, y, ...)
+      if self == (TheApp and TheApp.ui) and isGameplayUI(self) then
+        ShiftCycle.draw(canvas, self, TheApp and TheApp.world, TheApp)
+        Popups.draw(self, canvas)
+      end
+      return orig(self, canvas, x, y, ...)
+    end, MOD_ID)
+  end
+
+  -- 1b. Night Shift Bonus Mode: 0.80x patient arrivals & +15% Doctor/Nurse fatigue
+  ModLoader.wrapMethod(World, "updateSpawnDates", function(orig, self, ...)
+    if ShiftCycle.isNightBonusActive(self) and self.spawn_rate and self.spawn_rate > 0 then
+      local saved_rate = self.spawn_rate
+      self.spawn_rate = saved_rate * 0.80
+      local ok, r1, r2, r3 = pcall(orig, self, ...)
+      self.spawn_rate = saved_rate
+      if not ok then error(r1, 0) end
+      return r1, r2, r3
     end
-    return orig(self, canvas, x, y, ...)
+    return orig(self, ...)
+  end, MOD_ID)
+
+  ModLoader.wrapMethod(Staff, "tire", function(orig, self, amount, ...)
+    local w = self.world or (self.hospital and self.hospital.world)
+    if amount and amount == amount and amount > 0
+        and (class.is(self, Doctor) or class.is(self, Nurse))
+        and self.hospital and self.hospital:isPlayerHospital()
+        and ShiftCycle.isNightBonusActive(w) then
+      amount = amount * 1.15
+    end
+    return orig(self, amount, ...)
   end, MOD_ID)
 
   -- 2. Cash payouts (Hospital:receiveMoneyForTreatment) + combined "+$450 CURED!" inside Patient:treatDisease
@@ -86,6 +128,11 @@ local function installHooks()
         end
         pre_amount = (patient.pay_amount and patient.pay_amount > 0)
             and patient.pay_amount or self:getTreatmentPrice(disease_id)
+        -- Night Shift Bonus Mode: +25% on emergency & night cure payouts
+        if ShiftCycle.isNightBonusActive(self.world) and (is_cure or patient.is_emergency) and pre_amount > 0 then
+          patient.pay_amount = math.ceil(pre_amount * 1.25)
+          pre_amount = patient.pay_amount
+        end
       end
     end
     local r1, r2 = orig(self, patient, ...)
@@ -271,6 +318,7 @@ end, MOD_ID)
 
 ModLoader.on("world_exited", function()
   Popups.onWorldExited()
+  ShiftCycle.onWorldExited()
 end, MOD_ID)
 
 -- Register Ctrl+Shift+J hotkey (in-game only)
@@ -302,7 +350,13 @@ if ModLoader.registerHudPill then
       if mode == "slow" then return "active" end
       return false
     end,
-    tooltip = "Visual Juice & Speed (Ctrl+Shift+J) - Click to configure popups & speed.",
+    tooltip = function(_, world)
+      local sm = ShiftCycle.getMode()
+      local sh = ShiftCycle.getCurrentShift(world)
+      local shift_str = sm.id == "off" and "Shift OFF"
+        or (sh.label .. (sm.id == "night_bonus" and sh.id == "night" and " (Bonus +25%)" or ""))
+      return "Visual Juice & Speed (Ctrl+Shift+J) - " .. shift_str .. ". Click for settings."
+    end,
     on_click = function(ui)
       toggleDialog(ui)
     end,

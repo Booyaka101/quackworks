@@ -3,7 +3,9 @@
 
 local Rivals = ModLoader.requireModFile("rival_market", "rivals.lua")
 local Contracts = ModLoader.requireModFile("rival_market", "contracts.lua")
+local Gazette = ModLoader.requireModFile("rival_market", "gazette.lua")
 local UIRivalMarket = ModLoader.requireModFile("rival_market", "ui_market.lua")
+local UIGazette = ModLoader.requireModFile("rival_market", "ui_gazette.lua")
 local Docks = ModLoader.requireModFile("rival_market", "ui_docks.lua")
 local UIRivalProgressCard = Docks.UIRivalProgressCard
 local UIRivalResearchCard = Docks.UIRivalResearchCard
@@ -31,6 +33,10 @@ local function refreshOpenMarket()
   if win and not win.closed then
     win:refresh()
   end
+  local gaz = ui:getWindow(UIGazette)
+  if gaz and not gaz.closed then
+    gaz:refresh()
+  end
   local prog_card = ui:getWindow(UIRivalProgressCard)
   if prog_card and not prog_card.closed then
     prog_card:syncWithHost(prog_card.host_win, ui)
@@ -52,17 +58,38 @@ local function closeMarketWindow(ui)
   if win and not win.closed then
     win:close()
   end
+  local gaz = u:getWindow(UIGazette)
+  if gaz and not gaz.closed then
+    gaz:close()
+  end
 end
 
 local function toggleMarketWindow(ui)
   local app = rawget(_G, "TheApp")
   local u = ui or (app and app.ui)
   if not isGameplayUI(u) then return false end
+  local gaz = u:getWindow(UIGazette)
+  if gaz and not gaz.closed then gaz:close() end
   local existing = u:getWindow(UIRivalMarket)
   if existing then
     existing:close()
   else
     ModLoader.openWindow(u, UIRivalMarket(u, "rivals"))
+  end
+  return true
+end
+
+local function toggleGazetteWindow(ui)
+  local app = rawget(_G, "TheApp")
+  local u = ui or (app and app.ui)
+  if not isGameplayUI(u) then return false end
+  local mkt = u:getWindow(UIRivalMarket)
+  if mkt and not mkt.closed then mkt:close() end
+  local existing = u:getWindow(UIGazette)
+  if existing then
+    existing:close()
+  else
+    ModLoader.openWindow(u, UIGazette(u))
   end
   return true
 end
@@ -88,6 +115,7 @@ local function processDayTransition(world)
   last_end_day_key = dkey
   Rivals.onEndDay(world)
   Contracts.onEndDay(world)
+  Gazette.onEndDay(world)
   advanceSimCursorAfterDay(world)
 end
 
@@ -98,6 +126,7 @@ local function processMonthTransition(world)
   last_end_month_key = m
   Rivals.onEndMonth(world)
   Contracts.onEndMonth(world)
+  Gazette.onEndMonth(world)
   local st = Rivals.getState(world)
   st.last_sim_month = m + 1
   st.last_sim_day = 1
@@ -214,6 +243,7 @@ local function installHooks()
     ModLoader.wrapMethod(HospitalCls, "humanoidDeath", function(orig, self, patient, ...)
       local r1, r2 = orig(self, patient, ...)
       Contracts.onPatientDeath(self, patient)
+      Gazette.onPatientDeath(self)
       return r1, r2
     end, MOD_ID)
   end
@@ -233,6 +263,7 @@ ModLoader.on("world_created", function(world)
   last_end_month_key = nil
   Rivals.onWorldCreated(world)
   Contracts.generateOffers(world, false, true)
+  Gazette.onWorldInit(world)
 end, MOD_ID)
 
 ModLoader.on("world_loaded", function(world)
@@ -248,6 +279,7 @@ ModLoader.on("world_loaded", function(world)
   if #st.offers == 0 then
     Contracts.generateOffers(world, false, false)
   end
+  Gazette.onWorldInit(world)
 end, MOD_ID)
 
 ModLoader.on("world_exited", function()
@@ -274,6 +306,7 @@ ModLoader.on("world_tick", function(world)
     last_end_month_key = m - 1
     Rivals.onEndMonth(world)
     Contracts.onEndMonth(world)
+    Gazette.onEndMonth(world)
     st.last_sim_month = m
     st.last_sim_day = d
     Rivals.saveSnapshot(world)
@@ -281,18 +314,36 @@ ModLoader.on("world_tick", function(world)
     last_end_day_key = tostring(m) .. ":" .. tostring(d - 1)
     Rivals.onEndDay(world)
     Contracts.onEndDay(world)
+    Gazette.onEndDay(world)
     st.last_sim_day = d
   end
 end, MOD_ID)
 
--- Hotkey: Ctrl+Shift+M
+-- Cross-mod "gazette_news" subscriber for The Daily Quack
+ModLoader.on("gazette_news", function(payload)
+  local app = rawget(_G, "TheApp")
+  local world = app and app.world
+  if world then
+    Gazette.recordNews(payload, world)
+  end
+end, MOD_ID)
+
+-- Hotkeys: Ctrl+Shift+M (Rival Market) & Ctrl+Shift+N (The Daily Quack Gazette)
 ModLoader.registerHotkey("m", { "ctrl", "shift" }, "Rival Hospitals & Market", function(ui)
   return toggleMarketWindow(ui)
 end, { ingame_only = true, mod_id = MOD_ID })
 
--- Mods menu action
+ModLoader.registerHotkey("n", { "ctrl", "shift" }, "The Daily Quack Gazette", function(ui)
+  return toggleGazetteWindow(ui)
+end, { ingame_only = true, mod_id = MOD_ID })
+
+-- Mods menu actions
 ModLoader.addMenuAction("Rival Market (Ctrl+Shift+M)", function(ui)
   toggleMarketWindow(ui)
+end, { mod_id = MOD_ID })
+
+ModLoader.addMenuAction("The Daily Quack Gazette (Ctrl+Shift+N)", function(ui)
+  toggleGazetteWindow(ui)
 end, { mod_id = MOD_ID })
 
 -- Round 6: Native Base-Game Dialog Docking (UIProgressReport & UIResearch)
@@ -391,8 +442,11 @@ ModLoader.log(MOD_ID, "Rival Hospitals & Medical Market initialized (Ctrl+Shift+
 return {
   Rivals = Rivals,
   Contracts = Contracts,
+  Gazette = Gazette,
   UIRivalMarket = UIRivalMarket,
+  UIGazette = UIGazette,
   UIRivalProgressCard = UIRivalProgressCard,
   UIRivalResearchCard = UIRivalResearchCard,
   toggle = toggleMarketWindow,
+  toggleGazette = toggleGazetteWindow,
 }

@@ -44,9 +44,9 @@ function UIRushPerkDraft:UIRushPerkDraft(ui, is_test_mode, header_text, reopen_p
 
   -- Header
   local title = header_text or (self.is_test_mode and "PERK DRAFT (PREVIEW ONLY)" or "HOSPITAL RUSH - PERK DRAFT")
-  local header = self:addBevelPanel(12, 10, 536, 24, col_header)
-  header:setLabel(title, font, "center"):setAutoClip(true)
-  header.lowered = true
+  self.header_panel = self:addBevelPanel(12, 10, 536, 24, col_header)
+  self.header_panel:setLabel(title, font, "center"):setAutoClip(true)
+  self.header_panel.lowered = true
 
   -- Subtitle
   local st = Engine.getState()
@@ -159,6 +159,21 @@ function UIRushPerkDraft:onSelectPerk(_, btn)
   local perk_id = self.choice_ids[btn.perk_index]
   if not perk_id then return end
   Engine.selectPerk(perk_id, self.is_test_mode, self.ui)
+  local st = Engine.getState()
+  if not self.is_test_mode and st and st.active and (st.pending_drafts or 0) > 0 then
+    -- Epic Boss Draft (2 picks) or queued drafts: seamlessly roll next 3 choices!
+    self.rerolled = false
+    self.reroll_panel:setLabel("Reroll Choices (1)")
+    self.reroll_btn:enable(true)
+    if self.header_panel then
+      self.header_panel:setLabel(string.format("EPIC PERK DRAFT - %d PICK LEFT!", st.pending_drafts))
+    end
+    if self.subtitle_panel then
+      self.subtitle_panel:setLabel("Boss Wave reward! Pick another stackable perk for your hospital:")
+    end
+    self:rollChoices()
+    return
+  end
   self:close()
 end
 

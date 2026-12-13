@@ -3,6 +3,7 @@
 -- Zero anonymous closures; mod_transient = true for 100% vanilla savegame safety.
 
 local Core = ModLoader.requireModFile("room_blueprints", "blueprint_core.lua")
+local Wing = ModLoader.requireModFile("room_blueprints", "wing_blueprints.lua")
 
 local COL_BG        = { red = 138, green = 148, blue = 186 }
 local COL_HEADER    = { red = 78,  green = 96,  blue = 142 }
@@ -79,6 +80,7 @@ function UIRoomBlueprints:UIRoomBlueprints(ui, controller, initial_tab, status_m
   self.status_text = status_msg or "Pick a blueprint, Starter, or Furnish."
   self.hospital_rooms = {}
   self.starter_blueprints = {}
+  self.wing_items = {}
 
   -- Header bar (y = 8, h = 24)
   self:addBevelPanel(10, 8, 240, 24, COL_HEADER)
@@ -104,21 +106,26 @@ function UIRoomBlueprints:UIRoomBlueprints(ui, controller, initial_tab, status_m
       :makeButton(0, 0, 30, 24, nil, self.close)
       :setTooltip("Close Blueprints window (Esc)")
 
-  -- Left pane 3 tabs (x = 10 .. 274, total w = 264)
-  self.tab_bp_panel = self:addBevelPanel(10, 38, 86, 22, COL_TAB_ON)
-      :setLabel("Saved (0)", self.font, "center")
-  self.tab_bp_btn = self.tab_bp_panel:makeButton(0, 0, 86, 22, nil, self.onClickTabBlueprints)
-      :setTooltip("Saved blueprints persisted across saves and levels")
+  -- Left pane 4 tabs (x = 10 .. 274, total w = 264: 64+2+64+2+66+2+64 = 264)
+  self.tab_bp_panel = self:addBevelPanel(10, 38, 64, 22, COL_TAB_ON)
+      :setLabel("Saved(0)", self.font, "center")
+  self.tab_bp_btn = self.tab_bp_panel:makeButton(0, 0, 64, 22, nil, self.onClickTabBlueprints)
+      :setTooltip("Saved single-room blueprints persisted across levels")
 
-  self.tab_rooms_panel = self:addBevelPanel(99, 38, 86, 22, COL_TAB_OFF)
-      :setLabel("Rooms (0)", self.font, "center")
-  self.tab_rooms_btn = self.tab_rooms_panel:makeButton(0, 0, 86, 22, nil, self.onClickTabRooms)
+  self.tab_rooms_panel = self:addBevelPanel(76, 38, 64, 22, COL_TAB_OFF)
+      :setLabel("Rooms(0)", self.font, "center")
+  self.tab_rooms_btn = self.tab_rooms_panel:makeButton(0, 0, 64, 22, nil, self.onClickTabRooms)
       :setTooltip("Rooms currently built in your hospital")
 
-  self.tab_starters_panel = self:addBevelPanel(188, 38, 86, 22, COL_TAB_OFF)
-      :setLabel("Starters (8)", self.font, "center")
-  self.tab_starters_btn = self.tab_starters_panel:makeButton(0, 0, 86, 22, nil, self.onClickTabStarters)
-      :setTooltip("Built-in Pro Starter Templates ready to stamp on Minute 1")
+  self.tab_starters_panel = self:addBevelPanel(142, 38, 66, 22, COL_TAB_OFF)
+      :setLabel("Start(8)", self.font, "center")
+  self.tab_starters_btn = self.tab_starters_panel:makeButton(0, 0, 66, 22, nil, self.onClickTabStarters)
+      :setTooltip("8 built-in authentic Pro Starter room layouts")
+
+  self.tab_wings_panel = self:addBevelPanel(210, 38, 64, 22, COL_TAB_OFF)
+      :setLabel("Wings(2)", self.font, "center")
+  self.tab_wings_btn = self.tab_wings_panel:makeButton(0, 0, 64, 22, nil, self.onClickTabWings)
+      :setTooltip("Multi-room Wing Blueprints & Pro Starter Wings (CTHWP1)")
 
   -- Scrollable 10-row list (y = 66 .. 286, each h = 20, w = 240)
   self.row_panels = {}
@@ -226,6 +233,8 @@ function UIRoomBlueprints:getActiveItems()
     return self.controller.getBlueprints()
   elseif self.active_tab == "starters" then
     return self.starter_blueprints
+  elseif self.active_tab == "wings" then
+    return self.wing_items
   else
     return self.hospital_rooms
   end
@@ -247,15 +256,20 @@ function UIRoomBlueprints:refreshData()
   self.starter_blueprints = self.controller.getStarters
       and self.controller.getStarters(self.hospital, self.world)
       or Core.getStarterBlueprints(self.hospital, self.world)
+  self.wing_items = self.controller.getAllWings
+      and self.controller.getAllWings(self.hospital, self.world)
+      or Wing.getStarterWings(self.hospital, self.world)
   local bps = self.controller.getBlueprints()
 
-  self.tab_bp_panel:setLabel(string.format("Saved (%d)", #bps), self.font, "center")
-  self.tab_rooms_panel:setLabel(string.format("Rooms (%d)", #self.hospital_rooms), self.font, "center")
-  self.tab_starters_panel:setLabel(string.format("Starters (%d)", #self.starter_blueprints), self.font, "center")
+  self.tab_bp_panel:setLabel(string.format("Saved(%d)", #bps), self.font, "center")
+  self.tab_rooms_panel:setLabel(string.format("Rooms(%d)", #self.hospital_rooms), self.font, "center")
+  self.tab_starters_panel:setLabel(string.format("Start(%d)", #self.starter_blueprints), self.font, "center")
+  self.tab_wings_panel:setLabel(string.format("Wings(%d)", #self.wing_items), self.font, "center")
 
   self.tab_bp_panel:setColour(self.active_tab == "blueprints" and COL_TAB_ON or COL_TAB_OFF)
   self.tab_rooms_panel:setColour(self.active_tab == "rooms" and COL_TAB_ON or COL_TAB_OFF)
   self.tab_starters_panel:setColour(self.active_tab == "starters" and COL_TAB_ON or COL_TAB_OFF)
+  self.tab_wings_panel:setColour(self.active_tab == "wings" and COL_TAB_ON or COL_TAB_OFF)
 
   local items = self:getActiveItems()
   if #items == 0 then
@@ -455,6 +469,65 @@ function UIRoomBlueprints:updateInspector()
       self.sec_right_btn:enable(true)
       self.sec_right_btn:setTooltip("Export this starter template as a CTHBP1 share code")
     end
+  elseif self.active_tab == "wings" then
+    self.rename_panel:setVisible(false)
+    self.rename_save_panel:setVisible(false)
+    self.rename_box.enabled = false
+    self.rename_save_btn:enable(false)
+
+    if sel then
+      local wname = Core.unwrapString(sel.name, "Hospital Wing")
+      self.detail_title_panel:setLabel(wname, self.font, "center")
+      local cost = Wing.computeCost(sel, self.hospital, self.world)
+      local avail_ok, avail_err = Wing.checkAvailability(sel, self.hospital, self.world)
+      local n_rooms = #(sel.rooms or {})
+      local n_corr = #(sel.corridor_items or {})
+      local cost_line = self.world.free_build_mode and "Cost: FREE (Free Build)"
+          or string.format("Cost: $%d (Cash: $%d)", cost, self.hospital.balance or 0)
+      local tag = sel.is_starter and "Pro Starter Wing - Ready!" or "Saved Multi-Room Wing"
+      local lines = {
+        string.format("Footprint: %dx%d - Rooms: %d", sel.width or 0, sel.height or 0, n_rooms),
+        string.format("Corridor Furniture: %d items", n_corr),
+        cost_line,
+      }
+      if avail_ok then
+        lines[#lines + 1] = tag
+      else
+        local err_lines = wrapTextLines("Locked: " .. tostring(avail_err), 34, 2)
+        for _, el in ipairs(err_lines) do lines[#lines + 1] = el end
+      end
+      lines[#lines + 1] = "Wing Layout:"
+      local sum_lines = wrapTextLines(Wing.summarizeWing(sel), 33, 3)
+      for _, sl in ipairs(sum_lines) do lines[#lines + 1] = "  " .. sl end
+      self.detail_body_panel:setLabel(lines, self.font, "left")
+
+      self.primary_left_panel:setLabel("Stamp Wing", self.font, "center")
+      self.primary_left_panel:setColour(COL_GREEN)
+      self.primary_left_btn:enable(avail_ok)
+      self.primary_left_btn:setTooltip("Stamp this entire multi-room wing (press R to rotate 90 deg)")
+
+      self.primary_right_panel:setLabel("Capture Wing", self.font, "center")
+      self.primary_right_panel:setColour(COL_AMBER)
+      self.primary_right_btn:enable(true)
+      self.primary_right_btn:setTooltip("Drag a box across hospital rooms + corridor furniture to save as a Wing")
+
+      self.sec_left_panel:setLabel("Share Wing", self.font, "center")
+      self.sec_left_panel:setColour(COL_BLUE)
+      self.sec_left_btn:enable(true)
+      self.sec_left_btn:setTooltip("Export this Wing as a CTHWP1 share code")
+
+      if sel.is_starter then
+        self.sec_right_panel:setLabel("Save Wing", self.font, "center")
+        self.sec_right_panel:setColour(COL_BLUE)
+        self.sec_right_btn:enable(true)
+        self.sec_right_btn:setTooltip("Copy this Pro Starter Wing into your saved wings")
+      else
+        self.sec_right_panel:setLabel("Delete Wing", self.font, "center")
+        self.sec_right_panel:setColour(COL_RED)
+        self.sec_right_btn:enable(true)
+        self.sec_right_btn:setTooltip("Delete this saved Wing Blueprint")
+      end
+    end
   else
     -- Hospital Rooms tab
     self.rename_panel:setVisible(false)
@@ -555,6 +628,13 @@ end
 
 function UIRoomBlueprints:onClickTabStarters()
   self.active_tab = "starters"
+  self.scroll_offset = 0
+  self.selected_index = 1
+  self:refreshData()
+end
+
+function UIRoomBlueprints:onClickTabWings()
+  self.active_tab = "wings"
   self.scroll_offset = 0
   self.selected_index = 1
   self:refreshData()
@@ -681,6 +761,12 @@ function UIRoomBlueprints:onClickPrimaryLeft()
     local ctrl = self.controller
     self:close()
     ctrl.startStamp(ui, sel)
+  elseif self.active_tab == "wings" then
+    if not sel then return end
+    local ui = self.ui
+    local ctrl = self.controller
+    self:close()
+    ctrl.startStampWing(ui, sel)
   else
     if not sel then return end
     local ok, msg = self.controller.copyRoomToLibrary(self.ui, sel)
@@ -714,6 +800,9 @@ function UIRoomBlueprints:onClickPrimaryRight()
     self.ui:playSound(ok and "YesX.wav" or "selectx.wav")
     self:setStatus(msg)
     self:refreshData()
+  elseif self.active_tab == "wings" then
+    self:close()
+    ctrl.startPickWing(ui)
   else
     if not sel then return end
     self:close()
@@ -740,6 +829,12 @@ function UIRoomBlueprints:onClickSecondaryLeft()
       self:setStatus(string.format("All %d Starters already saved.", #self.starter_blueprints))
     end
     self:refreshData()
+  elseif self.active_tab == "wings" then
+    if not sel then return end
+    local ui = self.ui
+    local ctrl = self.controller
+    self:close()
+    ctrl.openShareExport(ui, sel)
   else
     if not sel then return end
     local cx = sel.x + sel.width / 2
@@ -769,6 +864,21 @@ function UIRoomBlueprints:onClickSecondaryRight()
     local ctrl = self.controller
     self:close()
     ctrl.openShareExport(ui, sel)
+  elseif self.active_tab == "wings" then
+    local sel = self.wing_items[self.selected_index]
+    if not sel then return end
+    if sel.is_starter then
+      local ok, msg = self.controller.saveWingToLibrary(sel)
+      self.ui:playSound(ok and "YesX.wav" or "wrong2.wav")
+      self:setStatus(msg or "Saved wing.")
+      self:refreshData()
+    else
+      local saved_idx = sel._saved_index
+      if saved_idx and self.controller.deleteWing(saved_idx) then
+        self:setStatus("Deleted wing blueprint.")
+        self:refreshData()
+      end
+    end
   else
     self:refreshData()
     self:setStatus("Hospital room list refreshed.")

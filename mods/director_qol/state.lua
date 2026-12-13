@@ -75,6 +75,18 @@ local DEFAULT_POLICIES = {
   -- Round 6: Native Base-Game Automation Policies
   auto_replace_machines = false,
   auto_send_uncurable = false,
+  -- Round 7: World Badges, Epidemic Radar, Auto-Hire & Sandbox Rules
+  overhead_room_badges = true,
+  epidemic_radar = true,
+  auto_hire_enabled = false,
+  auto_hire_avoid_drawbacks = true,
+  auto_hire_min_doctors = 0,
+  auto_hire_min_nurses = 0,
+  auto_hire_min_handymen = 0,
+  auto_hire_min_receptionists = 0,
+  rules_flow_mult = 1.0,
+  rules_earthquakes = true,
+  rules_emergencies = true,
 }
 
 M.MOD_ID = MOD_ID
@@ -100,6 +112,8 @@ M.runtime = {
   autopause_last = nil,
   auto_replaced_count = 0,
   auto_sent_uncurable = 0,
+  auto_hired_count = 0,
+  auto_hire_last = nil,
 }
 
 local function copyDefaults()
@@ -151,6 +165,8 @@ function M.resetRuntime()
   M.runtime.autopause_last = nil
   M.runtime.auto_replaced_count = 0
   M.runtime.auto_sent_uncurable = 0
+  M.runtime.auto_hired_count = 0
+  M.runtime.auto_hire_last = nil
 end
 
 function M.getHospitalKey(hospital)

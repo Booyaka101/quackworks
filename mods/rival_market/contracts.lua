@@ -260,9 +260,12 @@ local function makeClinicalTrialOffer(world, hospital)
   local pool = (#sub100 > 0) and sub100 or base_pool
   local d = pool[math.random(1, #pool)]
   local target_cures = math.random(4, 6)
+  local partner = Rivals.getRivalByArchetype("research")
   local payout = math.floor((3500 + (target_cures - 4) * 900 + math.random(0, 700)) / 50 + 0.5) * 50
   payout = math.max(3500, math.min(6000, payout))
-  local partner = Rivals.getRivalByArchetype("research")
+  if partner and Rivals.isAllied(partner.id) then
+    payout = math.floor(payout * 1.15 / 50 + 0.5) * 50
+  end
   local cur_eff = math.floor(d.effectiveness or 90)
   local target_eff = math.min(100, cur_eff + TRIAL_EFFECTIVENESS_BOOST)
 
@@ -782,6 +785,14 @@ function M.onPatientCured(hospital, patient)
         local msg = string.format("Clinical Trial COMPLETE! Earned %s and %s effectiveness boosted %d%% to %d%%!",
           Rivals.formatCash(c.payout), c.disease_name, old_eff, new_eff)
         Rivals.addLog("TRIAL", msg, w)
+        if ModLoader and type(ModLoader.emit) == "function" then
+          ModLoader.emit("gazette_news", {
+            tag = "TRIAL",
+            headline = string.format("%s CURE BREAKTHROUGH (%d%%)!", (c.disease_name or "CURE"):upper(), new_eff),
+            body = msg,
+            is_major = true,
+          })
+        end
         if w and w.ui then
           if w.ui.playSound then pcall(w.ui.playSound, w.ui, "cheer.wav") end
           ModLoader.notify(w.ui, msg)
@@ -820,6 +831,14 @@ function M.onPatientDeath(hospital, patient)
       refreshWorldSpawnDates(w)
       local msg = string.format("TV Documentary DISASTER! A patient died on camera (%d Reputation)!", rep_hit)
       Rivals.addLog("TV CREW", msg, w)
+      if ModLoader and type(ModLoader.emit) == "function" then
+        ModLoader.emit("gazette_news", {
+          tag = "TV CREW",
+          headline = "TV CREW FILMS SHOCKING WARD BLUNDER!",
+          body = msg,
+          is_major = true,
+        })
+      end
       if w and w.ui then
         if w.ui.playSound then pcall(w.ui.playSound, w.ui, "wrong2.wav") end
         ModLoader.notify(w.ui, msg)
@@ -863,6 +882,14 @@ function M.onEndDay(world)
         local msg = string.format("TV Documentary AIRED! Zero deaths during filming: +%s and +%d Reputation!",
           Rivals.formatCash(c.payout), c.rep_win or TV_CREW_REP_WIN)
         Rivals.addLog("TV CREW", msg, w)
+        if ModLoader and type(ModLoader.emit) == "function" then
+          ModLoader.emit("gazette_news", {
+            tag = "TV CREW",
+            headline = "HIT MEDICAL DOCUMENTARY PRAISES HOSPITAL!",
+            body = msg,
+            is_major = true,
+          })
+        end
         if w.ui then
           if w.ui.playSound then pcall(w.ui.playSound, w.ui, "cheer.wav") end
           ModLoader.notify(w.ui, msg)

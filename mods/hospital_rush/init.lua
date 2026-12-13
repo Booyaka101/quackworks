@@ -153,6 +153,10 @@ if ModLoader.registerHudPill then
       if st.paused then
         return "Rush: PAUSED"
       end
+      local mut = Engine.getActiveMutator()
+      if mut and mut.is_boss then
+        return string.format("BOSS W%d Q%d!", st.wave or 3, st.quarter or 4)
+      end
       return string.format("Rush: W%d Q%d", st.wave or 1, st.quarter or 1)
     end,
     get_alert = function()
@@ -165,6 +169,10 @@ if ModLoader.registerHudPill then
       end
       if st.paused then
         return "amber"
+      end
+      local mut = Engine.getActiveMutator()
+      if mut and mut.is_boss then
+        return "danger"
       end
       return "active"
     end,

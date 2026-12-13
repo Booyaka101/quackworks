@@ -7,6 +7,7 @@ local analytics = ModLoader.requireModFile("director_qol", "analytics.lua")
 local handyman_ai = ModLoader.requireModFile("director_qol", "handyman_ai.lua")
 local policies = ModLoader.requireModFile("director_qol", "policies.lua")
 local alerts_audio = ModLoader.requireModFile("director_qol", "alerts_audio.lua")
+local architect = ModLoader.requireModFile("director_qol", "architect.lua")
 local unwrapStr = state.unwrapStr
 local plural = state.plural
 local formatMoney = state.formatMoney
@@ -32,11 +33,12 @@ local ROW_HEIGHT = 24
 local ROW_STEP = 26
 
 local TABS = {
-  { id = "unbuilt", label = "Unbuilt Cures", tooltip = "Discovered or active diseases missing cure or diagnosis rooms (#3132)" },
-  { id = "alerts", label = "Bottlenecks", tooltip = "Queues, unstaffed rooms, worn machines (under 40%), low-health patients" },
+  { id = "unbuilt", label = "Unbuilt", tooltip = "Discovered or active diseases missing cure or diagnosis rooms (#3132)" },
+  { id = "alerts", label = "Alerts", tooltip = "Queues, unstaffed rooms, worn machines (under 40%), low-health patients" },
   { id = "vip", label = "VIP Audit", tooltip = "Live checklist of CorsixTH VIP rating criteria & last visit summary (#2657)" },
   { id = "handymen", label = "Handymen", tooltip = "Assign handymen to owned hospital plots & inspect tasks" },
-  { id = "policies", label = "Policies", tooltip = "Configure Traffic, Triage, Auto-Pause, Audio QoL, Training & Raises" },
+  { id = "policies", label = "Policies", tooltip = "Configure Traffic, Triage, Badges, Radar, Auto-Pause & Audio QoL" },
+  { id = "rules", label = "Rules", tooltip = "Smart Auto-Hire targets, Patient Flow, Earthquakes, Emergencies & Sandbox" },
 }
 
 class "UIDirectorDashboard" (UIResizable)
@@ -69,13 +71,13 @@ function UIDirectorDashboard:UIDirectorDashboard(ui, initial_tab)
     :makeButton(0, 0, 28, 22, nil, self.close)
     :setTooltip("Close Hospital Director Dashboard (Esc)")
 
-  -- Tab Bar (y = 36, h = 22)
+  -- Tab Bar (y = 36, h = 22): 6 tabs x 90px + 5 gaps x 4px = 560px
   self.tab_panels = {}
   self.tab_buttons = {}
   for idx, tab in ipairs(TABS) do
-    local tx = 10 + (idx - 1) * 113
-    local panel = self:addBevelPanel(tx, 36, 108, 22, col_tab):setLabel(tab.label):setAutoClip(true)
-    local btn = panel:makeButton(0, 0, 108, 22, nil, self.onTabClick):setTooltip(tab.tooltip)
+    local tx = 10 + (idx - 1) * 94
+    local panel = self:addBevelPanel(tx, 36, 90, 22, col_tab):setLabel(tab.label):setAutoClip(true)
+    local btn = panel:makeButton(0, 0, 90, 22, nil, self.onTabClick):setTooltip(tab.tooltip)
     btn.tab_id = tab.id
     self.tab_panels[tab.id] = panel
     self.tab_buttons[tab.id] = btn
@@ -246,6 +248,14 @@ function UIDirectorDashboard:buildPolicyItems(hosp)
     "Smart Handyman Parcel Zoning",
     "Zoned handymen stay in assigned plots (rescue unassigned smoking machines if idle)")
 
+  items[#items + 1] = makePolicyRow(pol, "overhead_room_badges",
+    "Overhead Room & Infected Badges",
+    "Draw world-space NO DOC, SMOKING, QUEUE 5+ and Epidemic Infected badges")
+
+  items[#items + 1] = makePolicyRow(pol, "epidemic_radar",
+    "Live Epidemic Containment Radar",
+    "Show non-blocking Epidemic Radar panel with jump-to-patient and syringe controls")
+
   items[#items + 1] = makePolicyRow(pol, "casebook_bulk_bar",
     "Drug Casebook Bulk Bar (#2316)",
     "Show docked -10%, 100%, +10%, Fair Max bar in Drug Casebook",
@@ -279,6 +289,105 @@ function UIDirectorDashboard:buildPolicyItems(hosp)
   items[#items + 1] = makePolicyRow(pol, "focus_loss_pause",
     "Auto-Pause on Focus Loss (#2370)",
     "Pause the game when alt-tabbed out and restore prior speed on return")
+
+  return items
+end
+
+function UIDirectorDashboard:buildRulesItems(hosp)
+  local pol = state.data.policies
+  local rt = state.runtime
+  local items = {}
+
+  local hire_tip = "Automatically hire staff up to your target minimums when funds allow"
+  if rt.auto_hire_last then
+    hire_tip = hire_tip .. " - Last: " .. rt.auto_hire_last
+  end
+  items[#items + 1] = makePolicyRow(pol, "auto_hire_enabled",
+    string.format("Smart Auto-Hire - %d hired", rt.auto_hired_count or 0),
+    hire_tip,
+    "auto_hire_now", "Hire Now",
+    "Run Auto-Hire check immediately for any staff below target minimum")
+
+  items[#items + 1] = makePolicyRow(pol, "auto_hire_avoid_drawbacks",
+    "Auto-Hire: Avoid Drawback Traits",
+    "Skip candidates with Living Staff drawback traits when clean applicants exist")
+
+  for _, spec in ipairs(architect.STAFF_SPECS) do
+    local target = pol[spec.policy_key] or 0
+    items[#items + 1] = {
+      badge = target > 0 and ("MIN " .. tostring(target)) or "OFF",
+      badge_col = target > 0 and col_ok or col_neutral,
+      text = "Auto-Hire Target: " .. spec.class_name .. "s",
+      action_label = "Set: " .. tostring(target),
+      action_col = col_btn,
+      clickable_badge = false,
+      clickable_main = true,
+      clickable_action = true,
+      action_kind = "cycle_min_staff",
+      rule_key = spec.policy_key,
+      rule_max = spec.max_val,
+      tooltip = "Click to cycle minimum " .. spec.class_name .. " count (0 disables)",
+      action_tooltip = "Click to increment target minimum (wraps back to 0)",
+    }
+  end
+
+  items[#items + 1] = {
+    badge = architect.getFlowLabel(),
+    badge_col = math.abs((pol.rules_flow_mult or 1.0) - 1.0) > 0.01 and col_warn or col_ok,
+    text = "Hospital Rule: Patient Flow Multiplier",
+    action_label = "Cycle Flow",
+    action_col = col_btn,
+    clickable_badge = false,
+    clickable_main = true,
+    clickable_action = true,
+    action_kind = "cycle_flow",
+    tooltip = "Scale monthly patient arrival rate (0.5x, 1.0x, 1.5x, 2.0x)",
+    action_tooltip = "Click to cycle patient flow multiplier and update spawns now",
+  }
+
+  local eq_on = pol.rules_earthquakes ~= false
+  items[#items + 1] = {
+    badge = eq_on and "ON" or "OFF",
+    badge_col = eq_on and col_ok or col_neutral,
+    text = "Hospital Rule: Earthquakes",
+    action_label = eq_on and "Enabled" or "Disabled",
+    action_col = eq_on and col_ok or col_neutral,
+    clickable_badge = true,
+    clickable_main = true,
+    clickable_action = true,
+    action_kind = "toggle_earthquakes",
+    tooltip = "Enable or disable map earthquakes for this hospital",
+    action_tooltip = "Click to toggle earthquakes ON or OFF",
+  }
+
+  local em_on = pol.rules_emergencies ~= false
+  items[#items + 1] = {
+    badge = em_on and "ON" or "OFF",
+    badge_col = em_on and col_ok or col_neutral,
+    text = "Hospital Rule: Emergencies",
+    action_label = em_on and "Enabled" or "Disabled",
+    action_col = em_on and col_ok or col_neutral,
+    clickable_badge = true,
+    clickable_main = true,
+    clickable_action = true,
+    action_kind = "toggle_emergencies",
+    tooltip = "Enable or disable incoming helicopter emergency waves",
+    action_tooltip = "Click to toggle emergencies ON or OFF",
+  }
+
+  items[#items + 1] = {
+    badge = "SANDBOX",
+    badge_col = col_warn,
+    text = "Sandbox: Unlock All Level Rooms",
+    action_label = "Unlock All",
+    action_col = col_btn,
+    clickable_badge = false,
+    clickable_main = true,
+    clickable_action = true,
+    action_kind = "unlock_all_rooms",
+    tooltip = "Discover all locked cure and diagnosis rooms on this level for sandbox play",
+    action_tooltip = "Click to immediately unlock all rooms on this level",
+  }
 
   return items
 end
@@ -542,6 +651,17 @@ function UIDirectorDashboard:refreshData()
       active_n, #self.items, rt.rebalanced_count or 0, rt.triaged_count or 0, rt.autopause_count or 0))
     self.summary_panel:setColour(col_panel)
     self.footer_panel:setLabel("Click any row to toggle. Scroll for Auto-Pause and Audio QoL.")
+
+  elseif tab == "rules" then
+    self.items = self:buildRulesItems(hosp)
+    local pol = state.data.policies
+    self.summary_panel:setLabel(string.format("Auto-Hire: %s - Flow: %s - Quakes: %s - Emerg: %s",
+      pol.auto_hire_enabled and "ON" or "OFF",
+      architect.getFlowLabel(),
+      pol.rules_earthquakes ~= false and "ON" or "OFF",
+      pol.rules_emergencies ~= false and "ON" or "OFF"))
+    self.summary_panel:setColour(col_panel)
+    self.footer_panel:setLabel("Configure Auto-Hire targets, trait safety, flow rate, and sandbox rules.")
   end
 
   local max_val = math.max(1, #self.items)
@@ -686,6 +806,8 @@ function UIDirectorDashboard:onRowBadgeClick(_, btn)
   end
   if self.active_tab == "policies" and item.policy_key then
     self:togglePolicyKey(item.policy_key)
+  elseif self.active_tab == "rules" then
+    self:handleRuleItemAction(item)
   end
 end
 
@@ -700,8 +822,38 @@ function UIDirectorDashboard:onRowMainClick(_, btn)
   end
   if self.active_tab == "policies" and item.policy_key then
     self:togglePolicyKey(item.policy_key)
+  elseif self.active_tab == "rules" then
+    self:handleRuleItemAction(item)
   elseif item.clickable_main then
     self:scrollToTarget(item)
+  end
+end
+
+function UIDirectorDashboard:handleRuleItemAction(item)
+  if not item then
+    return
+  end
+  local world = self.hospital and self.hospital.world
+  if item.action_kind == "cycle_min_staff" and item.rule_key then
+    architect.cycleMinStaff(item.rule_key, item.rule_max)
+    self:refreshData()
+  elseif item.action_kind == "cycle_flow" then
+    architect.cycleFlowMultiplier(world)
+    self:refreshData()
+  elseif item.action_kind == "toggle_earthquakes" then
+    architect.toggleEarthquakes(world)
+    self:refreshData()
+  elseif item.action_kind == "toggle_emergencies" then
+    architect.toggleEmergencies()
+    self:refreshData()
+  elseif item.action_kind == "unlock_all_rooms" then
+    local n = architect.unlockAllRooms(self.hospital)
+    self:refreshData()
+    if n > 0 and ModLoader and ModLoader.notify then
+      ModLoader.notify(self.ui, string.format("Sandbox: Unlocked %s on this level!", plural(n, "room")))
+    end
+  elseif item.policy_key then
+    self:togglePolicyKey(item.policy_key)
   end
 end
 
@@ -735,6 +887,18 @@ function UIDirectorDashboard:onRowActionClick(_, btn)
       self:onOpenCasebook()
     elseif item.policy_key then
       self:togglePolicyKey(item.policy_key)
+    end
+  elseif self.active_tab == "rules" then
+    if item.action_kind == "auto_hire_now" then
+      local n = architect.runAutoHire(self.hospital)
+      self:refreshData()
+      if n > 0 and ModLoader and ModLoader.notify then
+        ModLoader.notify(self.ui, string.format("Auto-Hire recruited %s.", plural(n, "staff member")))
+      elseif n == 0 then
+        self.ui:playSound("Wrong2.wav")
+      end
+    else
+      self:handleRuleItemAction(item)
     end
   end
 end

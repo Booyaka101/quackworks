@@ -66,12 +66,22 @@ local CURE_MILESTONES = {
   [200] = true,
 }
 
+-- Class-authentic custom honorific nicknames (100% Font01V-safe ASCII)
+M.HONORIFICS = {
+  Doctor = { "Dr. Legend", "Chief", "Prodigy", "House Call" },
+  Nurse = { "Matron", "Angel", "Head Nurse", "Florence" },
+  Handyman = { "Fix-It", "Wrench King", "Mop Master", "Caretaker" },
+  Receptionist = { "Gatekeeper", "Front Desk", "VIP Host", "Speed Dial" },
+}
+
+M.COMMENDATION_COST = 250
+
 --------------------------------------------------------------------------------
 -- Module-Local State
 --------------------------------------------------------------------------------
 
 local store = {
-  version = 3,
+  version = 4,
   seq = 0,
   levels = {},    -- [level_key] = { seq, last_day_stamp, records = ..., trait_cache = ... }
   snapshots = {}, -- [level_key .. "@" .. date_stamp] = { seq, last_day_stamp, records = ..., trait_cache = ... }
@@ -151,6 +161,7 @@ function M.computeScore(rec)
   local desk = tonumber(rec.patients_checked_in) or 0
   local vips = tonumber(rec.vips_greeted) or 0
   local days = tonumber(rec.days_served) or 0
+  local comm = math.min(5, tonumber(rec.commendations) or 0)
   return cured * 2
     + surg * 3
     + diag * 1
@@ -161,6 +172,7 @@ function M.computeScore(rec)
     + water * 1
     + desk * 1
     + vips * 5
+    + comm * 5
     + math.floor(days / 30) * 2
 end
 
@@ -264,7 +276,27 @@ local function makeDefaultRecord(key, name, class_name, trait_ids)
     days_served = 0,
     medal_tier = 1,
     fired = false,
+    trained_by = nil,
+    trained_by_academic = false,
+    is_protege = false,
+    commendations = 0,
+    honorific = nil,
+    chemistry_note = nil,
   }
+end
+
+local function sanitizeShortStr(val, max_len)
+  if type(val) ~= "string" or val == "" then
+    return nil
+  end
+  local s = val
+  if ModLoader and type(ModLoader.sanitizeFont01V) == "function" then
+    s = ModLoader.sanitizeFont01V(s)
+  end
+  if #s > max_len then
+    s = s:sub(1, max_len)
+  end
+  return s ~= "" and s or nil
 end
 
 local function sanitizeRecord(key, raw)
@@ -287,6 +319,12 @@ local function sanitizeRecord(key, raw)
   rec.vips_greeted = math.max(0, math.floor(tonumber(raw.vips_greeted) or 0))
   rec.days_served = math.max(0, math.floor(tonumber(raw.days_served) or 0))
   rec.fired = raw.fired == true
+  rec.trained_by = sanitizeShortStr(raw.trained_by, 32)
+  rec.trained_by_academic = raw.trained_by_academic == true
+  rec.is_protege = (raw.is_protege == true) and (rec.trained_by ~= nil)
+  rec.commendations = math.max(0, math.floor(tonumber(raw.commendations) or 0))
+  rec.honorific = sanitizeShortStr(raw.honorific, 20)
+  rec.chemistry_note = sanitizeShortStr(raw.chemistry_note, 48)
   local score = M.computeScore(rec)
   rec.medal_tier = math.max(1, math.min(4, math.floor(tonumber(raw.medal_tier) or M.getMedalForScore(score).tier)))
   return rec
@@ -316,11 +354,17 @@ local function cloneRecordForSave(rec)
     days_served = rec.days_served,
     medal_tier = rec.medal_tier,
     fired = rec.fired == true,
+    trained_by = rec.trained_by,
+    trained_by_academic = rec.trained_by_academic == true,
+    is_protege = rec.is_protege == true,
+    commendations = rec.commendations or 0,
+    honorific = rec.honorific,
+    chemistry_note = rec.chemistry_note,
   }
 end
 
 --------------------------------------------------------------------------------
--- Optional Visual Juice Emission
+-- Optional Visual Juice & Daily Quack Gazette Emission
 --------------------------------------------------------------------------------
 
 local function emitFloatingText(staff, text, color)
@@ -329,6 +373,17 @@ local function emitFloatingText(staff, text, color)
       entity = staff,
       text = text,
       color = color or "gold",
+    })
+  end
+end
+
+local function emitGazetteNews(headline, body)
+  if ModLoader and type(ModLoader.emit) == "function" and headline and headline ~= "" then
+    ModLoader.emit("gazette_news", {
+      source = MOD_ID,
+      category = "staff",
+      headline = headline,
+      body = body or headline,
     })
   end
 end
@@ -428,7 +483,7 @@ function M.saveToDisk(world)
     end
   end
 
-  store.version = 3
+  store.version = 4
   store.seq = (store.seq or 0) + 1
   local snapshot = {
     seq = store.seq,
@@ -519,6 +574,12 @@ local function checkMedalPromotion(rec, staff)
     if staff then
       emitFloatingText(staff, medal.name:upper() .. "!", medal.color_name)
     end
+    if medal.id == "gold" then
+      emitGazetteNews(
+        rec.name:upper() .. " AWARDED THE GOLD CROSS!",
+        string.format("%s (%s) reached legendary Gold Cross status with a career score of %d.", rec.name, rec.class_name, score)
+      )
+    end
     if ModLoader and ModLoader.log then
       ModLoader.log(MOD_ID, string.format("%s earned %s (score %d)", rec.name, medal.name, score))
     end
@@ -578,6 +639,142 @@ function M.recordTraineeSession(consultant)
   rec.fired = false
   dirty = true
   checkMedalPromotion(rec, consultant)
+end
+
+--! Records a Mentor Apprenticeship when a Consultant teaches a trainee in Training Room.
+--! Grants permanent +15% Protege Legacy bonus (diagnosis & cure confidence) + PRODIGY! event.
+function M.recordMentorship(trainee, consultant)
+  if not trainee or not consultant then return false end
+  local rec = M.getOrCreateRecord(trainee)
+  if not rec then return false end
+  local mentor_name = Traits.getFullName(consultant)
+  local was_protege = rec.is_protege == true
+  rec.trained_by = mentor_name
+  rec.trained_by_academic = Traits.hasTrait(consultant, "born_academic")
+  rec.is_protege = true
+  rec.fired = false
+  dirty = true
+  if not was_protege then
+    emitFloatingText(trainee, "PRODIGY!", "gold")
+    emitGazetteNews(
+      "NEW PRODIGY TRAINED BY DR. " .. mentor_name:upper() .. "!",
+      string.format("Dr. %s became a Protege under %s, gaining +15%% diagnosis & cure confidence.", rec.name, mentor_name)
+    )
+  end
+  return true
+end
+
+function M.notifyProtegePromotion(doctor, new_rank)
+  if not doctor then return end
+  local rec = M.getRecord(doctor)
+  if not rec or not rec.is_protege or not rec.trained_by then return end
+  emitFloatingText(doctor, "PRODIGY!", "gold")
+  emitGazetteNews(
+    "PROTEGE " .. rec.name:upper() .. " PROMOTED TO " .. tostring(new_rank or "DOCTOR"):upper() .. "!",
+    string.format("Trained under %s, %s graduated to %s with +15%% Protege confidence.", rec.trained_by, rec.name, tostring(new_rank or "Doctor"))
+  )
+end
+
+function M.isProtege(staff_or_profile)
+  local rec = M.getRecord(staff_or_profile)
+  return rec ~= nil and rec.is_protege == true
+end
+
+function M.setChemistryNote(staff, note)
+  if not staff or type(note) ~= "string" or note == "" then return end
+  local rec = M.getOrCreateRecord(staff)
+  if not rec then return end
+  rec.chemistry_note = sanitizeShortStr(note, 48)
+  dirty = true
+end
+
+--! Cycles a staff member's custom persisted honorific nickname (None -> Title1 -> ... -> None).
+function M.cycleHonorific(staff)
+  if not staff then return nil end
+  local rec = M.getOrCreateRecord(staff)
+  if not rec then return nil end
+  local cls = Traits.normalizeClass(rec.class_name)
+  local list = M.HONORIFICS[cls] or M.HONORIFICS.Doctor
+  local cur = rec.honorific
+  if not cur then
+    rec.honorific = list[1]
+  else
+    local next_val = nil
+    for i = 1, #list do
+      if list[i] == cur then
+        next_val = list[i + 1] -- nil after last entry resets to None
+        break
+      end
+    end
+    rec.honorific = next_val
+  end
+  dirty = true
+  return rec.honorific
+end
+
+--! Awards a $250 Gold Bonus & Commendation: boosts morale, logs commendation, emits floating text & gazette.
+function M.awardCommendation(staff, hospital, ui)
+  if not staff or staff.fired or staff.dead then
+    return false, "Staff unavailable"
+  end
+  hospital = hospital or staff.hospital
+  if not hospital then
+    return false, "No hospital"
+  end
+  local free_build = hospital.world and hospital.world.free_build_mode == true
+  local cost = free_build and 0 or M.COMMENDATION_COST
+  if cost > 0 and (hospital.balance or 0) < cost then
+    return false, "Need $250 for Gold Bonus"
+  end
+
+  local rec = M.getOrCreateRecord(staff)
+  if not rec then
+    return false, "No career record"
+  end
+
+  if cost > 0 and type(hospital.spendMoney) == "function" then
+    hospital:spendMoney(cost, "Staff Commendation: " .. rec.name)
+  end
+  if type(staff.changeAttribute) == "function" then
+    staff:changeAttribute("happiness", 0.35)
+  end
+  rec.commendations = (rec.commendations or 0) + 1
+  dirty = true
+
+  if ui and type(ui.playSound) == "function" then
+    ui:playSound("bonusal2.wav")
+  end
+  emitFloatingText(staff, "COMMENDED!", "gold")
+  checkMedalPromotion(rec, staff)
+
+  if rec.commendations == 1 or rec.commendations == 3 then
+    emitGazetteNews(
+      rec.name:upper() .. " EARNS HOSPITAL COMMENDATION!",
+      string.format("Management awarded a $250 Gold Bonus to %s (%s) for outstanding service.", rec.name, rec.class_name)
+    )
+  end
+  return true, rec.commendations
+end
+
+function M.getCurrentDayStamp(world)
+  return getWorldDateStamp(world)
+end
+
+--! Returns the top career staff legend for Gazette / cross-mod queries.
+function M.getTopLegend(hospital)
+  local entries = M.getRosterEntries(hospital, "hall_of_fame")
+  local top = entries[1]
+  if not top then
+    return nil
+  end
+  return {
+    name = top.name,
+    class_name = top.class_name,
+    honorific = top.record and top.record.honorific or nil,
+    medal_name = top.medal and top.medal.name or "Rookie",
+    score = top.score or 0,
+    summary = top.stats_summary or "",
+  }
 end
 
 function M.recordRepair(staff)

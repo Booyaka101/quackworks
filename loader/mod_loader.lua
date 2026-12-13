@@ -43,6 +43,20 @@ local hud_bar_enabled = true     -- persisted in ModData\loader\settings.lua
 local hud_bar_settings_loaded = false
 local hud_tick_counter = 0
 
+local world_canvas_layers = {}   -- array of { mod_id, id, order, draw, visible_in_fullscreen, active }
+local world_canvas_sorted = {}   -- cached sorted active canvas layers
+local world_canvas_dirty = true
+
+local map_overlays = {}          -- array of registered floor heatmap specs
+local map_overlays_sorted = {}   -- cached sorted active floor overlays
+local map_overlays_dirty = true
+local active_overlay_id = nil    -- currently selected overlay id (or nil = OFF)
+local overlay_pause_tokens = {}  -- [token] -> true (e.g. blueprint stamp/move active)
+local overlay_painted_cells = {} -- [key] -> { x, y } painted by loader on layer 4
+local overlay_painted_map = nil  -- Map instance that holds overlay_painted_cells
+local overlay_was_paused = false
+local overlay_tick_counter = 0
+
 local last_exited_world = nil    -- guards against duplicate world_exited fires for the same world
 local last_window_focused = nil  -- guards against duplicate window_focus fires
 local fallback_clipboard = nil   -- in-memory fallback for clipboard helpers
@@ -1423,6 +1437,435 @@ function ModLoader.registerHudPill(modId, opts)
 end
 
 --------------------------------------------------------------------------------
+-- Shared World-Space Canvas Layer (ModLoader.registerWorldCanvasLayer)
+--------------------------------------------------------------------------------
+
+local function hasOpenFullscreen(ui)
+  if not ui or not ui.windows then return false end
+  local UIFullscreen = rawget(_G, "UIFullscreen")
+  if not UIFullscreen then return false end
+  local wins = ui.windows
+  for i = 1, #wins do
+    local w = wins[i]
+    if w and not w.closed and class.is(w, UIFullscreen) then
+      return true
+    end
+  end
+  return false
+end
+
+--! Projects fractional world tile coordinates (wx, wy) to screen pixels (sx, sy),
+--! accounting for GameUI:WorldToScreen, screen_offset, and zoom_factor.
+function ModLoader.worldToScreen(ui, wx, wy)
+  if not ui then return nil, nil end
+  if type(ui.WorldToScreen) == "function" then
+    local ok, sx, sy = pcall(ui.WorldToScreen, ui, wx, wy)
+    if ok and type(sx) == "number" and type(sy) == "number" then
+      return sx, sy
+    end
+  end
+  local app = ui.app or rawget(_G, "TheApp")
+  local map = app and app.map
+  if map and type(map.WorldToScreen) == "function" then
+    local ok, mx, my = pcall(map.WorldToScreen, map, wx, wy)
+    if ok and type(mx) == "number" and type(my) == "number" then
+      local zoom = ui.zoom_factor or 1
+      local sx = (mx - (ui.screen_offset_x or 0)) * zoom
+      local sy = (my - (ui.screen_offset_y or 0)) * zoom
+      return sx, sy
+    end
+  end
+  return nil, nil
+end
+
+local function getSortedWorldCanvasLayers()
+  if world_canvas_dirty then
+    world_canvas_sorted = {}
+    for i = 1, #world_canvas_layers do
+      if world_canvas_layers[i].active then
+        world_canvas_sorted[#world_canvas_sorted + 1] = world_canvas_layers[i]
+      end
+    end
+    table.sort(world_canvas_sorted, function(a, b)
+      if a.order ~= b.order then
+        return a.order < b.order
+      end
+      return a.id < b.id
+    end)
+    world_canvas_dirty = false
+  end
+  return world_canvas_sorted
+end
+
+function ModLoader.registerWorldCanvasLayer(modId, opts)
+  assert(type(opts) == "table", "ModLoader.registerWorldCanvasLayer: opts must be a table")
+  assert(type(opts.id) == "string" and opts.id ~= "",
+    "ModLoader.registerWorldCanvasLayer: opts.id must be a non-empty string")
+  assert(type(opts.draw) == "function",
+    "ModLoader.registerWorldCanvasLayer: opts.draw must be a function")
+
+  for i = 1, #world_canvas_layers do
+    if world_canvas_layers[i].id == opts.id then
+      world_canvas_layers[i].active = false
+    end
+  end
+
+  local spec = {
+    mod_id = modId or current_loading_mod,
+    id = opts.id,
+    order = tonumber(opts.order) or 50,
+    draw = opts.draw,
+    visible_in_fullscreen = (opts.visible_in_fullscreen == true),
+    active = true,
+  }
+  world_canvas_layers[#world_canvas_layers + 1] = spec
+  world_canvas_dirty = true
+
+  return function()
+    spec.active = false
+    world_canvas_dirty = true
+  end
+end
+
+local function drawWorldCanvasLayers(canvas, ui)
+  local layers = getSortedWorldCanvasLayers()
+  local n = #layers
+  if n == 0 then return end
+  local app = rawget(_G, "TheApp")
+  local world = app and app.world
+  if not world or (ui and ui.map_editor) then return end
+
+  local fs_open = hasOpenFullscreen(ui)
+  for i = 1, n do
+    local layer = layers[i]
+    if layer.active and ((not fs_open) or layer.visible_in_fullscreen) then
+      local ok, err = xpcall(layer.draw, debug.traceback, canvas, ui, world, app)
+      if not ok then
+        recordModError(layer.mod_id, "canvas_layer:" .. layer.id, err)
+      end
+    end
+  end
+end
+
+--------------------------------------------------------------------------------
+-- Shared Layer-4 Floor Heatmap Registry (ModLoader.registerMapOverlay)
+--------------------------------------------------------------------------------
+
+local function getSortedMapOverlays()
+  if map_overlays_dirty then
+    map_overlays_sorted = {}
+    for i = 1, #map_overlays do
+      if map_overlays[i].active then
+        map_overlays_sorted[#map_overlays_sorted + 1] = map_overlays[i]
+      end
+    end
+    table.sort(map_overlays_sorted, function(a, b)
+      if a.order ~= b.order then
+        return a.order < b.order
+      end
+      return a.id < b.id
+    end)
+    map_overlays_dirty = false
+  end
+  return map_overlays_sorted
+end
+
+local function findMapOverlaySpec(id)
+  if not id then return nil end
+  local list = getSortedMapOverlays()
+  for i = 1, #list do
+    if list[i].id == id then
+      return list[i]
+    end
+  end
+  return nil
+end
+
+local function clearMapOverlayCells()
+  local map = overlay_painted_map
+  if not map then
+    local app = rawget(_G, "TheApp")
+    map = app and app.map
+  end
+  local th = map and map.th
+  if th and type(th.setCell) == "function" then
+    for _, cell in pairs(overlay_painted_cells) do
+      pcall(th.setCell, th, cell.x, cell.y, 4, 0)
+    end
+  end
+  for k in pairs(overlay_painted_cells) do
+    overlay_painted_cells[k] = nil
+  end
+  overlay_painted_map = nil
+end
+
+local function isMapOverlayPaused(ui)
+  if next(overlay_pause_tokens) ~= nil then
+    return true
+  end
+  if not ui or not ui.windows then
+    return false
+  end
+  local UIEditRoom = rawget(_G, "UIEditRoom")
+  local UIPlaceObjects = rawget(_G, "UIPlaceObjects")
+  local wins = ui.windows
+  for i = 1, #wins do
+    local w = wins[i]
+    if w and not w.closed then
+      if (UIEditRoom and class.is(w, UIEditRoom)) or (UIPlaceObjects and class.is(w, UIPlaceObjects)) then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+local function paintActiveMapOverlay()
+  local app = rawget(_G, "TheApp")
+  local world = app and app.world
+  local ui = app and app.ui
+  local map = app and app.map
+  if not active_overlay_id or not world or not ui or not map or not map.th or ModLoader.isMapEditor(ui) then
+    if next(overlay_painted_cells) ~= nil then
+      clearMapOverlayCells()
+    end
+    return
+  end
+
+  if isMapOverlayPaused(ui) then
+    if not overlay_was_paused or next(overlay_painted_cells) ~= nil then
+      clearMapOverlayCells()
+      overlay_was_paused = true
+      ModLoader.refreshHudBar()
+    end
+    return
+  end
+  if overlay_was_paused then
+    overlay_was_paused = false
+    ModLoader.refreshHudBar()
+  end
+
+  local spec = findMapOverlaySpec(active_overlay_id)
+  if not spec then
+    active_overlay_id = nil
+    clearMapOverlayCells()
+    ModLoader.refreshHudBar()
+    return
+  end
+
+  local hospital = ui.hospital or (type(world.getLocalPlayerHospital) == "function" and world:getLocalPlayerHospital()) or nil
+  local ok, tiles = xpcall(spec.compute_tiles, debug.traceback, world, hospital, map)
+  if not ok then
+    recordModError(spec.mod_id, "map_overlay:" .. spec.id, tiles)
+    clearMapOverlayCells()
+    return
+  end
+
+  local th = map.th
+  local mw = map.width or 128
+  local mh = map.height or 128
+
+  -- Clear stale cells if map changed or cell is no longer in new set
+  if overlay_painted_map ~= nil and overlay_painted_map ~= map then
+    clearMapOverlayCells()
+  end
+  overlay_painted_map = map
+
+  local next_cells = {}
+  if type(tiles) == "table" then
+    for i = 1, #tiles do
+      local t = tiles[i]
+      if type(t) == "table" then
+        local tx, ty, sp = t.x, t.y, t.sprite
+        if type(tx) == "number" and type(ty) == "number" and type(sp) == "number" and sp ~= 0 then
+          if tx >= 1 and ty >= 1 and tx <= mw and ty <= mh then
+            local key = ty * 1024 + tx
+            next_cells[key] = { x = tx, y = ty, sprite = sp }
+          end
+        end
+      end
+    end
+  end
+
+  -- Clear cells that were painted before but not in next_cells
+  for key, prev in pairs(overlay_painted_cells) do
+    if not next_cells[key] then
+      pcall(th.setCell, th, prev.x, prev.y, 4, 0)
+      overlay_painted_cells[key] = nil
+    end
+  end
+
+  -- Paint new or changed cells (skip cells already occupied on layer 4 by non-overlay code)
+  for key, cell in pairs(next_cells) do
+    local prev = overlay_painted_cells[key]
+    if prev then
+      if prev.sprite ~= cell.sprite then
+        pcall(th.setCell, th, cell.x, cell.y, 4, cell.sprite)
+        prev.sprite = cell.sprite
+      end
+    else
+      local existing = 0
+      if type(th.getCell) == "function" then
+        local ok_g, cur = pcall(th.getCell, th, cell.x, cell.y, 4)
+        if ok_g and type(cur) == "number" then existing = cur end
+      end
+      if existing == 0 then
+        pcall(th.setCell, th, cell.x, cell.y, 4, cell.sprite)
+        overlay_painted_cells[key] = cell
+      end
+    end
+  end
+end
+
+function ModLoader.getMapOverlays()
+  return getSortedMapOverlays()
+end
+
+function ModLoader.getActiveMapOverlay()
+  return active_overlay_id
+end
+
+function ModLoader.setMapOverlay(id)
+  if id ~= nil and type(id) ~= "string" then
+    return active_overlay_id
+  end
+  if id == "" then id = nil end
+
+  local app = rawget(_G, "TheApp")
+  local world = app and app.world
+  local ui = app and app.ui
+
+  if id == active_overlay_id then
+    if active_overlay_id then
+      paintActiveMapOverlay()
+    end
+    ModLoader.refreshHudBar()
+    return active_overlay_id
+  end
+
+  local prev_spec = findMapOverlaySpec(active_overlay_id)
+  clearMapOverlayCells()
+  if prev_spec and type(prev_spec.on_deactivate) == "function" then
+    local ok, err = xpcall(prev_spec.on_deactivate, debug.traceback, world, ui)
+    if not ok then
+      recordModError(prev_spec.mod_id, "map_overlay:deactivate:" .. prev_spec.id, err)
+    end
+  end
+
+  if id == nil then
+    active_overlay_id = nil
+    overlay_was_paused = false
+    ModLoader.refreshHudBar()
+    return nil
+  end
+
+  local next_spec = findMapOverlaySpec(id)
+  if not next_spec then
+    active_overlay_id = nil
+    ModLoader.refreshHudBar()
+    return nil
+  end
+
+  active_overlay_id = next_spec.id
+  overlay_was_paused = false
+  if type(next_spec.on_activate) == "function" then
+    local ok, err = xpcall(next_spec.on_activate, debug.traceback, world, ui)
+    if not ok then
+      recordModError(next_spec.mod_id, "map_overlay:activate:" .. next_spec.id, err)
+    end
+  end
+  paintActiveMapOverlay()
+  ModLoader.refreshHudBar()
+  return active_overlay_id
+end
+
+function ModLoader.cycleMapOverlay()
+  local list = getSortedMapOverlays()
+  if #list == 0 then
+    return ModLoader.setMapOverlay(nil)
+  end
+  if not active_overlay_id then
+    return ModLoader.setMapOverlay(list[1].id)
+  end
+  for i = 1, #list do
+    if list[i].id == active_overlay_id then
+      if i < #list then
+        return ModLoader.setMapOverlay(list[i + 1].id)
+      else
+        return ModLoader.setMapOverlay(nil)
+      end
+    end
+  end
+  return ModLoader.setMapOverlay(list[1].id)
+end
+
+function ModLoader.refreshMapOverlay()
+  if active_overlay_id then
+    paintActiveMapOverlay()
+  end
+end
+
+function ModLoader.pauseMapOverlay(token)
+  token = token or "__default__"
+  overlay_pause_tokens[token] = true
+  if next(overlay_painted_cells) ~= nil then
+    clearMapOverlayCells()
+  end
+  overlay_was_paused = true
+  ModLoader.refreshHudBar()
+end
+
+function ModLoader.resumeMapOverlay(token)
+  token = token or "__default__"
+  overlay_pause_tokens[token] = nil
+  if active_overlay_id and not isMapOverlayPaused(rawget(_G, "TheApp") and TheApp.ui) then
+    overlay_was_paused = false
+    paintActiveMapOverlay()
+  end
+  ModLoader.refreshHudBar()
+end
+
+function ModLoader.registerMapOverlay(modId, opts)
+  assert(type(opts) == "table", "ModLoader.registerMapOverlay: opts must be a table")
+  assert(type(opts.id) == "string" and opts.id ~= "",
+    "ModLoader.registerMapOverlay: opts.id must be a non-empty string")
+  assert(type(opts.compute_tiles) == "function",
+    "ModLoader.registerMapOverlay: opts.compute_tiles must be a function")
+
+  for i = 1, #map_overlays do
+    if map_overlays[i].id == opts.id then
+      map_overlays[i].active = false
+    end
+  end
+
+  local spec = {
+    mod_id = modId or current_loading_mod,
+    id = opts.id,
+    name = tostring(opts.name or opts.id),
+    short_label = tostring(opts.short_label or opts.name or opts.id),
+    order = tonumber(opts.order) or 100,
+    color_hint = opts.color_hint or "active",
+    compute_tiles = opts.compute_tiles,
+    on_activate = opts.on_activate,
+    on_deactivate = opts.on_deactivate,
+    active = true,
+  }
+  map_overlays[#map_overlays + 1] = spec
+  map_overlays_dirty = true
+  ModLoader.refreshHudBar()
+
+  return function()
+    spec.active = false
+    map_overlays_dirty = true
+    if active_overlay_id == spec.id then
+      ModLoader.setMapOverlay(nil)
+    else
+      ModLoader.refreshHudBar()
+    end
+  end
+end
+
+--------------------------------------------------------------------------------
 -- Mod Discovery, Enable State & Loading
 --------------------------------------------------------------------------------
 
@@ -1711,6 +2154,64 @@ local function installCoreHooks()
     mod_id = "loader",
   })
 
+  -- Built-in Floor Heatmap Quick-Bar pill (order = 15) + Ctrl+Shift+V hotkey + Mods menu item
+  ModLoader.registerHudPill("loader", {
+    id = "map_overlay",
+    label = "Map: OFF",
+    order = 15,
+    get_text = function()
+      local spec = findMapOverlaySpec(active_overlay_id)
+      if not spec then
+        return "Map: OFF"
+      end
+      return "Map: " .. spec.short_label
+    end,
+    get_alert = function(ui)
+      local spec = findMapOverlaySpec(active_overlay_id)
+      if not spec then return false end
+      if isMapOverlayPaused(ui) then return "warn" end
+      return spec.color_hint or "active"
+    end,
+    tooltip = function(ui)
+      local list = getSortedMapOverlays()
+      if #list == 0 then
+        return "Floor Heatmaps (no overlays registered)"
+      end
+      local spec = findMapOverlaySpec(active_overlay_id)
+      if not spec then
+        return "Cycle Floor Heatmaps (Ctrl+Shift+V) - currently OFF"
+      end
+      if isMapOverlayPaused(ui) then
+        return spec.name .. " (paused during placement) - click to cycle"
+      end
+      return spec.name .. " active - click or Ctrl+Shift+V to cycle"
+    end,
+    on_click = function()
+      ModLoader.cycleMapOverlay()
+    end,
+  })
+
+  ModLoader.registerHotkey("v", { "ctrl", "shift" }, "Cycle Floor Heatmap", function()
+    ModLoader.cycleMapOverlay()
+  end, { ingame_only = true, mod_id = "loader" })
+
+  ModLoader.addMenuAction("Cycle Floor Heatmap (Ctrl+Shift+V)", function()
+    ModLoader.cycleMapOverlay()
+  end, { mod_id = "loader" })
+
+  -- 0. Shared World-Space Canvas Layer hook (Window.draw pre-hook: strictly above map, below all UI windows)
+  local Window = rawget(_G, "Window")
+  if Window and type(Window.draw) == "function" then
+    local orig_window_draw = Window.draw
+    Window.draw = function(self, canvas, x, y)
+      local app = rawget(_G, "TheApp")
+      if app and self == app.ui and app.world and not self.map_editor then
+        drawWorldCanvasLayers(canvas, self)
+      end
+      return orig_window_draw(self, canvas, x, y)
+    end
+  end
+
   -- 1. Main Menu: add "Mods" button cleanly above "Exit"
   local UIMainMenu = rawget(_G, "UIMainMenu")
   if UIMainMenu then
@@ -1931,6 +2432,12 @@ local function installCoreHooks()
       return
     end
     last_exited_world = world
+    clearMapOverlayCells()
+    active_overlay_id = nil
+    overlay_was_paused = false
+    for k in pairs(overlay_pause_tokens) do
+      overlay_pause_tokens[k] = nil
+    end
     closeAllDockCards()
     dismissed_hosts = setmetatable({}, { __mode = "k" })
     if app and app.ui then
@@ -2006,6 +2513,14 @@ local function installCoreHooks()
               bar:syncVisibilityAndContent(false)
             end
           end
+
+          if active_overlay_id then
+            overlay_tick_counter = overlay_tick_counter + 1
+            if overlay_tick_counter >= 15 then
+              overlay_tick_counter = 0
+              paintActiveMapOverlay()
+            end
+          end
         end
       end
       return res
@@ -2035,6 +2550,7 @@ local function installCoreHooks()
     _G["SaveGame"] = function(...)
       local app = rawget(_G, "TheApp")
       emitEvent("save_pre", app)
+      clearMapOverlayCells()
       closeAllDockCards()
       if app and app.ui then
         closeTransientModWindows(app.ui)
@@ -2044,6 +2560,9 @@ local function installCoreHooks()
       if app and app.world and app.ui and not ModLoader.isMapEditor(app.ui) then
         ensureHudBar(app.ui)
         reconcileDocks(app.ui, true)
+        if active_overlay_id then
+          paintActiveMapOverlay()
+        end
       end
       if not ok then
         error(res, 0)

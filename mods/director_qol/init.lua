@@ -10,6 +10,10 @@ local alerts_audio = ModLoader.requireModFile("director_qol", "alerts_audio.lua"
 local analytics = ModLoader.requireModFile("director_qol", "analytics.lua")
 local UIDirectorDashboard = ModLoader.requireModFile("director_qol", "dashboard_dialog.lua")
 local dock_cards = ModLoader.requireModFile("director_qol", "dock_cards.lua")
+local town_map_plus = ModLoader.requireModFile("director_qol", "town_map_plus.lua")
+local room_badges = ModLoader.requireModFile("director_qol", "room_badges.lua")
+local epidemic_radar = ModLoader.requireModFile("director_qol", "epidemic_radar.lua")
+local architect = ModLoader.requireModFile("director_qol", "architect.lua")
 
 -- Load persisted settings immediately
 state.load()
@@ -19,6 +23,9 @@ casebook_bulk.installHooks()
 handyman_ai.installHooks()
 policies.installHooks()
 alerts_audio.installHooks()
+epidemic_radar.installHooks()
+architect.installHooks()
+room_badges.install()
 
 -- Open or toggle the Hospital Director Dashboard (F8, Mods menu, Quick-Bar, or Policy card)
 local function openDashboard(ui, initial_tab)
@@ -42,8 +49,9 @@ local function toggleDashboard(ui)
   return openDashboard(ui, nil)
 end
 
--- Install native base-game docked cards (UIPatient, UIMachine, UIPolicy)
+-- Install native base-game docked cards (UIPatient, UIMachine, UIPolicy, UITownMap)
 dock_cards.install(openDashboard)
+town_map_plus.install(openDashboard)
 
 -- Count unbuilt cure/diagnosis rooms with active patients currently waiting (#3132 HUD alert)
 local function countActiveUnbuiltRooms(hosp)
@@ -109,6 +117,7 @@ ModLoader.on("world_created", function(world)
   if not world or (world.ui and world.ui.map_editor) then
     return
   end
+  architect.applyRulesToWorld(world)
   local hosp = world:getLocalPlayerHospital()
   if hosp then
     state.clearHospitalZones(hosp)
@@ -120,6 +129,7 @@ ModLoader.on("world_loaded", function(world)
   if not world or (world.ui and world.ui.map_editor) then
     return
   end
+  architect.applyRulesToWorld(world)
   local hosp = world:getLocalPlayerHospital()
   if hosp then
     state.restoreHandymanZones(hosp)
@@ -143,10 +153,12 @@ ModLoader.on("world_exited", function()
   state.resetRuntime()
   triage.reset()
   policies.reset()
+  epidemic_radar.reset()
+  architect.reset()
   alerts_audio.resetWorldState()
 end, state.MOD_ID)
 
--- Periodic world_tick checks: Traffic/Triage (~60 ticks), Auto-Replace/Uncurable (~45 ticks), Auto-Training (~120 ticks)
+-- Periodic world_tick checks: Traffic/Triage, Auto-Replace/Uncurable, Auto-Hire, Epidemic Radar, Auto-Training
 ModLoader.on("world_tick", function(world)
   if not world then
     return
@@ -154,6 +166,10 @@ ModLoader.on("world_tick", function(world)
   alerts_audio.onWorldTick()
   triage.onWorldTick(world)
   policies.onWorldTick(world)
+  architect.onWorldTick(world)
+  if state.data.policies.epidemic_radar and world.tick_count and (world.tick_count % 30 == 0) then
+    epidemic_radar.ensureRadarOpen(world)
+  end
 
   if not state.data.policies.auto_training then
     return

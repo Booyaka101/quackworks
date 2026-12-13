@@ -1,9 +1,9 @@
 return {
   id = "room_blueprints",
   name = "Room Blueprints & Relocator",
-  version = "1.3.0",
+  version = "1.4.0",
   author = "CorsixTH+",
-  description = "Copy, rotate, share (CTHBP1), and stamp room blueprints with built-in Pro Starters, move rooms intact, and auto-furnish corridors with an Auto-Thermostat.",
+  description = "Single-room & Multi-Room Wing blueprints (CTHBP1 and CTHWP1), 8 Pro Starters + 2 Pro Wings, 90-deg rotation, Move Room Intact, Corridor Auto-Furnisher, Auto-Thermostat, and 4 Live Floor Heatmaps.",
   default_enabled = true,
   entry = "init.lua",
 }

@@ -1,4 +1,4 @@
--- Automated Round 6 Native Base-Game Integration, Authenticity, 6-Mod Stress & 4K Visual Audit Driver.
+-- Automated Round 7 CorsixTH+ 3.0 ("Director's Cut") 7-Mod Verification & 4K Showcase Driver.
 -- Runs LIVE in CorsixTH v0.70.3 at 4K (ui_scale = 3) with all 6 flagship mods active:
 --   1. Loader shared utilities (unwrapString, sanitizeFont01V, formatMoney, emit, isMapEditor)
 --   2. Room Blueprints (1-click Paste & Import CTHBP1 w/ custom name, 6 Starters, 90-deg Rotation,
@@ -174,7 +174,7 @@ local steps = {}
 -- Step 1: Verify Loader Round 4 shared utilities & all 6 flagship mods active
 steps[#steps + 1] = function(app, world, ui)
   local mods = ModLoader.getMods()
-  assert_ok(type(mods) == "table" and #mods >= 6, "ModLoader discovered all mods (" .. tostring(mods and #mods) .. ")")
+  assert_ok(type(mods) == "table" and #mods >= 7, "ModLoader discovered all 7 flagship mods + driver (" .. tostring(mods and #mods) .. ")")
   for _, m in ipairs(mods) do
     if m.id ~= "_verify_driver" then
       assert_ok(m.loaded == true and m.error == nil, "Mod '" .. tostring(m.id) .. "' loaded cleanly", m.error)
@@ -928,13 +928,311 @@ steps[#steps + 1] = function(app, world, ui)
   wait_until_tick = tick_counter + 6
 end
 
--- Step 9: Start Hospital Rush + Cross-Mod Stacking Checks + 300-TICK LIVE MULTI-MOD STRESS TEST!
+-- Step 8c: Round 7 CorsixTH+ 3.0 ("Director's Cut") 7-Mod Feature & 4K Showcase!
+-- 1. Bullfrog Disease Expansion (6 diseases, MakePermanentObjectsTable, UICasebook + 25_bullfrog_diseases_casebook.png)
 steps[#steps + 1] = function(app, world, ui)
+  local bd_engine = ModLoader.requireModFile("bullfrog_diseases", "engine.lua")
+  local expected_ids = {
+    "chronic_indecision", "stage_fright", "heavy_metal",
+    "terminal_bureaucracy", "disco_fever", "soda_geyser",
+  }
+  local reg_ok = true
+  for _, did in ipairs(expected_ids) do
+    if not (TheApp.diseases and TheApp.diseases[did]) then
+      reg_ok = false
+      break
+    end
+  end
+  assert_ok(reg_ok, "Bullfrog Diseases registered all 6 custom conditions in TheApp.diseases")
+
+  -- Open UIModDiseases (Ctrl+Shift+D) cleanly
+  fire_hotkey(ui, "d", { ctrl = true, shift = true })
+  local UIModDiseases = rawget(_G, "UIModDiseases")
+  local dwin = UIModDiseases and ui:getWindow(UIModDiseases)
+  assert_ok(dwin ~= nil, "Bullfrog Diseases Codex (Ctrl+Shift+D) opened cleanly")
+  if dwin then dwin:close() end
+
+  -- Discover a custom disease on this hospital & spawn a real live patient (also tests Save/Load!)
+  local target_disease = TheApp.diseases.chronic_indecision
+  if target_disease and ui.hospital.research and ui.hospital.research.discoverDisease then
+    pcall(ui.hospital.research.discoverDisease, ui.hospital.research, target_disease)
+  end
+  local pat, perr = bd_engine.spawnTestPatient(world, "chronic_indecision")
+  assert_ok(pat ~= nil and pat.disease and pat.disease.id == "chronic_indecision",
+    "Spawned live Bullfrog Disease patient (Chronic Indecision) for Save/Load & Casebook test", perr)
+  ctx.custom_disease_patient = pat
+
+  -- Open vanilla Drug Casebook directly on Chronic Indecision -> docked UICasebookExpansionCard
+  local UICasebook = rawget(_G, "UICasebook")
+  if UICasebook then
+    ui:addWindow(UICasebook(ui, "chronic_indecision"))
+  end
+  wait_until_tick = tick_counter + 8
+end
+steps[#steps + 1] = function(app, world, ui)
+  local UICasebook = rawget(_G, "UICasebook")
+  local UICasebookExpansionCard = rawget(_G, "UICasebookExpansionCard")
+  local cb = UICasebook and ui:getWindow(UICasebook)
+  local cbcard = UICasebookExpansionCard and ui:getWindow(UICasebookExpansionCard)
+  assert_ok(cb ~= nil and cbcard ~= nil, "UICasebook displays Bullfrog Disease & docked UICasebookExpansionCard")
+  take_shot(ui, "25_bullfrog_diseases_casebook.png")
+  if cb then cb:close() end
+  assert_ok(ui:getWindow(UICasebookExpansionCard) == nil, "UICasebookExpansionCard closed with zero orphan")
+
+  -- 2. Unified Floor Heatmaps (ModLoader.registerMapOverlay): Thermal -> Queues -> Hygiene -> Zones -> OFF
+  local overlays = ModLoader.getMapOverlays and ModLoader.getMapOverlays() or {}
+  assert_ok(#overlays >= 4, "ModLoader registered all 4 Floor Heatmaps (" .. tostring(#overlays) .. ")")
+  -- Scroll to main clinic so thermal heatmap looks rich
+  if ui.hospital.staff and ui.hospital.staff[1] and ui.hospital.staff[1].tile_x then
+    local s1 = ui.hospital.staff[1]
+    local sx, sy = app.map:WorldToScreen(s1.tile_x, s1.tile_y)
+    ui:scrollMapTo(sx, sy)
+  end
+  ModLoader.setMapOverlay("thermal")
+  assert_ok(ModLoader.getActiveMapOverlay() == "thermal", "Activated Thermal Floor Heatmap cleanly")
+  wait_until_tick = tick_counter + 6
+end
+steps[#steps + 1] = function(app, world, ui)
+  take_shot(ui, "21_thermal_heatmap.png")
+  -- Cycle through all remaining heatmaps -> OFF and verify zero layer-4 leaks!
+  ModLoader.cycleMapOverlay()
+  assert_ok(ModLoader.getActiveMapOverlay() == "queues", "Cycled to Queues Floor Heatmap")
+  ModLoader.cycleMapOverlay()
+  assert_ok(ModLoader.getActiveMapOverlay() == "hygiene", "Cycled to Hygiene Floor Heatmap")
+  ModLoader.cycleMapOverlay()
+  assert_ok(ModLoader.getActiveMapOverlay() == "zones", "Cycled to Zones Floor Heatmap")
+  ModLoader.cycleMapOverlay()
+  assert_ok(ModLoader.getActiveMapOverlay() == nil, "Cycled Floor Heatmaps back to OFF with zero leaks")
+
+  -- 3. Multi-Room Wing Blueprints: capture, CTHWP1 share code round-trip, 90-deg rotation, LIVE multi-room stamp!
+  local Wing = ModLoader.requireModFile("room_blueprints", "wing_blueprints.lua")
+  local cap_wing, cap_err = Wing.capturePlot(1, world, ui.hospital)
+  assert_ok(cap_wing ~= nil and #(cap_wing.rooms or {}) >= 2,
+    "Wing Blueprint captured live multi-room hospital wing (" .. tostring(cap_wing and #(cap_wing.rooms or {})) .. " rooms)", cap_err)
+  if cap_wing then
+    local wcode, wexp_err = Wing.exportShareCode(cap_wing)
+    assert_ok(type(wcode) == "string" and wcode:sub(1, 7) == "CTHWP1:", "Exported CTHWP1 multi-room Wing Share Code", wexp_err)
+    if wcode then
+      local wdec, wimp_err = Wing.importShareCode(wcode, ui.hospital, world)
+      assert_ok(wdec ~= nil and #(wdec.rooms or {}) == #(cap_wing.rooms or {}),
+        "CTHWP1 Wing Share Code imported cleanly with exact room count", wimp_err)
+    end
+  end
+
+  -- Purchase an extra clean plot if available so we have huge open room for a Starter Clinic Wing!
+  local map_th = world.map.th
+  local pidx = ui.hospital:getPlayerIndex()
+  for pid = 1, 30 do
+    if pid ~= ctx.purchased_plot and map_th:isParcelPurchasable(pid, pidx) then
+      local price = world.map:getParcelPrice(pid) or 0
+      if ui.hospital.balance < price + 40000 then ui.hospital.balance = price + 50000 end
+      if ui.hospital:purchasePlot(pid) then
+        ctx.wing_plot = pid
+        break
+      end
+    end
+  end
+  if ui.hospital.balance < 30000 then ui.hospital.balance = 45000 end
+
+  local starter_wings = Wing.getStarterWings(ui.hospital, world)
+  assert_ok(#starter_wings >= 2, "Built-in Pro Starter Wings present (" .. tostring(#starter_wings) .. ")")
+  local wing_to_stamp = starter_wings[1]
+  local w_rot = Wing.rotateWing(wing_to_stamp, 1)
+  local wtx, wty = nil, nil
+  for _, cand_wing in ipairs({ w_rot, wing_to_stamp }) do
+    for ty = 2, world.map.height - cand_wing.height - 1 do
+      for tx = 2, world.map.width - cand_wing.width - 1 do
+        local fl = map_th:getCellFlags(tx, ty)
+        if fl and fl.buildable and fl.hospital and fl.owner == pidx then
+          local v = Wing.validateWingPlacement(cand_wing, tx, ty, world, ui.hospital)
+          if v and v.valid then
+            wtx, wty, wing_to_stamp = tx, ty, cand_wing
+            break
+          end
+        end
+      end
+      if wtx then break end
+    end
+    if wtx then break end
+  end
+  assert_ok(wtx ~= nil, "Found valid hospital site for multi-room Wing Blueprint")
+  if wtx then
+    local built_rooms, berr = Wing.buildWing(wing_to_stamp, wtx, wty, world, ui.hospital, ui)
+    assert_ok(type(built_rooms) == "table" and #built_rooms >= 2,
+      "LIVE Multi-Room Wing Blueprint stamped cleanly (" .. tostring(built_rooms and #built_rooms) .. " rooms + corridor)", berr)
+    local sx, sy = app.map:WorldToScreen(wtx + math.floor(wing_to_stamp.width / 2), wty + math.floor(wing_to_stamp.height / 2))
+    ui:scrollMapTo(sx, sy)
+  end
+  wait_until_tick = tick_counter + 6
+end
+steps[#steps + 1] = function(app, world, ui)
+  take_shot(ui, "22_wing_blueprint_stamped.png")
+
+  -- 4. Live Town Map Upgrade (UITownMap + UITownLogisticsCard + 23_town_map_live.png)
+  local UITownMap = rawget(_G, "UITownMap")
+  if UITownMap then
+    ui:addWindow(UITownMap(ui))
+  end
+  wait_until_tick = tick_counter + 8
+end
+steps[#steps + 1] = function(app, world, ui)
+  local UITownMap = rawget(_G, "UITownMap")
+  local UITownLogisticsCard = rawget(_G, "UITownLogisticsCard")
+  local tm = UITownMap and ui:getWindow(UITownMap)
+  local tmcard = UITownLogisticsCard and ui:getWindow(UITownLogisticsCard)
+  assert_ok(tm ~= nil and tmcard ~= nil, "UITownMap docked UITownLogisticsCard with live tactical overlays")
+  take_shot(ui, "23_town_map_live.png")
+  if tm then tm:close() end
+  assert_ok(ui:getWindow(UITownLogisticsCard) == nil, "UITownLogisticsCard closed with zero orphan")
+
+  -- 5. Living Staff 2.0 (Mentor Apprenticeship + Staff Chemistry + Honorifics & $250 Commendation + Architect drawback query)
+  local ls_career = ModLoader.requireModFile("living_staff", "career.lua")
+  local ls_chem = ModLoader.requireModFile("living_staff", "chemistry.lua")
+  local qol_arch = ModLoader.requireModFile("director_qol", "architect.lua")
+  local Doctor = rawget(_G, "Doctor")
+  local docs = {}
+  for _, s in ipairs(ui.hospital.staff or {}) do
+    if Doctor and class.is(s, Doctor) and not s.fired then docs[#docs + 1] = s end
+  end
+  if #docs >= 2 then
+    ls_career.recordMentorship(docs[1], docs[2])
+    local qreq = { staff = docs[1] }
+    ModLoader.emit("living_staff_query", qreq)
+    assert_ok(qreq.is_protege == true and type(qreq.trained_by) == "string" and #qreq.trained_by > 0,
+      "Living Staff 2.0 Mentor Apprenticeship recorded Protege legacy ('Trained by " .. tostring(qreq.trained_by) .. "')")
+    local hon = ls_career.cycleHonorific(docs[1])
+    assert_ok(type(hon) == "string" and #hon > 0, "Living Staff 2.0 cycled custom honorific ('" .. tostring(hon) .. "')")
+    local comm_ok = ls_career.awardCommendation(docs[1], ui.hospital, ui)
+    assert_ok(comm_ok == true, "Living Staff 2.0 awarded $250 Gold Commendation cleanly")
+  end
+  assert_ok(pcall(ls_chem.isBedsideDreamTeamActive, ui.hospital), "Living Staff 2.0 Chemistry evaluation ran cleanly")
+  assert_ok(pcall(qol_arch.profileHasDrawback, docs[1] and docs[1].profile), "Director QoL Auto-Hire drawback query ran cleanly")
+
+  -- 6. Rival Diplomacy (Medical Alliance + Counter-PR) & "The Daily Quack" Gazette (24_daily_quack_gazette.png)
+  local rst = ctx.rivals_mod.getState()
+  if rst and rst.rivals and rst.rivals[1] then
+    local rid = rst.rivals[1].id
+    if ui.hospital.balance < 10000 then ui.hospital.balance = 20000 end
+    local aok = ctx.rivals_mod.formAlliance(rid, ui, world)
+    assert_ok(aok == true, "Formed Rival Medical Alliance cleanly with " .. tostring(rst.rivals[1].name))
+    if rst.rivals[2] then
+      local prok = ctx.rivals_mod.launchCounterPR(rst.rivals[2].id, ui, world)
+      assert_ok(prok == true, "Launched Counter-PR Campaign cleanly against " .. tostring(rst.rivals[2].name))
+    end
+  end
+  fire_hotkey(ui, "n", { ctrl = true, shift = true })
+  wait_until_tick = tick_counter + 8
+end
+steps[#steps + 1] = function(app, world, ui)
+  local UIGazette = rawget(_G, "UIGazette")
+  local gaz_mod = ModLoader.requireModFile("rival_market", "gazette.lua")
+  local gwin = UIGazette and ui:getWindow(UIGazette)
+  local gdata = gaz_mod.getGazette(world)
+  assert_ok(gwin ~= nil and gdata ~= nil and #(gdata.feed or {}) >= 3,
+    "The Daily Quack Gazette (Ctrl+Shift+N) opened with live cross-mod Chronicle feed (" .. tostring(gdata and #(gdata.feed or {})) .. " stories)")
+  take_shot(ui, "24_daily_quack_gazette.png")
+  if gwin then gwin:close() end
+
+  -- 7. Day/Night Shift Cycle (Night Shift Tint) + Overhead Room Status Badges + Rush Boss Wave (26_night_shift_badges.png)
+  local shift_mod = ModLoader.requireModFile("visual_juice", "shift_cycle.lua")
+  shift_mod.setMode("night_bonus")
+  shift_mod.setPreviewShift("night")
+  assert_ok(shift_mod.isNightBonusActive(world) == true, "Visual Juice Night Shift Bonus Mode active cleanly")
+
+  -- Make one machine smoking (<4 uses) & scroll onto it so overhead SMOKING! room badge draws cleanly
+  local smoke_room = nil
+  for _, r in pairs(world.rooms or {}) do
+    if r and r.hospital == ui.hospital and r.is_active and not r.crashed then
+      local m = findMachineInRoom(r)
+      if m and m.strength and m.strength >= 4 then
+        m.times_used = m.strength - 2
+        smoke_room = r
+        break
+      end
+    end
+  end
+  if smoke_room then
+    local sx, sy = app.map:WorldToScreen(smoke_room.x + 2, smoke_room.y + 2)
+    ui:scrollMapTo(sx, sy)
+  end
+
   ctx.rush_engine = ModLoader.requireModFile("hospital_rush", "engine.lua")
   ctx.rush_engine.startRun(ui)
   local UIRushPerkDraft = rawget(_G, "UIRushPerkDraft")
-  local draft = UIRushPerkDraft and ui:getWindow(UIRushPerkDraft)
-  if draft then draft:onSelectPerk(nil, { perk_index = 1 }) end
+  local d0 = UIRushPerkDraft and ui:getWindow(UIRushPerkDraft)
+  if d0 then d0:onSelectPerk(nil, { perk_index = 1 }) end
+  local boss_picked = ctx.rush_engine.triggerBossWave(world, ui, "bloaty_blitz")
+  assert_ok(type(boss_picked) == "table" and boss_picked.is_boss == true,
+    "Hospital Rush triggered Wave 3 Mega-Boss Crisis cleanly (" .. tostring(boss_picked and boss_picked.name) .. ")")
+  wait_until_tick = tick_counter + 8
+end
+steps[#steps + 1] = function(app, world, ui)
+  local shift_mod = ModLoader.requireModFile("visual_juice", "shift_cycle.lua")
+  take_shot(ui, "26_night_shift_badges.png")
+  local dcnt, dshift = shift_mod.getDrawStats()
+  assert_ok(dcnt > 0 and dshift == "night",
+    "Visual Juice Day/Night Shift lighting actually rendered Night Shift tint (draws=" .. tostring(dcnt) .. ", shift=" .. tostring(dshift) .. ")")
+  -- Restore Shift Cycle preview to Auto (Visual Only)
+  shift_mod.setPreviewShift("auto")
+  shift_mod.setMode("visual")
+
+  -- 8. Live Epidemic Containment Radar (UIEpidemicRadar + ! INFECTED ! markers + 27_epidemic_radar.png)
+  local EpidemicCls = rawget(_G, "Epidemic")
+  local ep_pat = nil
+  for _, p in ipairs(ui.hospital.patients or {}) do
+    if p and not p.dead and not p.going_home and not p.cured and p.disease and p.tile_x then
+      ep_pat = p
+      break
+    end
+  end
+  if EpidemicCls and ep_pat then
+    if not ui.hospital.epidemic then
+      ui.hospital.epidemic = EpidemicCls(ui.hospital, ep_pat)
+    end
+    local ep = ui.hospital.epidemic
+    if ep then
+      ep.ready_to_reveal = true
+      pcall(ep.revealEpidemic, ep)
+      if ep.startCoverUp then
+        pcall(ep.startCoverUp, ep)
+      end
+      local ep_radar = ModLoader.requireModFile("director_qol", "epidemic_radar.lua")
+      ep_radar.ensureRadarOpen(world)
+      local sx, sy = app.map:WorldToScreen(ep_pat.tile_x, ep_pat.tile_y)
+      ui:scrollMapTo(sx, sy)
+      ctx.triggered_epidemic = true
+    end
+  end
+  wait_until_tick = tick_counter + 8
+end
+steps[#steps + 1] = function(app, world, ui)
+  local UIEpidemicRadar = rawget(_G, "UIEpidemicRadar")
+  if ctx.triggered_epidemic then
+    local er = UIEpidemicRadar and ui:getWindow(UIEpidemicRadar)
+    assert_ok(er ~= nil, "Live Epidemic auto-opened UIEpidemicRadar cleanly")
+    take_shot(ui, "27_epidemic_radar.png")
+    -- Clean up epidemic cleanly before stress test & verify radar closes!
+    if ui.hospital.epidemic and ui.hospital.epidemic.cancelEpidemic then
+      ui.hospital.epidemic:cancelEpidemic()
+      ui.hospital.epidemic = nil
+    end
+    local ep_radar = ModLoader.requireModFile("director_qol", "epidemic_radar.lua")
+    ep_radar.ensureRadarOpen(world)
+    assert_ok(ui:getWindow(UIEpidemicRadar) == nil, "UIEpidemicRadar auto-closed cleanly when Epidemic ended")
+  end
+  close_transient_windows(ui)
+  wait_until_tick = tick_counter + 6
+end
+
+-- Step 9: Start Hospital Rush + Cross-Mod Stacking Checks + 300-TICK LIVE MULTI-MOD STRESS TEST!
+steps[#steps + 1] = function(app, world, ui)
+  ctx.rush_engine = ctx.rush_engine or ModLoader.requireModFile("hospital_rush", "engine.lua")
+  if not ctx.rush_engine.getState().active then
+    ctx.rush_engine.startRun(ui)
+    local UIRushPerkDraft = rawget(_G, "UIRushPerkDraft")
+    local draft = UIRushPerkDraft and ui:getWindow(UIRushPerkDraft)
+    if draft then draft:onSelectPerk(nil, { perk_index = 1 }) end
+  end
   local st = ctx.rush_engine.getState()
   st.pending_drafts = st.pending_drafts + 2
   ctx.rush_engine.selectPerk("turbo_handymen", false, ui)
@@ -1085,7 +1383,7 @@ ModLoader.on("game_ui_ready", function(ui, world, app)
     started = true
     step_idx = 0
     wait_until_tick = tick_counter + 15
-    record("INFO", "game_ui_ready received; starting Round 6 Native Integration & 6-Mod Stress E2E")
+  record("INFO", "game_ui_ready received; starting Round 7 CorsixTH+ 3.0 7-Mod Verification & Showcase E2E")
   elseif reload_done then
     record("INFO", "game_ui_ready received after post-stress LoadGameFile reload")
   end

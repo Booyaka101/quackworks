@@ -67,6 +67,72 @@ for _, mut in ipairs(M.MUTATORS) do
   M.MUTATOR_BY_ID[mut.id] = mut
 end
 
+-- 3 Iconic Bullfrog Mega-Boss Crises (triggered on Q4 climax of every 3rd Wave: Wave 3, 6, 9...)
+M.BOSS_MUTATORS = {
+  {
+    id = "boss_bloaty_blitz",
+    name = "The Great Bloaty Blitz",
+    short_tag = "BOSS: BLITZ",
+    is_boss = true,
+    accent = { red = 198, green = 64, blue = 78 },
+    summary = "BOSS WAVE! +80% arrivals, +50% cure bonus + Trophy!",
+    details = "Bloaty mayhem! +80% patient arrivals hit the wards; every cure pays +50% hazard cash. Survive for Trophy & 2 Perks!",
+    adviser_msg = "BOSS WAVE: THE GREAT BLOATY BLITZ! Arrivals +80%, cure payouts +50%! Survive this quarter for a Boss Trophy & 2 Perk Picks!",
+  },
+  {
+    id = "boss_inspector_audit",
+    name = "Inspector General Audit",
+    short_tag = "BOSS: AUDIT",
+    is_boss = true,
+    accent = { red = 156, green = 74, blue = 196 },
+    summary = "BOSS WAVE! 2x VIP audit + $4,000 zero-death chest!",
+    details = "Whitehall sends the Inspector General! 2x VIP cash reward PLUS a $4,000 bonus chest if you finish with 0 deaths!",
+    adviser_msg = "BOSS WAVE: INSPECTOR GENERAL AUDIT! 2x VIP reward + $4,000 zero-death chest on completion + Boss Trophy & 2 Perk Picks!",
+  },
+  {
+    id = "boss_grid_blackout",
+    name = "Grid Overload Blackout",
+    short_tag = "BOSS: BLACKOUT",
+    is_boss = true,
+    accent = { red = 204, green = 110, blue = 38 },
+    summary = "BOSS WAVE! Heavy wear, +$3,000 grant & $300 repairs!",
+    details = "National Grid meltdown! 75% extra wear per use, +$3,000 emergency grant, +60% repair speed & $300 triple repair bonus!",
+    adviser_msg = "BOSS WAVE: GRID OVERLOAD BLACKOUT! +$3,000 grant paid! Heavy machine wear, +60% repair speed & +$300 triple repair bonuses!",
+  },
+}
+
+for _, bmut in ipairs(M.BOSS_MUTATORS) do
+  M.MUTATOR_BY_ID[bmut.id] = bmut
+end
+
+function M.isBossWave(wave)
+  local w = math.max(1, math.floor(tonumber(wave) or 1))
+  return (w % 3) == 0
+end
+
+function M.drawBossMutator(last_id)
+  local pool = {}
+  for _, bm in ipairs(M.BOSS_MUTATORS) do
+    if bm.id ~= last_id then
+      pool[#pool + 1] = bm
+    end
+  end
+  if #pool == 0 then
+    pool = M.BOSS_MUTATORS
+  end
+  return pool[math.random(1, #pool)]
+end
+
+function M.getBossTrophyCureBonus(trophies)
+  local n = math.max(0, math.floor(tonumber(trophies) or 0))
+  return math.min(0.25, 0.05 * n)
+end
+
+function M.getBossTrophyScoreBonus(trophies)
+  local n = math.max(0, math.floor(tonumber(trophies) or 0))
+  return math.min(0.50, 0.10 * n)
+end
+
 -- 8 stackable perks with exact 1:1 math caps & Bullfrog 1997 Theme Hospital flavor
 M.PERKS = {
   {

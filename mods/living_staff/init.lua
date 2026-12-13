@@ -4,6 +4,7 @@
 
 local Traits = ModLoader.requireModFile("living_staff", "traits.lua")
 local Career = ModLoader.requireModFile("living_staff", "career.lua")
+local Chemistry = ModLoader.requireModFile("living_staff", "chemistry.lua")
 local TraitCard = ModLoader.requireModFile("living_staff", "ui_trait_card.lua")
 local UIStaffHallOfFame = ModLoader.requireModFile("living_staff", "ui_hall_of_fame.lua")
 
@@ -11,7 +12,7 @@ local MOD_ID = Traits.MOD_ID
 
 -- Transient hook context & weak-keyed caches (module-local, never stored on game objects)
 local active_training_mult = 1.0
-local active_diag_boost = false
+local active_diag_mult = 1.0
 local active_machine_room = nil
 local active_researcher = nil
 local active_reception_desk = nil
@@ -78,6 +79,16 @@ end
 
 local function isFinitePos(n)
   return type(n) == "number" and n == n and n > 0 and n < math.huge
+end
+
+local function roomHasProtege(room)
+  local list = Traits.getRoomStaffList(room)
+  for i = 1, #list do
+    if Career.isProtege(list[i]) then
+      return true
+    end
+  end
+  return false
 end
 
 -- Checks if a patient is currently in a room or room queue staffed by Bedside Manner (Doctor/Nurse).
@@ -182,22 +193,29 @@ end
 
 local Staff = rawget(_G, "Staff")
 if Staff then
-  -- Brisk Stride (Doctor, Nurse, Handyman - NOT Receptionist): +20% walking speed
+  -- Brisk Stride (+20% walk speed) & Caffeine Fiend Drinks Machine Synergy speed lift
   if type(Staff.updateSpeed) == "function" then
     ModLoader.wrapMethod(Staff, "updateSpeed", function(orig, self, ...)
       local r1, r2 = orig(self, ...)
-      if isInGameplay(self) and Traits.hasTrait(self, "brisk_stride") then
-        local room = self.getRoom and self:getRoom() or nil
-        local is_training_doc = room and room.room_info and room.room_info.id == "training"
-          and self.fulfillsCriterion and self:fulfillsCriterion("Doctor")
-        local crack_up = self.isCrackUpTired and self:isCrackUpTired()
-        if not is_training_doc and not crack_up then
-          if self.speed == "slow" then
-            self.speed = "normal"
-            self.slow_animation = false
-          elseif self.speed == "normal" then
-            self.speed = "fast"
-            self.slow_animation = false
+      if isInGameplay(self) then
+        local speed_boost = Traits.hasTrait(self, "brisk_stride")
+        if not speed_boost and Traits.hasTrait(self, "caffeine_fiend") then
+          local day_stamp = Career.getCurrentDayStamp(self.world or (self.hospital and self.hospital.world))
+          speed_boost = Chemistry.hasDrinksMachineSynergy(self, day_stamp)
+        end
+        if speed_boost then
+          local room = self.getRoom and self:getRoom() or nil
+          local is_training_doc = room and room.room_info and room.room_info.id == "training"
+            and self.fulfillsCriterion and self:fulfillsCriterion("Doctor")
+          local crack_up = self.isCrackUpTired and self:isCrackUpTired()
+          if not is_training_doc and not crack_up then
+            if self.speed == "slow" then
+              self.speed = "normal"
+              self.slow_animation = false
+            elseif self.speed == "normal" then
+              self.speed = "fast"
+              self.slow_animation = false
+            end
           end
         end
       end
@@ -284,6 +302,9 @@ if Doctor then
           mult = mult * 1.25
         end
       end
+      if consultant and isInGameplay(self) then
+        Career.recordMentorship(self, consultant)
+      end
       active_training_mult = mult
       local ok, r1, r2 = pcall(orig, self, consultant, room_factor, student_count, ...)
       active_training_mult = prev
@@ -302,7 +323,17 @@ if Doctor then
       if active_training_mult > 1.0 and isFinitePos(amount) then
         amount = amount * active_training_mult
       end
-      return orig(self, trait, amount, ...)
+      local was_junior = self.profile and self.profile.is_junior
+      local was_consultant = self.profile and self.profile.is_consultant
+      local r1, r2 = orig(self, trait, amount, ...)
+      if trait == "skill" and self.profile and isInGameplay(self) then
+        if was_junior and not self.profile.is_junior then
+          Career.notifyProtegePromotion(self, "Doctor")
+        elseif not was_consultant and self.profile.is_consultant then
+          Career.notifyProtegePromotion(self, "Consultant")
+        end
+      end
+      return r1, r2
     end, MOD_ID)
   end
 
@@ -394,7 +425,7 @@ end
 
 local Patient = rawget(_G, "Patient")
 if Patient then
-  -- Steady Hands (Doctor) & Angel of Mercy (Nurse): +15% additive cure success bonus
+  -- Steady Hands (Doctor), Angel of Mercy (Nurse) & Mentor Protege (+15% additive cure confidence)
   if type(Patient.isTreatmentEffective) == "function" then
     ModLoader.wrapMethod(Patient, "isTreatmentEffective", function(orig, self, ...)
       local effective = orig(self, ...)
@@ -405,31 +436,36 @@ if Patient then
         return false
       end
       local room = self.getRoom and self:getRoom() or nil
-      if room and (Traits.roomHasTrait(room, "steady_hands") or Traits.roomHasTrait(room, "angel_of_mercy")) then
-        local base_chance = 0
-        if self.hospital and self.hospital.disease_casebook and self.disease then
-          local entry = self.hospital.disease_casebook[self.disease.id]
-          if entry and entry.cure_effectiveness then
-            base_chance = entry.cure_effectiveness * (self.diagnosis_progress or 1)
-            if room.getStaffServiceQuality then
-              local min_impact = 20
-              local service_base = math.max(100 - base_chance, min_impact)
-              local service_factor = (room:getStaffServiceQuality() - 0.5) * 0.2
-              base_chance = base_chance + service_base * service_factor
+      if room then
+        local has_trait = Traits.roomHasTrait(room, "steady_hands") or Traits.roomHasTrait(room, "angel_of_mercy")
+        local has_protege = roomHasProtege(room)
+        local bonus = (has_trait and 15.0 or 0.0) + (has_protege and 15.0 or 0.0)
+        if bonus > 0 then
+          local base_chance = 0
+          if self.hospital and self.hospital.disease_casebook and self.disease then
+            local entry = self.hospital.disease_casebook[self.disease.id]
+            if entry and entry.cure_effectiveness then
+              base_chance = entry.cure_effectiveness * (self.diagnosis_progress or 1)
+              if room.getStaffServiceQuality then
+                local min_impact = 20
+                local service_base = math.max(100 - base_chance, min_impact)
+                local service_factor = (room:getStaffServiceQuality() - 0.5) * 0.2
+                base_chance = base_chance + service_base * service_factor
+              end
             end
           end
-        end
-        base_chance = math.max(0, math.min(99, base_chance))
-        local rescue_prob = math.min(1.0, 15.0 / math.max(1.0, 100.0 - base_chance))
-        if math.random() < rescue_prob then
-          return true
+          base_chance = math.max(0, math.min(99, base_chance))
+          local rescue_prob = math.min(1.0, bonus / math.max(1.0, 100.0 - base_chance))
+          if math.random() < rescue_prob then
+            return true
+          end
         end
       end
       return false
     end, MOD_ID)
   end
 
-  -- Track career cures on Patient:treatDisease
+  -- Track career cures on Patient:treatDisease + Bedside Dream Team happiness lift
   if type(Patient.treatDisease) == "function" then
     ModLoader.wrapMethod(Patient, "treatDisease", function(orig, self, ...)
       local room = self.getRoom and self:getRoom() or nil
@@ -440,20 +476,30 @@ if Patient then
         for i = 1, #staff_list do
           Career.recordCure(staff_list[i])
         end
+        if Chemistry.isBedsideDreamTeamActive(self.hospital) and type(self.changeAttribute) == "function" then
+          self:changeAttribute("happiness", 0.08)
+        end
       end
       return r1, r2
     end, MOD_ID)
   end
 
-  -- Sharp Diagnostician (Doctor): +20% diagnosis certainty progress + career diagnosis tracking
+  -- Sharp Diagnostician (+20%) & Mentor Protege (+15%) diagnosis certainty + career diagnosis tracking
   if type(Patient.completeDiagnosticStep) == "function" then
     ModLoader.wrapMethod(Patient, "completeDiagnosticStep", function(orig, self, room, ...)
-      local prev = active_diag_boost
-      if room and isInGameplay(self) and Traits.roomHasTrait(room, "sharp_diagnostician") then
-        active_diag_boost = true
+      local prev = active_diag_mult
+      local mult = 1.0
+      if room and isInGameplay(self) then
+        if Traits.roomHasTrait(room, "sharp_diagnostician") then
+          mult = mult * 1.20
+        end
+        if roomHasProtege(room) then
+          mult = mult * 1.15
+        end
       end
+      active_diag_mult = mult
       local ok, r1, r2 = pcall(orig, self, room, ...)
-      active_diag_boost = prev
+      active_diag_mult = prev
       if not ok then
         error(r1, 0)
       end
@@ -469,8 +515,8 @@ if Patient then
 
   if type(Patient.modifyDiagnosisProgress) == "function" then
     ModLoader.wrapMethod(Patient, "modifyDiagnosisProgress", function(orig, self, inc, ...)
-      if active_diag_boost and isFinitePos(inc) then
-        inc = inc * 1.20
+      if active_diag_mult > 1.0 and isFinitePos(inc) then
+        inc = inc * active_diag_mult
       end
       return orig(self, inc, ...)
     end, MOD_ID)
@@ -576,6 +622,10 @@ if Room then
         if has_angel and type(pat.changeAttribute) == "function" and not pat.dead and not pat.going_to_die then
           pat:changeAttribute("happiness", 0.10)
           pat:changeAttribute("health", 0.12)
+        end
+        if self.room_info and self.room_info.id == "ward" and not pat.dead and not pat.going_to_die
+            and Chemistry.isBedsideDreamTeamActive(self.hospital) and type(pat.changeAttribute) == "function" then
+          pat:changeAttribute("happiness", 0.08)
         end
         if is_surgery then
           for i = 1, #staff_list do
@@ -871,7 +921,10 @@ if Hospital then
     ModLoader.wrapMethod(Hospital, "onEndDay", function(orig, self, ...)
       local r1, r2 = orig(self, ...)
       if isPlayerHospital(self) then
-        Career.recordHospitalDayServed(self)
+        local advanced = Career.recordHospitalDayServed(self)
+        if advanced then
+          Chemistry.evaluateDailyChemistry(self, Career, Career.getCurrentDayStamp(self.world))
+        end
       end
       return r1, r2
     end, MOD_ID)
@@ -1084,10 +1137,12 @@ end
 --------------------------------------------------------------------------------
 
 ModLoader.on("world_created", function(world)
+  Chemistry.clearCaches()
   Career.onWorldCreated(world)
 end, MOD_ID)
 
 ModLoader.on("world_loaded", function(world)
+  Chemistry.clearCaches()
   Career.onWorldLoaded(world)
 end, MOD_ID)
 
@@ -1102,6 +1157,7 @@ ModLoader.on("world_exited", function(world, app)
   end
   silver_tongue_vips = setmetatable({}, { __mode = "k" })
   warm_welcomed_patients = setmetatable({}, { __mode = "k" })
+  Chemistry.clearCaches()
   Career.onWorldExited(world)
 end, MOD_ID)
 
@@ -1184,11 +1240,31 @@ if type(ModLoader.registerHudPill) == "function" then
   })
 end
 
--- Optional decoupled cross-mod query hook (e.g. rival_market / director_qol inspecting profile traits/bios)
+-- Decoupled cross-mod query hook (director_qol Auto-Hire drawback check, rival_market Gazette, etc.)
 ModLoader.on("living_staff_query", function(req)
-  if type(req) == "table" and req.profile then
-    req.traits = Traits.getTraitsForProfile(req.profile)
-    req.bio = Traits.getBioForProfile(req.profile)
+  if type(req) ~= "table" then
+    return
+  end
+  local handled = false
+  local target = req.profile or req.staff
+  if target then
+    req.traits = Traits.getTraits(target)
+    req.bio = Traits.getBio(target)
+    req.has_drawback = Traits.hasWageDiscountTrait(target)
+    local rec = Career.getRecord(target)
+    req.record = rec
+    req.is_protege = (rec ~= nil and rec.is_protege == true)
+    req.trained_by = rec and rec.trained_by or nil
+    req.honorific = rec and rec.honorific or nil
+    req.chemistry_note = rec and rec.chemistry_note or nil
+    handled = true
+  end
+  if req.hospital then
+    req.top_staff = Career.getTopLegend(req.hospital)
+    req.dream_team = Chemistry.isBedsideDreamTeamActive(req.hospital)
+    handled = true
+  end
+  if handled then
     return true
   end
 end, MOD_ID)
@@ -1201,4 +1277,4 @@ ModLoader.addMenuAction("Living Staff: Hall of Fame (Ctrl+Shift+T)", function(ui
   openOrToggleHallOfFame(ui, false)
 end, { mod_id = MOD_ID })
 
-ModLoader.log(MOD_ID, "Living Staff v2 initialized (21 class-authentic traits, Bullfrog bios, career medals, Hall of Fame Ctrl+Shift+T).")
+ModLoader.log(MOD_ID, "Living Staff 2.0 initialized (21 class traits, Mentor Apprenticeships, Staff Chemistry, Commendations, Hall of Fame Ctrl+Shift+T).")
