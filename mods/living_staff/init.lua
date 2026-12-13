@@ -889,61 +889,149 @@ if Hospital then
 end
 
 --------------------------------------------------------------------------------
--- 8. Docked Companion Card Hooks (UIHireStaff & UIStaff - Zero Orphan!)
+-- 8. Docked Companion Card Hooks (UIHireStaff, UIStaff & UIStaffManagement F3)
 --------------------------------------------------------------------------------
 
 local UI = rawget(_G, "UI")
 local UIHireStaff = rawget(_G, "UIHireStaff")
 local UIStaff = rawget(_G, "UIStaff")
+local UIStaffManagement = rawget(_G, "UIStaffManagement")
 
-if UI then
-  if type(UI.addWindow) == "function" then
-    ModLoader.wrapMethod(UI, "addWindow", function(orig, self, window, ...)
-      local r1, r2 = orig(self, window, ...)
-      if window and not window.closed and not (ModLoader.isMapEditor and ModLoader.isMapEditor(self)) then
-        if UIHireStaff and class.is(window, UIHireStaff) then
-          TraitCard.openForHire(self, window)
-        elseif UIStaff and class.is(window, UIStaff) then
-          TraitCard.openForStaff(self, window)
-        elseif window.modal_class == "main" then
-          local active_hire = UIHireStaff and self.getWindow and self:getWindow(UIHireStaff)
-          if not active_hire or active_hire.closed then
-            TraitCard.closeAll(self, "hire")
-          end
-        elseif window.modal_class == "humanoid_info" then
-          local active_staff = UIStaff and self.getWindow and self:getWindow(UIStaff)
-          if not active_staff or active_staff.closed then
-            TraitCard.closeAll(self, "staff")
-          end
-        elseif window.modal_class == "fullscreen" then
-          local active_hire = UIHireStaff and self.getWindow and self:getWindow(UIHireStaff)
-          if not active_hire or active_hire.closed then
-            TraitCard.closeAll(self, "hire")
-          end
-          local active_staff = UIStaff and self.getWindow and self:getWindow(UIStaff)
-          if not active_staff or active_staff.closed then
-            TraitCard.closeAll(self, "staff")
+local using_shared_dock = (type(ModLoader.attachDockCard) == "function")
+
+if using_shared_dock then
+  -- 1. Hire Staff candidate traits & Bullfrog bio card
+  ModLoader.attachDockCard(MOD_ID, {
+    host_class = "UIHireStaff",
+    side = "right",
+    gap = 8,
+    y_offset = 6,
+    create_card = function(host_win, ui)
+      return TraitCard.UIStaffTraitCard(ui, "hire", host_win, true)
+    end,
+    sync_card = function(card)
+      if card and not card.closed then
+        card:refreshContent()
+      end
+    end,
+  })
+
+  -- 2. Individual Employee (UIStaff) profile, career & actionable controls card
+  ModLoader.attachDockCard(MOD_ID, {
+    host_class = "UIStaff",
+    side = "left",
+    gap = 8,
+    y_offset = 4,
+    can_dock = function(host_win)
+      local st = host_win and host_win.staff
+      return st ~= nil and not st.fired and not st.dead
+    end,
+    create_card = function(host_win, ui)
+      return TraitCard.UIStaffTraitCard(ui, "staff", host_win, true)
+    end,
+    sync_card = function(card)
+      if card and not card.closed then
+        card:refreshContent()
+      end
+    end,
+  })
+
+  -- 3. Staff Management (F3 fullscreen) Live Living Staff Inspector card
+  ModLoader.attachDockCard(MOD_ID, {
+    host_class = "UIStaffManagement",
+    side = "right",
+    gap = 10,
+    y_offset = 24,
+    min_screen_width = 840,
+    create_card = function(host_win, ui)
+      return TraitCard.UIStaffTraitCard(ui, "management", host_win, true)
+    end,
+    sync_card = function(card)
+      if card and not card.closed then
+        card:refreshContent()
+      end
+    end,
+  })
+else
+  -- Standalone fallback when running outside Round 6 loader
+  if UI then
+    if type(UI.addWindow) == "function" then
+      ModLoader.wrapMethod(UI, "addWindow", function(orig, self, window, ...)
+        local r1, r2 = orig(self, window, ...)
+        if window and not window.closed and not (ModLoader.isMapEditor and ModLoader.isMapEditor(self)) then
+          if UIHireStaff and class.is(window, UIHireStaff) then
+            TraitCard.openForHire(self, window)
+          elseif UIStaff and class.is(window, UIStaff) then
+            TraitCard.openForStaff(self, window)
+          elseif UIStaffManagement and class.is(window, UIStaffManagement) then
+            TraitCard.openForManagement(self, window)
+          elseif window.modal_class == "main" then
+            local active_hire = UIHireStaff and self.getWindow and self:getWindow(UIHireStaff)
+            if not active_hire or active_hire.closed then
+              TraitCard.closeAll(self, "hire")
+            end
+          elseif window.modal_class == "humanoid_info" then
+            local active_staff = UIStaff and self.getWindow and self:getWindow(UIStaff)
+            if not active_staff or active_staff.closed then
+              TraitCard.closeAll(self, "staff")
+            end
+          elseif window.modal_class == "fullscreen" then
+            local active_hire = UIHireStaff and self.getWindow and self:getWindow(UIHireStaff)
+            if not active_hire or active_hire.closed then
+              TraitCard.closeAll(self, "hire")
+            end
+            local active_staff = UIStaff and self.getWindow and self:getWindow(UIStaff)
+            if not active_staff or active_staff.closed then
+              TraitCard.closeAll(self, "staff")
+            end
+            local active_mgmt = UIStaffManagement and self.getWindow and self:getWindow(UIStaffManagement)
+            if not active_mgmt or active_mgmt.closed then
+              TraitCard.closeAll(self, "management")
+            end
           end
         end
-      end
-      return r1, r2
+        return r1, r2
+      end, MOD_ID)
+    end
+
+    if type(UI.removeWindow) == "function" then
+      ModLoader.wrapMethod(UI, "removeWindow", function(orig, self, closing_window, ...)
+        local r1, r2 = orig(self, closing_window, ...)
+        if closing_window then
+          if (UIHireStaff and class.is(closing_window, UIHireStaff))
+              or (UIStaff and class.is(closing_window, UIStaff))
+              or (UIStaffManagement and class.is(closing_window, UIStaffManagement)) then
+            TraitCard.closeForHost(self, closing_window)
+          end
+        end
+        return r1, r2
+      end, MOD_ID)
+    end
+  end
+
+  if UIHireStaff and type(UIHireStaff.close) == "function" then
+    ModLoader.wrapMethod(UIHireStaff, "close", function(orig, self, ...)
+      if self.ui then TraitCard.closeForHost(self.ui, self) end
+      return orig(self, ...)
     end, MOD_ID)
   end
 
-  if type(UI.removeWindow) == "function" then
-    ModLoader.wrapMethod(UI, "removeWindow", function(orig, self, closing_window, ...)
-      local r1, r2 = orig(self, closing_window, ...)
-      if closing_window then
-        if (UIHireStaff and class.is(closing_window, UIHireStaff))
-            or (UIStaff and class.is(closing_window, UIStaff)) then
-          TraitCard.closeForHost(self, closing_window)
-        end
-      end
-      return r1, r2
+  if UIStaff and type(UIStaff.close) == "function" then
+    ModLoader.wrapMethod(UIStaff, "close", function(orig, self, ...)
+      if self.ui then TraitCard.closeForHost(self.ui, self) end
+      return orig(self, ...)
+    end, MOD_ID)
+  end
+
+  if UIStaffManagement and type(UIStaffManagement.close) == "function" then
+    ModLoader.wrapMethod(UIStaffManagement, "close", function(orig, self, ...)
+      if self.ui then TraitCard.closeForHost(self.ui, self) end
+      return orig(self, ...)
     end, MOD_ID)
   end
 end
 
+-- Instant zero-frame refresh hooks on UIHireStaff & UIStaffManagement selection changes
 if UIHireStaff then
   if type(UIHireStaff.setCategory) == "function" then
     ModLoader.wrapMethod(UIHireStaff, "setCategory", function(orig, self, name, ...)
@@ -972,23 +1060,21 @@ if UIHireStaff then
       return r1, r2
     end, MOD_ID)
   end
-  if type(UIHireStaff.close) == "function" then
-    ModLoader.wrapMethod(UIHireStaff, "close", function(orig, self, ...)
-      if self.ui then
-        TraitCard.closeForHost(self.ui, self)
-      end
-      return orig(self, ...)
-    end, MOD_ID)
-  end
 end
 
-if UIStaff then
-  if type(UIStaff.close) == "function" then
-    ModLoader.wrapMethod(UIStaff, "close", function(orig, self, ...)
-      if self.ui then
-        TraitCard.closeForHost(self.ui, self)
-      end
-      return orig(self, ...)
+if UIStaffManagement then
+  if type(UIStaffManagement.setCategory) == "function" then
+    ModLoader.wrapMethod(UIStaffManagement, "setCategory", function(orig, self, name, ...)
+      local r1, r2 = orig(self, name, ...)
+      TraitCard.refreshForHost(self.ui, self)
+      return r1, r2
+    end, MOD_ID)
+  end
+  if type(UIStaffManagement.selectIndex) == "function" then
+    ModLoader.wrapMethod(UIStaffManagement, "selectIndex", function(orig, self, idx, ...)
+      local r1, r2 = orig(self, idx, ...)
+      TraitCard.refreshForHost(self.ui, self)
+      return r1, r2
     end, MOD_ID)
   end
 end
@@ -1034,6 +1120,9 @@ ModLoader.on("save_pre", function(app)
 end, MOD_ID)
 
 ModLoader.on("save_post", function(app)
+  if using_shared_dock then
+    return
+  end
   local ui = app and app.ui
   if not ui or (ModLoader.isMapEditor and ModLoader.isMapEditor(ui)) then
     return
@@ -1050,7 +1139,50 @@ ModLoader.on("save_post", function(app)
       TraitCard.openForStaff(ui, sw)
     end
   end
+  if UIStaffManagement then
+    local mw = ui.getWindow and ui:getWindow(UIStaffManagement)
+    if mw and not mw.closed then
+      TraitCard.openForManagement(ui, mw)
+    end
+  end
 end, MOD_ID)
+
+-- Register "Staff" pill on UICorsixQuickBar (order = 30)
+if type(ModLoader.registerHudPill) == "function" then
+  ModLoader.registerHudPill(MOD_ID, {
+    id = "staff",
+    label = "Staff",
+    order = 30,
+    get_text = function(ui, world)
+      local hosp = (ui and ui.hospital) or (world and world.getLocalPlayerHospital and world:getLocalPlayerHospital())
+      local counts = Career.getSummaryCounts(hosp)
+      local medals = (counts.gold or 0) + (counts.silver or 0) + (counts.bronze or 0)
+      if medals > 0 then
+        return string.format("Staff (%d) %dM", counts.total or 0, medals)
+      end
+      return string.format("Staff (%d)", counts.total or 0)
+    end,
+    get_alert = function(ui, world)
+      local hosp = (ui and ui.hospital) or (world and world.getLocalPlayerHospital and world:getLocalPlayerHospital())
+      local counts = Career.getSummaryCounts(hosp)
+      if (counts.gold or 0) > 0 then
+        return "gold"
+      end
+      return false
+    end,
+    tooltip = function(ui, world)
+      local hosp = (ui and ui.hospital) or (world and world.getLocalPlayerHospital and world:getLocalPlayerHospital())
+      local counts = Career.getSummaryCounts(hosp)
+      return string.format(
+        "Living Staff Roster & Hall of Fame (Ctrl+Shift+T) - Active: %d (Gold: %d, Silver: %d, Bronze: %d)",
+        counts.total or 0, counts.gold or 0, counts.silver or 0, counts.bronze or 0
+      )
+    end,
+    on_click = function(ui)
+      openOrToggleHallOfFame(ui, false)
+    end,
+  })
+end
 
 -- Optional decoupled cross-mod query hook (e.g. rival_market / director_qol inspecting profile traits/bios)
 ModLoader.on("living_staff_query", function(req)

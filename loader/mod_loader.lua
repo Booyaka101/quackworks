@@ -28,6 +28,21 @@ local mod_file_cache = {}        -- ["modId::relPath"] -> packed return values
 local event_listeners = {}       -- [eventName] -> array of { fn, mod_id, active }
 local registered_hotkeys = {}    -- array of { key, mods, label, fn, ingame_only, mod_id, active }
 local registered_menu_actions = {} -- array of { label, fn, check, condition, mod_id, active }
+local dock_specs = {}            -- array of registered dock card specs
+local active_docks = {}          -- array of { spec, host, card, ui, last_hx, last_hy, last_hw, last_hh }
+local dismissed_hosts = setmetatable({}, { __mode = "k" }) -- [host] -> { [spec] = true }
+local live_win_scratch = {}      -- reused lookup table (zero per-tick allocs)
+local dock_closing_internally = false
+local reconciling_docks = false
+local dock_tick_counter = 0
+
+local hud_pills = {}             -- array of registered HUD Quick-Bar pill specs
+local hud_pills_sorted = {}      -- cached sorted active pills
+local hud_pills_dirty = true
+local hud_bar_enabled = true     -- persisted in ModData\loader\settings.lua
+local hud_bar_settings_loaded = false
+local hud_tick_counter = 0
+
 local last_exited_world = nil    -- guards against duplicate world_exited fires for the same world
 local last_window_focused = nil  -- guards against duplicate window_focus fires
 local fallback_clipboard = nil   -- in-memory fallback for clipboard helpers
@@ -987,6 +1002,427 @@ local function closeTransientModWindows(ui)
 end
 
 --------------------------------------------------------------------------------
+-- Shared Dock Manager (ModLoader.attachDockCard)
+--------------------------------------------------------------------------------
+
+local function getLogicalViewport()
+  local app = rawget(_G, "TheApp")
+  local cfg = app and app.config
+  local s = (cfg and cfg.ui_scale) or 1
+  local sw = (cfg and cfg.width) and math.floor(cfg.width / s) or 640
+  local sh = (cfg and cfg.height) and math.floor(cfg.height / s) or 480
+  return sw, sh, s
+end
+
+local function positionDockCard(rec)
+  local host = rec.host
+  local card = rec.card
+  local spec = rec.spec
+  if not host or not card then return end
+
+  local sw, sh = getLogicalViewport()
+  local hx = host.x or 0
+  local hy = host.y or 0
+  local hw = host.width or 0
+  local hh = host.height or 0
+  local cw = card.width or 180
+  local ch = card.height or 160
+
+  local border_pad = (host.border_sprites and 9 or 0) + (card.border_sprites and 9 or 0)
+  local gap = spec.gap or 8
+  local margin = 8
+
+  local right_x = hx + hw + border_pad + gap
+  local left_x = hx - cw - border_pad - gap
+
+  local fits_right = (right_x >= margin) and (right_x + cw <= sw - margin)
+  local fits_left = (left_x >= margin) and (left_x + cw <= sw - margin)
+
+  local cx
+  if spec.side == "left" then
+    if fits_left then
+      cx = left_x
+    elseif fits_right then
+      cx = right_x
+    else
+      cx = math.max(margin, math.min(sw - cw - margin, left_x))
+    end
+  else
+    if fits_right then
+      cx = right_x
+    elseif fits_left then
+      cx = left_x
+    else
+      cx = math.max(margin, math.min(sw - cw - margin, right_x))
+    end
+  end
+
+  local cy = hy + (spec.y_offset or 0)
+  local top_bound = 22
+  local bottom_bound = sh - ch - 54
+  if bottom_bound < top_bound then
+    top_bound = margin
+    bottom_bound = math.max(margin, sh - ch - margin)
+  end
+  if cy < top_bound then cy = top_bound end
+  if cy > bottom_bound then cy = bottom_bound end
+
+  card:setPosition(cx, cy)
+  rec.last_hx = hx
+  rec.last_hy = hy
+  rec.last_hw = hw
+  rec.last_hh = hh
+end
+
+local function closeDockRecord(idx)
+  local rec = active_docks[idx]
+  table.remove(active_docks, idx)
+  if rec and rec.card and not rec.card.closed then
+    dock_closing_internally = true
+    pcall(rec.card.close, rec.card)
+    dock_closing_internally = false
+  end
+end
+
+local function closeAllDockCards()
+  for i = #active_docks, 1, -1 do
+    closeDockRecord(i)
+  end
+end
+
+local function closeDocksForHost(host_win)
+  if not host_win then return end
+  for i = #active_docks, 1, -1 do
+    if active_docks[i].host == host_win then
+      closeDockRecord(i)
+    end
+  end
+end
+
+local function findActiveDock(spec, host)
+  for i = 1, #active_docks do
+    local rec = active_docks[i]
+    if rec.spec == spec and rec.host == host then
+      return rec, i
+    end
+  end
+  return nil, nil
+end
+
+local function reconcileDocks(ui, force_sync)
+  if reconciling_docks then return end
+  local app = rawget(_G, "TheApp")
+  if not ui or not app or not app.world or ModLoader.isMapEditor(ui) then
+    if #active_docks > 0 then
+      closeAllDockCards()
+    end
+    return
+  end
+
+  reconciling_docks = true
+
+  -- Populate reusable live-window lookup set (zero per-tick table allocations)
+  for k in pairs(live_win_scratch) do
+    live_win_scratch[k] = nil
+  end
+  local wins = ui.windows
+  if wins then
+    for i = 1, #wins do
+      live_win_scratch[wins[i]] = true
+    end
+  end
+
+  local sw = getLogicalViewport()
+  local UIFullscreen = rawget(_G, "UIFullscreen")
+
+  -- 1. Validate & sync existing docked cards
+  for i = #active_docks, 1, -1 do
+    local rec = active_docks[i]
+    local host = rec.host
+    local card = rec.card
+    local spec = rec.spec
+
+    local host_gone = (not spec.active) or (rec.ui ~= ui) or (not host) or host.closed or (not live_win_scratch[host])
+    if host_gone then
+      closeDockRecord(i)
+    elseif (not card) or card.closed or (not live_win_scratch[card]) then
+      -- Card was closed independently while host remains open: remember dismissal
+      local d = dismissed_hosts[host]
+      if not d then
+        d = {}
+        dismissed_hosts[host] = d
+      end
+      d[spec] = true
+      table.remove(active_docks, i)
+    else
+      local still_ok = true
+      local min_sw = spec.min_screen_width
+      if min_sw == nil then
+        min_sw = (UIFullscreen and class.is(host, UIFullscreen)) and 840 or 0
+      end
+      if sw < min_sw then
+        still_ok = false
+      elseif type(spec.can_dock) == "function" then
+        local ok, res = xpcall(spec.can_dock, debug.traceback, host, ui)
+        if not ok then
+          recordModError(spec.mod_id, "dock:can_dock:" .. spec.host_class, res)
+          still_ok = false
+        elseif not res then
+          still_ok = false
+        end
+      end
+
+      if not still_ok then
+        closeDockRecord(i)
+      else
+        if host.x ~= rec.last_hx or host.y ~= rec.last_hy or host.width ~= rec.last_hw or host.height ~= rec.last_hh then
+          positionDockCard(rec)
+        end
+        if force_sync and type(spec.sync_card) == "function" then
+          local ok_s, err_s = xpcall(spec.sync_card, debug.traceback, card, host, ui)
+          if not ok_s then
+            recordModError(spec.mod_id, "dock:sync_card:" .. spec.host_class, err_s)
+          end
+        end
+      end
+    end
+  end
+
+  -- 2. Spawn cards for newly-eligible open host windows
+  if wins and #dock_specs > 0 then
+    for s_idx = 1, #dock_specs do
+      local spec = dock_specs[s_idx]
+      if spec.active then
+        local host_cls = rawget(_G, spec.host_class)
+        if host_cls then
+          for w_idx = 1, #wins do
+            local host = wins[w_idx]
+            if host and not host.closed and class.is(host, host_cls) then
+              local d = dismissed_hosts[host]
+              if not (d and d[spec]) and not findActiveDock(spec, host) then
+                local min_sw = spec.min_screen_width
+                if min_sw == nil then
+                  min_sw = (UIFullscreen and class.is(host, UIFullscreen)) and 840 or 0
+                end
+                if sw >= min_sw then
+                  local allowed = true
+                  if type(spec.can_dock) == "function" then
+                    local ok_c, res_c = xpcall(spec.can_dock, debug.traceback, host, ui)
+                    if not ok_c then
+                      recordModError(spec.mod_id, "dock:can_dock:" .. spec.host_class, res_c)
+                      allowed = false
+                    else
+                      allowed = not not res_c
+                    end
+                  end
+                  if allowed then
+                    local ok_mk, card = xpcall(spec.create_card, debug.traceback, host, ui)
+                    if not ok_mk then
+                      recordModError(spec.mod_id, "dock:create_card:" .. spec.host_class, card)
+                    elseif card then
+                      card.mod_transient = true
+                      card.esc_closes = (spec.esc_closes == true)
+                      card.draggable = false
+                      local rec = {
+                        spec = spec,
+                        host = host,
+                        card = card,
+                        ui = ui,
+                        last_hx = nil,
+                        last_hy = nil,
+                        last_hw = nil,
+                        last_hh = nil,
+                      }
+                      positionDockCard(rec)
+                      ui:addWindow(card)
+                      live_win_scratch[card] = true
+                      active_docks[#active_docks + 1] = rec
+                      if type(spec.sync_card) == "function" then
+                        local ok_s, err_s = xpcall(spec.sync_card, debug.traceback, card, host, ui)
+                        if not ok_s then
+                          recordModError(spec.mod_id, "dock:sync_card:" .. spec.host_class, err_s)
+                        end
+                      end
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  reconciling_docks = false
+end
+
+--! Registers a save-safe, zero-orphan dock card for any vanilla CorsixTH dialog class.
+function ModLoader.attachDockCard(modId, opts)
+  assert(type(opts) == "table", "ModLoader.attachDockCard: opts must be a table")
+  assert(type(opts.host_class) == "string" and opts.host_class ~= "",
+    "ModLoader.attachDockCard: opts.host_class must be a non-empty string")
+  assert(type(opts.create_card) == "function",
+    "ModLoader.attachDockCard: opts.create_card must be a function")
+
+  local spec = {
+    mod_id = modId or current_loading_mod,
+    host_class = opts.host_class,
+    side = (opts.side == "left") and "left" or "right",
+    gap = tonumber(opts.gap) or 8,
+    y_offset = tonumber(opts.y_offset) or 0,
+    min_screen_width = opts.min_screen_width, -- nil => auto (840 for UIFullscreen, 0 otherwise)
+    can_dock = opts.can_dock,
+    create_card = opts.create_card,
+    sync_card = opts.sync_card,
+    esc_closes = (opts.esc_closes == true),
+    active = true,
+  }
+  dock_specs[#dock_specs + 1] = spec
+
+  local app = rawget(_G, "TheApp")
+  if app and app.ui and app.world and not ModLoader.isMapEditor(app.ui) then
+    reconcileDocks(app.ui, true)
+  end
+
+  return function()
+    spec.active = false
+    for i = #active_docks, 1, -1 do
+      if active_docks[i].spec == spec then
+        closeDockRecord(i)
+      end
+    end
+  end
+end
+
+--------------------------------------------------------------------------------
+-- Shared Native HUD Quick-Bar (ModLoader.registerHudPill)
+--------------------------------------------------------------------------------
+
+local function loadLoaderSettings()
+  if hud_bar_settings_loaded then return end
+  hud_bar_settings_loaded = true
+  local data = ModLoader.loadData("loader", "settings.lua")
+  if type(data) == "table" and data.hud_bar_enabled ~= nil then
+    hud_bar_enabled = not not data.hud_bar_enabled
+  else
+    hud_bar_enabled = true
+  end
+end
+
+local function saveLoaderSettings()
+  ModLoader.saveData("loader", {
+    hud_bar_enabled = hud_bar_enabled,
+  }, "settings.lua")
+end
+
+local function ensureHudBar(ui)
+  if not ui then return nil end
+  local app = rawget(_G, "TheApp")
+  if not app or not app.world or ModLoader.isMapEditor(ui) then
+    return nil
+  end
+  local UICorsixQuickBar = rawget(_G, "UICorsixQuickBar")
+  if not UICorsixQuickBar then
+    local ok, err = pcall(corsixth.require, "hud_quickbar")
+    if not ok then
+      ModLoader.log(nil, "Warning: hud_quickbar failed to load: " .. tostring(err))
+      return nil
+    end
+    UICorsixQuickBar = rawget(_G, "UICorsixQuickBar")
+  end
+  if not UICorsixQuickBar then return nil end
+
+  local bar = ui:getWindow(UICorsixQuickBar)
+  if not bar then
+    bar = UICorsixQuickBar(ui)
+    ModLoader.openWindow(ui, bar)
+  end
+  return bar
+end
+
+function ModLoader.isHudBarEnabled()
+  loadLoaderSettings()
+  return hud_bar_enabled
+end
+
+function ModLoader.setHudBarEnabled(enabled)
+  loadLoaderSettings()
+  hud_bar_enabled = not not enabled
+  saveLoaderSettings()
+  ModLoader.refreshHudBar()
+end
+
+function ModLoader.getHudPills()
+  if hud_pills_dirty then
+    hud_pills_sorted = {}
+    for i = 1, #hud_pills do
+      if hud_pills[i].active then
+        hud_pills_sorted[#hud_pills_sorted + 1] = hud_pills[i]
+      end
+    end
+    table.sort(hud_pills_sorted, function(a, b)
+      if a.order ~= b.order then
+        return a.order < b.order
+      end
+      return a.id < b.id
+    end)
+    hud_pills_dirty = false
+  end
+  return hud_pills_sorted
+end
+
+function ModLoader.refreshHudBar()
+  local app = rawget(_G, "TheApp")
+  local ui = app and app.ui
+  if not ui then return end
+  local UICorsixQuickBar = rawget(_G, "UICorsixQuickBar")
+  local bar = UICorsixQuickBar and ui:getWindow(UICorsixQuickBar)
+  if not bar and app.world and not ModLoader.isMapEditor(ui) and ModLoader.isHudBarEnabled() then
+    bar = ensureHudBar(ui)
+  end
+  if bar and not bar.closed then
+    bar:syncVisibilityAndContent(false)
+  end
+end
+
+function ModLoader.registerHudPill(modId, opts)
+  assert(type(opts) == "table", "ModLoader.registerHudPill: opts must be a table")
+  assert(type(opts.id) == "string" and opts.id ~= "",
+    "ModLoader.registerHudPill: opts.id must be a non-empty string")
+  assert(type(opts.on_click) == "function",
+    "ModLoader.registerHudPill: opts.on_click must be a function")
+
+  -- Replace any existing pill with the same id cleanly
+  for i = 1, #hud_pills do
+    if hud_pills[i].id == opts.id then
+      hud_pills[i].active = false
+    end
+  end
+
+  local spec = {
+    mod_id = modId or current_loading_mod,
+    id = opts.id,
+    label = tostring(opts.label or opts.id),
+    get_text = opts.get_text,
+    get_alert = opts.get_alert,
+    tooltip = opts.tooltip,
+    on_click = opts.on_click,
+    order = tonumber(opts.order) or 100,
+    active = true,
+  }
+  hud_pills[#hud_pills + 1] = spec
+  hud_pills_dirty = true
+  ModLoader.refreshHudBar()
+
+  return function()
+    spec.active = false
+    hud_pills_dirty = true
+    ModLoader.refreshHudBar()
+  end
+end
+
+--------------------------------------------------------------------------------
 -- Mod Discovery, Enable State & Loading
 --------------------------------------------------------------------------------
 
@@ -1227,11 +1663,53 @@ local function isTextOrHotkeyInputActive(ui)
 end
 
 local function installCoreHooks()
-  -- Load Mod Manager dialog class upfront (persist.dofile registered!)
+  -- Load Mod Manager & HUD Quick-Bar dialog classes upfront (persist.dofile registered!)
   local ok_dlg, err_dlg = pcall(corsixth.require, "mod_manager_dialog")
   if not ok_dlg then
     ModLoader.log(nil, "Warning: mod_manager_dialog failed to load: " .. tostring(err_dlg))
   end
+  local ok_hud, err_hud = pcall(corsixth.require, "hud_quickbar")
+  if not ok_hud then
+    ModLoader.log(nil, "Warning: hud_quickbar failed to load: " .. tostring(err_hud))
+  end
+  loadLoaderSettings()
+
+  -- Built-in Quick-Bar Mods pill + Ctrl+Shift+B toggle + Mods menu toggle
+  ModLoader.registerHudPill("loader", {
+    id = "mods",
+    label = "Mods",
+    order = 900,
+    get_text = function()
+      for i = 1, #discovered_mods do
+        if discovered_mods[i].error then return "Mods!" end
+      end
+      if ModLoader.hasPendingRestart() then return "Mods*" end
+      return "Mods"
+    end,
+    get_alert = function()
+      for i = 1, #discovered_mods do
+        if discovered_mods[i].error then return "danger" end
+      end
+      if ModLoader.hasPendingRestart() then return "warn" end
+      return false
+    end,
+    tooltip = "Open CorsixTH+ Mod Manager (F9)",
+    on_click = function(ui)
+      ModLoader.openModManager(ui, "game")
+    end,
+  })
+
+  ModLoader.registerHotkey("b", { "ctrl", "shift" }, "Toggle HUD Quick-Bar", function()
+    ModLoader.setHudBarEnabled(not ModLoader.isHudBarEnabled())
+  end, { ingame_only = true, mod_id = "loader" })
+
+  ModLoader.addMenuAction("Toggle Quick-Bar (Ctrl+Shift+B)", function()
+    ModLoader.setHudBarEnabled(not ModLoader.isHudBarEnabled())
+  end, {
+    check = true,
+    condition = function() return ModLoader.isHudBarEnabled() end,
+    mod_id = "loader",
+  })
 
   -- 1. Main Menu: add "Mods" button cleanly above "Exit"
   local UIMainMenu = rawget(_G, "UIMainMenu")
@@ -1408,6 +1886,43 @@ local function installCoreHooks()
         return res
       end)
     end
+
+    -- Dock Manager & Quick-Bar window lifecycle hooks (UI:addWindow / UI:removeWindow)
+    if type(UI.addWindow) == "function" then
+      ModLoader.wrapMethod(UI, "addWindow", function(orig, self, win, ...)
+        local res = orig(self, win, ...)
+        local app = rawget(_G, "TheApp")
+        if not reconciling_docks and app and self == app.ui and app.world and not ModLoader.isMapEditor(self) then
+          if not (win and win.mod_transient) then
+            reconcileDocks(self, false)
+            local UICorsixQuickBar = rawget(_G, "UICorsixQuickBar")
+            local bar = UICorsixQuickBar and self:getWindow(UICorsixQuickBar)
+            if bar and not bar.closed then
+              bar:syncVisibilityAndContent(false)
+            end
+          end
+        end
+        return res
+      end)
+    end
+
+    if type(UI.removeWindow) == "function" then
+      ModLoader.wrapMethod(UI, "removeWindow", function(orig, self, win, ...)
+        local res = orig(self, win, ...)
+        local app = rawget(_G, "TheApp")
+        if not dock_closing_internally and app and self == app.ui then
+          if win and not win.mod_transient then
+            closeDocksForHost(win)
+            local UICorsixQuickBar = rawget(_G, "UICorsixQuickBar")
+            local bar = UICorsixQuickBar and self:getWindow(UICorsixQuickBar)
+            if bar and not bar.closed then
+              bar:syncVisibilityAndContent(false)
+            end
+          end
+        end
+        return res
+      end)
+    end
   end
 
   -- 4. App lifecycle hooks
@@ -1416,6 +1931,8 @@ local function installCoreHooks()
       return
     end
     last_exited_world = world
+    closeAllDockCards()
+    dismissed_hosts = setmetatable({}, { __mode = "k" })
     if app and app.ui then
       closeTransientModWindows(app.ui)
     end
@@ -1428,8 +1945,11 @@ local function installCoreHooks()
       ModLoader.wrapMethod(App, "loadMainMenu", function(orig, self, ...)
         if self.world then
           emitWorldExitedOnce(self.world, self)
-        elseif self.ui then
-          closeTransientModWindows(self.ui)
+        else
+          closeAllDockCards()
+          if self.ui then
+            closeTransientModWindows(self.ui)
+          end
         end
         return orig(self, ...)
       end)
@@ -1441,10 +1961,13 @@ local function installCoreHooks()
       if self.world and self.ui and self.world ~= prev_world then
         last_exited_world = nil
         if ModLoader.isMapEditor(self.ui) then
+          closeAllDockCards()
           emitEvent("map_editor_ready", self.ui, self.world, self)
         else
           emitEvent("world_created", self.world, self)
           emitEvent("game_ui_ready", self.ui, self.world, self)
+          ensureHudBar(self.ui)
+          reconcileDocks(self.ui, true)
         end
       end
       return unpack(results, 1, results.n)
@@ -1462,7 +1985,28 @@ local function installCoreHooks()
     local function hooked_app_tick(self, ...)
       local res = orig_app_tick(self, ...)
       if not (self.moviePlayer and self.moviePlayer.playing) then
-        emitEvent("tick", self, self.world, self.ui)
+        local ui = self.ui
+        local world = self.world
+        emitEvent("tick", self, world, ui)
+        if world and ui and not ui.map_editor then
+          dock_tick_counter = dock_tick_counter + 1
+          if dock_tick_counter >= 8 then
+            dock_tick_counter = 0
+            reconcileDocks(ui, true)
+          elseif #active_docks > 0 and (dock_tick_counter % 2 == 0) then
+            reconcileDocks(ui, false)
+          end
+
+          hud_tick_counter = hud_tick_counter + 1
+          if hud_tick_counter >= 15 then
+            hud_tick_counter = 0
+            local UICorsixQuickBar = rawget(_G, "UICorsixQuickBar")
+            local bar = UICorsixQuickBar and ui:getWindow(UICorsixQuickBar)
+            if bar and not bar.closed then
+              bar:syncVisibilityAndContent(false)
+            end
+          end
+        end
       end
       return res
     end
@@ -1491,11 +2035,16 @@ local function installCoreHooks()
     _G["SaveGame"] = function(...)
       local app = rawget(_G, "TheApp")
       emitEvent("save_pre", app)
+      closeAllDockCards()
       if app and app.ui then
         closeTransientModWindows(app.ui)
       end
       local ok, res = pcall(orig_save_game, ...)
       emitEvent("save_post", app, ok)
+      if app and app.world and app.ui and not ModLoader.isMapEditor(app.ui) then
+        ensureHudBar(app.ui)
+        reconcileDocks(app.ui, true)
+      end
       if not ok then
         error(res, 0)
       end
@@ -1516,10 +2065,13 @@ local function installCoreHooks()
       if app and app.world and app.ui and app.world ~= prev_world then
         last_exited_world = nil
         if ModLoader.isMapEditor(app.ui) then
+          closeAllDockCards()
           emitEvent("map_editor_ready", app.ui, app.world, app)
         else
           emitEvent("world_loaded", app.world, app)
           emitEvent("game_ui_ready", app.ui, app.world, app)
+          ensureHudBar(app.ui)
+          reconcileDocks(app.ui, true)
         end
       end
       return unpack(results, 1, results.n)

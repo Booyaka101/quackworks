@@ -11,6 +11,7 @@ local UIRoomBlueprintOverlay = ModLoader.requireModFile(MOD_ID, "overlay.lua")
 local UIRoomBlueprints = ModLoader.requireModFile(MOD_ID, "ui_blueprints.lua")
 local UIBlueprintShareDialog = ModLoader.requireModFile(MOD_ID, "ui_share_dialog.lua")
 local UICorridorFurnisher = ModLoader.requireModFile(MOD_ID, "ui_furnish_dialog.lua")
+local DockCards = ModLoader.requireModFile(MOD_ID, "ui_dock_cards.lua")
 
 -- Module-local state (never attached to World/Hospital/Room for 100% save safety)
 local blueprints = {}
@@ -89,6 +90,9 @@ saveLibrary = function()
   }, DATA_FILE)
   if not ok then
     ModLoader.log(MOD_ID, "Failed to save blueprints: " .. tostring(err))
+  end
+  if ModLoader and ModLoader.refreshHudBar then
+    ModLoader.refreshHudBar()
   end
 end
 
@@ -731,6 +735,80 @@ ModLoader.addMenuAction("Toggle Auto-Thermostat", function(ui)
   ModLoader.notify(ui, on and "Auto-Thermostat enabled (target warmth 0.24-0.34)."
       or "Auto-Thermostat disabled.")
 end)
+
+-- Register native base-game dialog dock cards (UIBuildRoom, UIEditRoom, UIFurnishCorridor)
+if ModLoader.attachDockCard then
+  ModLoader.attachDockCard(MOD_ID, {
+    host_class = "UIBuildRoom",
+    side = "right",
+    gap = 8,
+    create_card = function(host_win, ui)
+      if not isGameplayUI(ui) then return nil end
+      return DockCards.UIBuildRoomBlueprintsCard(ui, host_win, Controller)
+    end,
+    sync_card = function(card, host_win)
+      if card and card.syncWithHost then
+        card:syncWithHost(host_win)
+      end
+    end,
+  })
+
+  ModLoader.attachDockCard(MOD_ID, {
+    host_class = "UIEditRoom",
+    side = "right",
+    gap = 8,
+    can_dock = function(host_win)
+      return host_win ~= nil
+          and host_win.room ~= nil
+          and host_win.phase == "objects"
+          and Core.isRoomValidForBlueprint(host_win.room)
+    end,
+    create_card = function(host_win, ui)
+      if not isGameplayUI(ui) then return nil end
+      return DockCards.UIEditRoomActionsCard(ui, host_win, Controller)
+    end,
+    sync_card = function(card, host_win)
+      if card and card.syncWithHost then
+        card:syncWithHost(host_win, false)
+      end
+    end,
+  })
+
+  ModLoader.attachDockCard(MOD_ID, {
+    host_class = "UIFurnishCorridor",
+    side = "right",
+    gap = 8,
+    can_dock = function(host_win)
+      return host_win ~= nil and not host_win.edit_dialog
+    end,
+    create_card = function(host_win, ui)
+      if not isGameplayUI(ui) then return nil end
+      return DockCards.UIFurnishCorridorPlusCard(ui, host_win, Controller)
+    end,
+    sync_card = function(card, host_win)
+      if card and card.syncWithHost then
+        card:syncWithHost(host_win)
+      end
+    end,
+  })
+end
+
+-- Register Rooms pill on shared top-left UICorsixQuickBar
+if ModLoader.registerHudPill then
+  ModLoader.registerHudPill(MOD_ID, {
+    id = "rooms",
+    label = "Rooms",
+    order = 10,
+    get_text = function()
+      return string.format("Rooms (%d)", #blueprints)
+    end,
+    tooltip = "Room Blueprints, Pro Starters & Corridor Auto-Furnisher (F6)",
+    on_click = function(ui)
+      if not isGameplayUI(ui) then return end
+      Controller.openLibrary(ui, "blueprints")
+    end,
+  })
+end
 
 ModLoader.log(MOD_ID, string.format("Loaded (%d saved blueprints, thermostat=%s).",
     #blueprints, auto_thermostat and "ON" or "OFF"))

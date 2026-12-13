@@ -77,10 +77,16 @@ function UIModManager:UIModManager(ui, mode)
   self.mods = ModLoader.getMods()
   self.selected_index = (#self.mods > 0) and 1 or nil
 
-  -- Title bar
-  local title_panel = self:addBevelPanel(15, 12, WIN_W - 30, 22, COL.title)
+  -- Title bar + HUD Quick-Bar toggle button
+  local title_panel = self:addBevelPanel(15, 12, WIN_W - 156, 22, COL.title)
   title_panel:setLabel("CorsixTH+ Mod Manager  (F9)")
   title_panel.lowered = true
+
+  self.hudbar_panel = self:addBevelPanel(WIN_W - 135, 12, 120, 22, COL.check_on)
+  self.hudbar_panel:setLabel("Quick-Bar: ON")
+  self.btn_hudbar = self.hudbar_panel
+    :makeButton(0, 0, 120, 22, nil, self.onToggleHudBar)
+    :setTooltip("Show or hide top-left HUD Quick-Bar (Ctrl+Shift+B)")
 
   -- Left column: mod rows + scrollbar
   self.row_check_panels = {}
@@ -225,6 +231,11 @@ function UIModManager:onResetDefaults()
     ModLoader.setModEnabled(mod.id, mod.default_enabled ~= false)
   end
   self:refreshAll()
+end
+
+function UIModManager:onToggleHudBar()
+  ModLoader.setHudBarEnabled(not ModLoader.isHudBarEnabled())
+  self:refreshBanner()
 end
 
 local function performSafeRestart()
@@ -417,6 +428,12 @@ function UIModManager:refreshDetails()
 end
 
 function UIModManager:refreshBanner()
+  if self.hudbar_panel then
+    local on = ModLoader.isHudBarEnabled()
+    self.hudbar_panel:setLabel(on and "Quick-Bar: ON" or "Quick-Bar: OFF")
+    self.hudbar_panel:setColour(on and COL.check_on or COL.check_off)
+  end
+
   local total = #self.mods
   local loaded = 0
   local errored = 0

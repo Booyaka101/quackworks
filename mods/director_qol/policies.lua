@@ -10,6 +10,17 @@ local M = {}
 -- and clears quitting_in / pay_rise mood immediately without attaching fields to Staff.
 local auto_granted_staff = setmetatable({}, { __mode = "k" })
 
+-- Weak-keyed queue for patients whose no-cure-room fax was suppressed by Auto-Send Uncurable
+-- (executed on the next world_tick after seek_room finishes setting action.done_walk).
+local pending_auto_send_home = setmetatable({}, { __mode = "k" })
+local policy_tick = 0
+
+function M.reset()
+  auto_granted_staff = setmetatable({}, { __mode = "k" })
+  pending_auto_send_home = setmetatable({}, { __mode = "k" })
+  policy_tick = 0
+end
+
 -- Count how many doctors are currently needed by unstaffed GP offices, queued doctor rooms,
 -- or unanswered calls in dispatcher.call_queue so Auto-Training never starves clinics.
 local function countUnstaffedDoctorDemand(hospital)
@@ -363,6 +374,165 @@ function M.getRaiseCapLabel()
   return "Cap: +" .. tostring(cap) .. "%"
 end
 
+-- Auto-Replace Worn Machines (<20% remaining health or <3 uses) safely outside active use.
+function M.runAutoReplaceMachines(hospital)
+  if not state.data.policies.auto_replace_machines then
+    return 0
+  end
+  if not hospital or not hospital.world or not hospital.world.rooms then
+    return 0
+  end
+  local world = hospital.world
+  local free_build = world.free_build_mode
+  local res_prog = hospital.research and hospital.research.research_progress
+  local replaced = 0
+
+  for _, room in pairs(world.rooms) do
+    if room.hospital == hospital and room.is_active and room.built and not room.crashed
+        and not room.is_editing and room.objects then
+      -- Match machine.lua:325-326: never replace while a patient is actively using the room
+      local pat = room.getPatient and room:getPatient() or nil
+      local room_busy = pat and not (pat.isLeaving and pat:isLeaving())
+      if not room_busy then
+        for obj, _ in pairs(room.objects) do
+          if obj.isMachine and obj:isMachine() and not obj.master
+              and obj.strength and obj.strength > 0
+              and not obj.user and not obj.repairing then
+            local used = obj.times_used or 0
+            local rem = obj.getRemainingUses and obj:getRemainingUses() or (obj.strength - used)
+            if (used / obj.strength) >= 0.80 or rem < 3 then
+              local prog = res_prog and obj.object_type and res_prog[obj.object_type]
+              local cost = free_build and 0 or (prog and prog.cost or 0)
+              if free_build or ((hospital.balance or 0) >= cost + 500) then
+                obj:replaceMachine(cost)
+                replaced = replaced + 1
+                state.runtime.auto_replaced_count = (state.runtime.auto_replaced_count or 0) + 1
+                if ModLoader and ModLoader.emit then
+                  ModLoader.emit("floating_text", {
+                    entity = obj,
+                    text = "AUTO-REPLACED!",
+                    color = "cyan",
+                  })
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  return replaced
+end
+
+-- True when a diagnosed patient requires a cure room that is NEITHER built NOR yet researched.
+function M.isPatientUncurableUnresearched(hospital, patient)
+  if not hospital or not patient or patient.dead or patient.cured or patient.going_home
+      or patient.going_to_die or patient.is_emergency then
+    return false
+  end
+  if not patient.diagnosed or not patient.disease or not patient.disease.id then
+    return false
+  end
+  local req = hospital.checkDiseaseRequirements and hospital:checkDiseaseRequirements(patient.disease.id)
+  if not req or not req.rooms or #req.rooms == 0 then
+    return false
+  end
+  for _, rid in ipairs(req.rooms) do
+    local discovered = hospital.room_discoveries and hospital.room_discoveries[rid]
+        and hospital:isRoomDiscovered(rid)
+    if not discovered then
+      return true
+    end
+  end
+  return false
+end
+
+local function sendUncurablePatientHome(hospital, patient)
+  if not patient or patient.dead or patient.cured or patient.going_home or patient.going_to_die then
+    return false
+  end
+  if hospital.removeMessage then
+    hospital:removeMessage(patient)
+  end
+  if patient.setMood then
+    patient:setMood("patient_wait", "deactivate")
+  end
+  patient:goHome("kicked")
+  if _S and _S.dynamic_info and _S.dynamic_info.patient and _S.dynamic_info.patient.actions
+      and _S.dynamic_info.patient.actions.sent_home and patient.setDynamicInfoText then
+    patient:setDynamicInfoText(_S.dynamic_info.patient.actions.sent_home)
+  end
+  state.runtime.auto_sent_uncurable = (state.runtime.auto_sent_uncurable or 0) + 1
+  if ModLoader and ModLoader.emit then
+    ModLoader.emit("floating_text", {
+      entity = patient,
+      text = "SENT HOME!",
+      color = "amber",
+    })
+  end
+  return true
+end
+
+-- Drain queued uncurable patients (and sweep already-waiting uncurable patients if policy enabled).
+function M.runAutoSendUncurable(hospital, sweep_waiting)
+  if not hospital then
+    return 0
+  end
+  local sent = 0
+  local to_send = {}
+  for patient, _ in pairs(pending_auto_send_home) do
+    if patient.hospital == hospital then
+      to_send[#to_send + 1] = patient
+    end
+  end
+  for _, patient in ipairs(to_send) do
+    pending_auto_send_home[patient] = nil
+    if state.data.policies.auto_send_uncurable and M.isPatientUncurableUnresearched(hospital, patient) then
+      if sendUncurablePatientHome(hospital, patient) then
+        sent = sent + 1
+      end
+    end
+  end
+
+  if sweep_waiting and state.data.policies.auto_send_uncurable and hospital.patients then
+    for _, patient in ipairs(hospital.patients) do
+      if patient.waiting and patient.waiting > 0
+          and M.isPatientUncurableUnresearched(hospital, patient) then
+        if sendUncurablePatientHome(hospital, patient) then
+          sent = sent + 1
+        end
+      end
+    end
+  end
+
+  return sent
+end
+
+function M.onWorldTick(world)
+  if not world then
+    return
+  end
+  local hosp = world.getLocalPlayerHospital and world:getLocalPlayerHospital()
+  if not hosp then
+    return
+  end
+  -- Immediately process patients whose no-cure fax was suppressed on the prior tick
+  if next(pending_auto_send_home) ~= nil then
+    M.runAutoSendUncurable(hosp, false)
+  end
+
+  policy_tick = policy_tick + 1
+  if policy_tick % 45 == 0 then
+    if state.data.policies.auto_replace_machines then
+      M.runAutoReplaceMachines(hosp)
+    end
+    if state.data.policies.auto_send_uncurable then
+      M.runAutoSendUncurable(hosp, true)
+    end
+  end
+end
+
 function M.installHooks()
   local PlayerHospital = rawget(_G, "PlayerHospital")
   local Staff = rawget(_G, "Staff")
@@ -406,6 +576,15 @@ function M.installHooks()
         end
       end
       return orig(self, amount, staff)
+    end, state.MOD_ID)
+
+    -- Auto-Send Home Uncurable Patients: suppress fax & queue safe next-tick goHome
+    ModLoader.wrapMethod(PlayerHospital, "makeNoTreatmentRoomFax", function(orig, self, patient)
+      if state.data.policies.auto_send_uncurable and M.isPatientUncurableUnresearched(self, patient) then
+        pending_auto_send_home[patient] = true
+        return
+      end
+      return orig(self, patient)
     end, state.MOD_ID)
   end
 

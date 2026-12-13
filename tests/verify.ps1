@@ -169,12 +169,14 @@ if (-not (Test-Path $installScript)) {
 } else {
     if ($TestUninstall -and (Test-Path $uninstallScript)) {
         & powershell -NoProfile -ExecutionPolicy Bypass -File $uninstallScript
+        $leftoverLoaders = Get-ChildItem (Join-Path $RepoDir "loader") -Filter "*.lua" -File |
+            Where-Object { Test-Path (Join-Path $GameDir ("Lua\" + $_.Name)) }
         if ($LASTEXITCODE -ne 0) {
             Add-Failure "uninstall.ps1 failed during round-trip check (exit $LASTEXITCODE)"
-        } elseif ((Test-Path (Join-Path $GameDir "Lua\mod_loader.lua")) -or (Test-Path $CorsixTHVanilla)) {
-            Add-Failure "uninstall.ps1 left loader files or CorsixTH.lua.vanilla behind"
+        } elseif (($leftoverLoaders.Count -gt 0) -or (Test-Path $CorsixTHVanilla)) {
+            Add-Failure "uninstall.ps1 left loader files ($($leftoverLoaders.Name -join ', ')) or CorsixTH.lua.vanilla behind"
         } else {
-            Write-Pass "uninstall.ps1 cleanly restored vanilla CorsixTH.lua and removed loader files"
+            Write-Pass "uninstall.ps1 cleanly restored vanilla CorsixTH.lua and removed all loader files"
         }
     }
 

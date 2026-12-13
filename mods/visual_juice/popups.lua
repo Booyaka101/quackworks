@@ -218,6 +218,8 @@ function M.spawn(opts)
 
   local text = sanitizeText(opts.text)
   if text == "" then return false end
+  -- Suppress noisy zero-dollar cash popups (e.g. "+$0", "-$0", "$0")
+  if text:match("^[+-]?%$0$") or text:match("^[+-]?%$0%s") then return false end
 
   local tx, ty, is_screen = resolveAnchor(opts)
   local duration_sec = tonumber(opts.duration) or M.getDurationPreset().seconds
@@ -505,6 +507,9 @@ function M.setSpeedMode(mode, ui)
     end
   end
   internal_speed_change = false
+  if ModLoader and ModLoader.refreshHudBar then
+    ModLoader.refreshHudBar()
+  end
   return true
 end
 

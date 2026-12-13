@@ -4,9 +4,11 @@ A pure-Lua Mod Loader, native Mod Manager UI, and six flagship gameplay, simulat
 
 ## What's Included
 
-### Mod Loader & Mod Manager (`loader/`)
+### Mod Loader, Mod Manager & Native HUD Quick-Bar (`loader/`)
 - Automatic mod discovery in `%APPDATA%\CorsixTH\Mods\<mod_id>\` via `mod.lua` manifests.
-- Native `UIResizable` **Mod Manager** dialog (`F9`, Main Menu **Mods** button, and in-game top-bar **MODS** / **OPTIONS** menus) with enable/disable checkboxes, one-click **Defaults** reset, version/author/hotkey/status inspector, load-error reporting, smooth scrolling across 6+ mods, and one-click restart.
+- Native `UIResizable` **Mod Manager** dialog (`F9`, Main Menu **Mods** button, and in-game top-bar **MODS** / **OPTIONS** menus) with enable/disable checkboxes, one-click **Defaults** reset, **Quick-Bar ON/OFF** toggle, version/author/hotkey/status inspector, load-error reporting, smooth scrolling across 6+ mods, and one-click restart.
+- **Native HUD Quick-Bar (`UICorsixQuickBar`, `Ctrl+Shift+B`)**: Compact, toggleable top-left pill bar giving 1-click access to all 6 mods (`Rooms`, `Director` / `! N Unbuilt` alert, `Staff`, `Market` / `! Poach Bid` alert, `Rush` / `DRAFT READY!`, `Speed`, 1-click `5x` Turbo toggle, and `Mods`) without memorizing hotkeys. Automatically hides during fullscreen dialogs, Map Editor, and Main Menu, and persists preference cleanly.
+- **Shared Zero-Orphan Dock Manager (`ModLoader.attachDockCard`) & Pill Registry (`ModLoader.registerHudPill`)**: Fault-isolated docking framework attaching transient companion cards cleanly onto vanilla CorsixTH dialogs with edge-flipping, `640x480@1x` overflow guards, and automatic `save_pre`/`save_post`/`world_exited` cleanup.
 - Fault-isolated `ModLoader.wrapMethod`, `ModLoader.on` / `ModLoader.emit` cross-mod event bus, `"window_focus"` alt-tab hook, `ModLoader.isMapEditor` isolation, `ModLoader.unwrapString` (`TH.stringProxy` helper), `ModLoader.sanitizeFont01V` and `ModLoader.formatMoney` UI helpers, pure-Lua GUI-safe clipboard helpers (`getClipboardText` / `setClipboardText`, mirrored to `%APPDATA%\CorsixTH\clipboard.txt`), crash-resilient per-mod storage under `%APPDATA%\CorsixTH\ModData\<mod_id>\` with `.bak` auto-recovery, and automatic pre-save cleanup of transient mod windows (`mod_transient = true`) so CorsixTH's `persistance.lua` savegames stay clean and vanilla-compatible even if mods are later disabled.
 
 ---
@@ -18,10 +20,15 @@ Solves CorsixTH's long-standing room-relocation, room-cloning, and corridor-furn
 - **Factorio-Style Share Codes (`CTHBP1:...`)**: Export any blueprint (preserving custom blueprint names) to a compact, CRC32-checksummed ASCII share code, copy cleanly to the session clipboard and `%APPDATA%\CorsixTH\clipboard.txt`, and import community codes in one click via **Paste & Import** with strict validation (zero `load()` execution).
 - **90-Degree Rotation & One-Click Stamp**: Press `R` or click **Rotate (R)** during Stamp or Move to rotate the entire room, doors, windows, and multi-tile object footprints 90 degrees clockwise (`0 / 90 / 180 / 270`), with live color-coded tile preview and `Shift+Click` multi-stamping.
 - **Move Room Intact**: Safely evacuates staff and patients (supporting partial self-overlap and in-place rotation), preserves machine `strength` / `times_used` / `total_usage` and plant hydration, remaps resting staff's `last_room`, and charges only a modest relocation fee (10% of shell, capped at $250, $0 in Free Build).
+- **Native Build, Edit & Furnish Integration**: Docks directly onto vanilla **Build Room** (Quick-Stamp top blueprints & Starters), **Edit Room** (1-click **Copy Blueprint** & **Move Room Intact** on any existing room), and **Furnish Corridor** (1-click **Auto-Furnish Plot** & **Auto-Thermostat** toggle + live warmth readout).
 - **Corridor Auto-Furnisher (`Ctrl+Shift+F`) & Auto-Thermostat**: Analyzes an owned hospital plot's corridor tiles (protecting doorways, hospital entrances, and narrow pinch hallways) to target coldest corridor walls with Radiators, cluster Benches near room queues, place Drinks Machines and Bins along waiting corridors, and decorate entrances with Plants, plus a persisted **Auto-Thermostat** toggle that keeps patient warmth inside the `0.24-0.34` comfort band.
 
 ### 2. Hospital Director QoL (`mods/director_qol/`)
 Addresses CorsixTH's top-voted community feature requests in one cohesive dashboard:
+- **Native Patient, Machine & Policy Docking**:
+  - **Patient Dialog (`UIPatient`)**: Displays **`#2064` Insurance status** (`Insured: <Company>` vs `Self-Pay`), disease & cure-room status, 1-click **Priority Triage**, and 1-click **Shortest Queue** transfer.
+  - **Machine Dialog (`UIMachine`)**: Displays exact numeric uses remaining, 1-click **Call Handyman**, and a persisted **Auto-Replace <20%** policy toggle that safely replaces worn idle machines automatically.
+  - **Hospital Policy (`UIPolicy`)**: Docked **Director Automation** panel right beside the vanilla sliders including **Auto-Send Home Uncurable Patients** (cleanly sends home diagnosed patients whose cure room is neither built nor researched instead of clogging queues).
 - **Drug Casebook Bulk Price Controls** (`#2316`): Transient companion bar docked cleanly to the left side of the Drug Casebook with `-10%`, `100%`, `+10%`, and **Set Fair Max (Rep-Safe)** buttons respecting CorsixTH's `[50%, 200%]` bounds and worst-case reputation pricing formula.
 - **Hospital Director Dashboard (`F8`)** with five live tabs:
   - **Unbuilt Cures** (`#3132`): Strictly level-accurate list of discovered or active diseases missing cure rooms (`CURE`), diagnosis rooms (`DIAG`), or specialists, showing exact room build costs plus waiting and turned-away patient counts.
@@ -47,11 +54,12 @@ Turns hospital staff into memorable characters with strictly class-authentic tra
   - **Handyman** (zero medical machine-operation traits): *Master Mechanic* (+30% repair speed & +15% durability restored), *Green Thumb* (+35% plant watering & hydration), *Spotless Sweeper* (+35% floor sweeping), *Brisk Stride* (+20% walk speed), *Caffeine Fiend* (-25% fatigue), *Thrifty*, *Tea Breaker* (-15% wage, +20% fatigue).
   - **Nurse** (Ward, Pharmacy & Fracture Clinic accurate): *Angel of Mercy* (+15% cure success & extra recovery), *Swift Dispenser* (+25% care speed), *Bedside Manner* (+patient happiness & calm wait), *Brisk Stride*, *Caffeine Fiend*, *Thrifty*, *Fussy Care* (-15% wage, -15% care speed).
   - **Doctor** (machines, diagnosis, surgery, research & training): *Sharp Diagnostician* (+20% diagnosis certainty), *Steady Hands* (+15% cure success), *Careful Operator* (-30% medical machine wear), *Born Academic* (+25% trainee learning, +35% Consultant teaching), *Eureka Mind* (+25% research points), *Bedside Manner*, *Brisk Stride*, *Caffeine Fiend*, *Thrifty*, *Heavy-Handed* (-15% wage, +20% machine wear).
-- **Docked Trait, Bio & Career Cards**: Automatically docks next to both **Hire Staff** (previewing candidate traits & Bullfrog bio before hiring) and individual **Staff** dialogs (showing class-accurate career metrics and Service Medal tier: *Rookie*, *Bronze Cross*, *Silver Cross*, *Gold Cross*).
+- **Native Staff Management (`F3`) & Actionable Employee Cards**: Docks directly onto **Staff Management (`F3`)** (tracking your selected employee live), **Hire Staff** (previewing traits & Bullfrog bio before hiring), and individual **Staff** dialogs with class-specific 1-click actions (Doctor **Send Train** / **Teach Class** + **Send Rest**, Nurse Energy + **Send Rest**, Handyman **Priority Mode** cycler + **Send Rest**, Receptionist live **Desk Status** & check-in tally).
 - **Roster & Hall of Fame (`Ctrl+Shift+T`)**: 6 filter tabs (*Hall of Fame*, *All Staff*, *Doctors*, *Nurses*, *Handymen*, *Reception*), top career leaderboard, Inspect Staff shortcut, and stale-safe click-to-jump camera.
 
 ### 5. Rival Hospitals, Medical Market & Dynamic Contracts (`mods/rival_market/`)
 Brings simulated regional competition (`#967`) and mid-game side contracts to Theme Hospital:
+- **Unlocked Vanilla Progress Report (`#967`) & Research Screen Integration**: Enables CorsixTH's disabled competitor buttons (`2..4`) right inside vanilla **Progress Report** so clicking *MULTIVAC*, *COLOSSUS*, or *HAL* updates live win-criteria bars alongside a docked **Rival Intelligence** card, and docks a **Patents & Grants** card onto vanilla **Research Policy** for 1-click patent licensing and research boosts.
 - **Real Campaign AI Rival Sync**: Automatically syncs with real `AIHospital` level competitors (*ORAC*, *COLOSSUS*, *HAL*, *MULTIVAC*, *DEEP THOUGHT*, etc.) paired with Bullfrog Director Archetypes (*Luxury Private*, *Budget Discounter*, *Research Powerhouse*), mirroring stats onto vanilla annual-report fields (and falling back to *St. Greed Private*, *People Clinic*, *Apex Research* on sandbox maps).
 - **Medical Market Actions**: License discovered cures for monthly passive royalties scaled by real Cure Effectiveness %, buy instant research grants, hire class-scaled headhunting specialists (Elite Consultants `$1,400-$2,600`, Veteran Doctors `$800-$1,400`, Senior Nurses `$450-$850`, Master Handymen `$350-$650`, Star Receptionists `$300-$550`), and respond to rival poaching bids on your Consultants.
 - **4 Dynamic Side Contracts & Events**: *Overflow Patient Transfer* (prioritizes diseases with built cure rooms and flags unbuilt ones), *Clinical Trial Grant* (timed cure target for cash + visible `+10%` cure effectiveness), *TV Documentary Crew* (45-day zero-death filming audit with `+15%` publicity arrivals), and *Equipment Liquidation Auction* (discounted `+25%` fleet-wide machine refurbishment or bulk research).
@@ -68,6 +76,7 @@ Crisp in-world visual feedback and quick speed controls (`Ctrl+Shift+J`):
 | Hotkey | Action | Scope |
 | --- | --- | --- |
 | `F9` | Toggle CorsixTH+ Mod Manager | Main Menu & In-Game |
+| `Ctrl+Shift+B` | Toggle CorsixTH+ Native HUD Quick-Bar | In-Game |
 | `F6` | Toggle Room Blueprints & Relocator | In-Game |
 | `Ctrl+Shift+C` | Copy hovered room to Blueprints (or open Pick Copy) | In-Game |
 | `Ctrl+Shift+F` | Open Corridor Auto-Furnisher & Auto-Thermostat | In-Game |
@@ -105,7 +114,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 `
 What `install.ps1` does:
 1. Backs up vanilla `CorsixTH.lua` to `CorsixTH.lua.vanilla` once (never overwrites an existing backup).
 2. Injects a single idempotent bootstrap block into `CorsixTH.lua` before `assert(TheApp:init())`.
-3. Copies `loader\mod_loader.lua` and `loader\mod_manager_dialog.lua` into `<GameDir>\Lua\`.
+3. Copies `loader\mod_loader.lua`, `loader\mod_manager_dialog.lua`, and `loader\hud_quickbar.lua` into `<GameDir>\Lua\`.
 4. Copies all mods from `mods\*` into `%APPDATA%\CorsixTH\Mods\` while preserving `%APPDATA%\CorsixTH\ModData\` and `mods_enabled.lua`.
 
 ### Check Install Status

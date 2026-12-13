@@ -211,20 +211,40 @@ local function installHooks()
       local dlg = u:getWindow(UIVisualJuice)
       if dlg then dlg:refresh() end
     end
+    if ModLoader and ModLoader.refreshHudBar then
+      ModLoader.refreshHudBar()
+    end
     return r1, r2
   end, MOD_ID)
 end
 
 installHooks()
 
--- Cross-mod floating feedback event bus listener
+-- Infer crisp Theme Hospital category color for cross-mod events when caller omits color
+local function inferCrossModColor(text)
+  local up = type(text) == "string" and text:upper() or ""
+  if up:find("PRIORITY", 1, true) or up:find("TRIAGE", 1, true) or up:find("CRITICAL", 1, true) then
+    return "red"
+  elseif up:find("AUTO-REPLACED", 1, true) or up:find("REPAIRED", 1, true) or up:find("MOVED", 1, true)
+      or up:find("BLUEPRINT", 1, true) or up:find("FURNISHED", 1, true) then
+    return "cyan"
+  elseif up:find("+$", 1, true) or up:find("CURED", 1, true) or up:find("GRANT", 1, true) then
+    return "green"
+  elseif up:find("WAVE", 1, true) or up:find("MUTATOR", 1, true) or up:find("CONTRACT", 1, true)
+      or up:find("PATENT", 1, true) then
+    return "amber"
+  end
+  return "gold"
+end
+
+-- Cross-mod floating feedback event bus listener (Round 6: AUTO-REPLACED!, PRIORITY!, etc.)
 ModLoader.on("floating_text", function(evt)
   if type(evt) == "string" then
-    Popups.spawn({ text = evt, color = "gold", category = "cross_mod" })
+    Popups.spawn({ text = evt, color = inferCrossModColor(evt), category = "cross_mod" })
   elseif type(evt) == "table" then
     Popups.spawn({
       text = evt.text,
-      color = evt.color or "gold",
+      color = evt.color or inferCrossModColor(evt.text),
       entity = evt.entity,
       room = evt.room,
       tile_x = evt.tile_x or evt.x,
@@ -262,5 +282,58 @@ end, { ingame_only = true })
 ModLoader.addMenuAction("Visual Juice (Ctrl+Shift+J)", function(ui)
   toggleDialog(ui)
 end)
+
+-- Register Speed & 1-click Turbo 5x pills on the shared UICorsixQuickBar (top-left)
+if ModLoader.registerHudPill then
+  ModLoader.registerHudPill(MOD_ID, {
+    id = "juice",
+    label = "Speed: 1x",
+    order = 60,
+    get_text = function()
+      local mode = Popups.getSpeedMode()
+      if mode == "turbo" then return "Speed: 5x" end
+      if mode == "slow" then return "Speed: Slow" end
+      if mode == "paused" then return "Speed: Pause" end
+      return "Speed: 1x"
+    end,
+    get_alert = function()
+      local mode = Popups.getSpeedMode()
+      if mode == "turbo" then return "amber" end
+      if mode == "slow" then return "active" end
+      return false
+    end,
+    tooltip = "Visual Juice & Speed (Ctrl+Shift+J) - Click to configure popups & speed.",
+    on_click = function(ui)
+      toggleDialog(ui)
+    end,
+  })
+
+  ModLoader.registerHudPill(MOD_ID, {
+    id = "turbo_5x",
+    label = "5x",
+    order = 65,
+    get_text = function()
+      return Popups.getSpeedMode() == "turbo" and "5x ON" or "5x"
+    end,
+    get_alert = function()
+      return Popups.getSpeedMode() == "turbo" and "gold" or false
+    end,
+    tooltip = function()
+      if Popups.getSpeedMode() == "turbo" then
+        return "Turbo 5x Speed Active - Click to return to Normal speed."
+      end
+      return "Click to toggle Turbo 5x speed in 1 click!"
+    end,
+    on_click = function(ui)
+      local next_mode = Popups.getSpeedMode() == "turbo" and "normal" or "turbo"
+      Popups.setSpeedMode(next_mode, ui)
+      local u = ui or (TheApp and TheApp.ui)
+      if u and u.getWindow then
+        local dlg = u:getWindow(UIVisualJuice)
+        if dlg then dlg:refresh() end
+      end
+    end,
+  })
+end
 
 ModLoader.log(MOD_ID, "Visual Juice & Feedback v1.0.0 initialized (press Ctrl+Shift+J in-game).")

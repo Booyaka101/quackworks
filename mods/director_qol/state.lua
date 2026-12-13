@@ -72,6 +72,9 @@ local DEFAULT_POLICIES = {
   pause_music_on_pause = false,
   focus_loss_mute = false,
   focus_loss_pause = false,
+  -- Round 6: Native Base-Game Automation Policies
+  auto_replace_machines = false,
+  auto_send_uncurable = false,
 }
 
 M.MOD_ID = MOD_ID
@@ -95,6 +98,8 @@ M.runtime = {
   triage_tick = 0,
   autopause_count = 0,
   autopause_last = nil,
+  auto_replaced_count = 0,
+  auto_sent_uncurable = 0,
 }
 
 local function copyDefaults()
@@ -144,6 +149,8 @@ function M.resetRuntime()
   M.runtime.triage_tick = 0
   M.runtime.autopause_count = 0
   M.runtime.autopause_last = nil
+  M.runtime.auto_replaced_count = 0
+  M.runtime.auto_sent_uncurable = 0
 end
 
 function M.getHospitalKey(hospital)

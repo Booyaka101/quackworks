@@ -1,6 +1,7 @@
 -- Hospital Rush (id = "hospital_rush") - Mod Entry Point
 -- Wires Engine, UI dialogs, F7 hotkey, Mods menu actions, and save/load lifecycle.
 
+local Data = ModLoader.requireModFile("hospital_rush", "data.lua")
 local Engine = ModLoader.requireModFile("hospital_rush", "engine.lua")
 local UIRushPerkDraft = ModLoader.requireModFile("hospital_rush", "ui_perk_draft.lua")
 local RushUI = ModLoader.requireModFile("hospital_rush", "ui_rush_panel.lua")
@@ -62,6 +63,9 @@ local function refreshOpenWindows()
   local hud = u:getWindow(UIRushHud)
   if hud then
     hud:refresh()
+  end
+  if ModLoader and ModLoader.refreshHudBar then
+    ModLoader.refreshHudBar()
   end
 end
 
@@ -131,6 +135,61 @@ end)
 ModLoader.addMenuAction("Hospital Rush: Perk Draft", function(ui)
   openPerkDraft(ui, nil, nil)
 end)
+
+-- Register Hospital Rush pill on the shared UICorsixQuickBar (top-left)
+if ModLoader.registerHudPill then
+  ModLoader.registerHudPill(MOD_ID, {
+    id = "rush",
+    label = "Rush: OFF",
+    order = 50,
+    get_text = function()
+      local st = Engine.getState()
+      if not st or not st.active then
+        return "Rush: OFF"
+      end
+      if st.pending_drafts and st.pending_drafts > 0 then
+        return "DRAFT READY!"
+      end
+      if st.paused then
+        return "Rush: PAUSED"
+      end
+      return string.format("Rush: W%d Q%d", st.wave or 1, st.quarter or 1)
+    end,
+    get_alert = function()
+      local st = Engine.getState()
+      if not st or not st.active then
+        return false
+      end
+      if st.pending_drafts and st.pending_drafts > 0 then
+        return "gold"
+      end
+      if st.paused then
+        return "amber"
+      end
+      return "active"
+    end,
+    tooltip = function()
+      local st = Engine.getState()
+      if not st or not st.active then
+        return "Hospital Rush (F7) - Click to start Wave, Mutator & Perk Draft mode."
+      end
+      if st.pending_drafts and st.pending_drafts > 0 then
+        return string.format("Hospital Rush: %d Perk Draft ready! Click to choose 1 of 3 perks.", st.pending_drafts)
+      end
+      local mut = Engine.getActiveMutator()
+      return string.format("Hospital Rush W%d Q%d - %s (Score: %s). Click to open Panel (F7).",
+        st.wave or 1, st.quarter or 1, mut and mut.name or "Active", Data.formatNumber(st.score or 0))
+    end,
+    on_click = function(ui)
+      local st = Engine.getState()
+      if st and st.active and st.pending_drafts and st.pending_drafts > 0 then
+        openPerkDraft(ui, false, "HOSPITAL RUSH - CLAIM PERK DRAFT")
+      else
+        toggleRushPanel(ui)
+      end
+    end,
+  })
+end
 
 -- Lifecycle events
 ModLoader.on("world_created", function(world)

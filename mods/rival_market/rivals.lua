@@ -282,27 +282,54 @@ local function makeShortName(name)
   return s:sub(1, 14)
 end
 
+-- Exact IEEE-754 5% steps that multiply by 100 cleanly in Lua 5.5 without decimal tails
+local POP_STEPS = { 0.10, 0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50 }
+
+local function quantizePopulationShare(raw_ratio)
+  local pct = math.floor((tonumber(raw_ratio) or 0.25) * 100 + 0.5)
+  local idx = math.floor((pct - 10) / 5 + 0.5) + 1
+  idx = math.max(1, math.min(#POP_STEPS, idx))
+  return POP_STEPS[idx]
+end
+
 -- Mirror simulated rival stats onto real AIHospital standard vanilla scalar fields
--- so Theme Hospital's End-of-Year Annual Report reflects live simulated rivals!
+-- so Theme Hospital's End-of-Year Annual Report & Progress Report reflect live simulated rivals!
 -- (ZERO custom fields added to AIHospital -> 100% vanilla persistance.lua safe.)
 function M.syncToAIHospitals(world)
   local w = world or (rawget(_G, "TheApp") and TheApp.world)
   if not w or type(w.hospitals) ~= "table" or not state or type(state.rivals) ~= "table" then
     return 0
   end
+  local player_hosp = w.hospitals[1]
+  local total_rep = math.max(100, (player_hosp and tonumber(player_hosp.reputation)) or 500)
+  for _, rv in ipairs(state.rivals) do
+    total_rep = total_rep + math.max(50, tonumber(rv.reputation) or 500)
+  end
+
   local synced = 0
   for _, rv in ipairs(state.rivals) do
     local idx = rv.ai_hosp_index
     if idx and w.hospitals[idx] then
       local ai = w.hospitals[idx]
       if ai.is_in_world == false or (ai.isPlayerHospital and not ai:isPlayerHospital()) then
+        local cured = math.max(0, math.floor(rv.cured or 0))
+        local deaths = math.max(0, math.floor(rv.deaths or math.floor(cured * 0.08)))
+        local total_cases = math.max(1, cured + deaths)
+        local pct_cured = math.max(0, math.min(100, math.floor(cured * 100 / total_cases + 0.5)))
+        local pct_killed = math.max(0, math.min(100, math.floor(deaths * 100 / total_cases + 0.5)))
+        local rep = math.max(0, math.min(1000, math.floor(rv.reputation or ai.reputation or 500)))
+        local pop_share = quantizePopulationShare(rep / total_rep)
+
         ai.balance = math.floor(rv.cash or ai.balance or 10000)
-        ai.reputation = math.max(0, math.min(1000, math.floor(rv.reputation or ai.reputation or 500)))
-        ai.num_cured = math.max(0, math.floor(rv.cured or 0))
-        local est_visitors = math.max(ai.num_cured, math.floor(ai.num_cured * 1.18 + 2))
+        ai.reputation = rep
+        ai.num_cured = cured
+        local est_visitors = math.max(cured + deaths, math.floor(cured * 1.18 + 2))
         ai.num_visitors = math.max(ai.num_visitors or 0, est_visitors)
-        ai.num_deaths = math.max(0, math.floor(rv.deaths or math.floor(ai.num_cured * 0.08)))
-        ai.value = math.max(20000, math.floor(20000 + ai.balance * 0.65 + ai.num_cured * 140))
+        ai.num_deaths = deaths
+        ai.percentage_cured = pct_cured
+        ai.percentage_killed = pct_killed
+        ai.population = pop_share
+        ai.value = math.max(20000, math.floor(20000 + ai.balance * 0.65 + cured * 140))
         synced = synced + 1
       end
     end

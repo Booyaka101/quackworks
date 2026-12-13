@@ -290,6 +290,173 @@ function M.runEmergencyTriage(hospital)
   return triaged
 end
 
+-- Find a patient's current queue context (works for both room queues and reception desk queues).
+function M.getPatientQueueContext(patient)
+  if not patient or patient.dead or patient.cured or patient.going_home or patient.going_to_die then
+    return nil
+  end
+  local q = nil
+  if patient.action_queue then
+    for _, act in ipairs(patient.action_queue) do
+      if act.name == "queue" and act.queue then
+        q = act.queue
+        break
+      end
+    end
+  end
+  if not q then
+    return nil
+  end
+
+  local idx = nil
+  local total_size = q:size()
+  for i = 1, total_size do
+    if q[i] == patient then
+      idx = i
+      break
+    end
+  end
+  if not idx then
+    return nil
+  end
+
+  local rep_size = q.reportedSize and q:reportedSize() or total_size
+  local first_pat_idx = math.max(1, total_size - rep_size + 1)
+  local pos_in_patients = math.max(1, idx - first_pat_idx + 1)
+
+  -- Find matching room if this queue belongs to a room door
+  local room = nil
+  local hosp = patient.hospital
+  local world = hosp and hosp.world
+  if world and world.rooms then
+    for _, r in pairs(world.rooms) do
+      if r.door and r.door.queue == q then
+        room = r
+        break
+      end
+    end
+  end
+
+  local cb = q.callbacks and q.callbacks[patient] or nil
+  local in_q = cb and cb.is_in_queue and not cb.is_leaving
+  local reserved = room and room.door and room.door.reserved_for == patient
+  local can_prioritize = in_q and not reserved and (idx > first_pat_idx)
+
+  -- Check if an identical open/staffed room has a strictly shorter queue
+  local shorter_room = nil
+  local shorter_load = nil
+  if room and not reserved and not (patient.getRoom and patient:getRoom())
+      and room.room_info and room.room_info.id and not NON_CLINIC_ROOMS[room.room_info.id]
+      and in_q and patient.tile_x and patient.tile_y and world and world.rooms then
+    local my_ahead = pos_in_patients - 1
+    local best_score = 2^30
+    for _, dst in pairs(world.rooms) do
+      if dst ~= room and dst.hospital == hosp
+          and dst.room_info and dst.room_info.id == room.room_info.id
+          and isRoomOpenAndStaffed(dst) then
+        local dq = dst.door.queue
+        local dload = (dq.reportedSize and dq:reportedSize() or dq:size())
+            + (dq.expectedSize and dq:expectedSize() or 0)
+        if dload < my_ahead then
+          local dx, dy = dst:getEntranceXY(false)
+          if dx and dy then
+            local dist = world:getPathDistance(patient.tile_x, patient.tile_y, dx, dy)
+            if dist ~= false and dist <= MAX_REBALANCE_DISTANCE * 2 then
+              local score = dload * 20 + dist
+              if score < best_score then
+                best_score = score
+                shorter_room = dst
+                shorter_load = dload
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  return {
+    queue = q,
+    index = idx,
+    first_pat_idx = first_pat_idx,
+    pos = pos_in_patients,
+    reported_size = rep_size,
+    room = room,
+    is_front = idx <= first_pat_idx,
+    can_prioritize = can_prioritize,
+    shorter_room = shorter_room,
+    shorter_load = shorter_load,
+  }
+end
+
+-- 1-Click Priority Triage for a specific patient (from docked UIDirectorPatientCard).
+function M.prioritizePatient(patient)
+  local ctx = M.getPatientQueueContext(patient)
+  if not ctx then
+    return false, "Not in a queue"
+  end
+  if ctx.is_front then
+    return false, "Already #1 in queue"
+  end
+  if not ctx.can_prioritize then
+    return false, "Cannot move right now"
+  end
+  local q = ctx.queue
+  q:move(ctx.index, ctx.first_pat_idx)
+  if q.callbacks then
+    for k = ctx.first_pat_idx, ctx.index do
+      local moved_hum = q[k]
+      local cb = moved_hum and q.callbacks[moved_hum]
+      if cb and cb.is_in_queue and cb.onChangeQueuePosition then
+        pcall(cb.onChangeQueuePosition, cb, moved_hum)
+      end
+    end
+  end
+  state.runtime.triaged_count = (state.runtime.triaged_count or 0) + 1
+  if ModLoader and ModLoader.emit then
+    ModLoader.emit("floating_text", {
+      entity = patient,
+      text = "PRIORITY!",
+      color = "red",
+    })
+  end
+  return true, "Promoted to #1!"
+end
+
+-- 1-Click Shortest Queue move for a specific patient (from docked UIDirectorPatientCard).
+function M.movePatientToShortestQueue(patient)
+  local ctx = M.getPatientQueueContext(patient)
+  if not ctx or not ctx.room then
+    return false, "Not in a room queue"
+  end
+  local dst = ctx.shorter_room
+  if not dst then
+    return false, "No shorter open room"
+  end
+  local enter_action = dst:createEnterAction(patient)
+  patient:setNextAction(enter_action)
+  patient.next_room_to_visit = dst
+  if _S and _S.dynamic_info and _S.dynamic_info.patient and _S.dynamic_info.patient.actions
+      and _S.dynamic_info.patient.actions.on_my_way_to and dst.room_info then
+    patient:setDynamicInfoText(_S.dynamic_info.patient.actions.on_my_way_to:format(dst.room_info.name))
+  end
+  if ctx.room.door and ctx.room.door.updateDynamicInfo then
+    ctx.room.door:updateDynamicInfo()
+  end
+  if dst.door and dst.door.updateDynamicInfo then
+    dst.door:updateDynamicInfo()
+  end
+  state.runtime.rebalanced_count = (state.runtime.rebalanced_count or 0) + 1
+  if ModLoader and ModLoader.emit then
+    ModLoader.emit("floating_text", {
+      entity = patient,
+      text = "SHORTER QUEUE!",
+      color = "cyan",
+    })
+  end
+  return true, string.format("Moved to Q:%d!", ctx.shorter_load or 0)
+end
+
 function M.onWorldTick(world)
   if not world then
     return

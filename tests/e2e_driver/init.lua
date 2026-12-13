@@ -1,4 +1,4 @@
--- Automated Round 5 Deep Game-World Authenticity, 6-Mod Stress & 4K Visual Audit Driver.
+-- Automated Round 6 Native Base-Game Integration, Authenticity, 6-Mod Stress & 4K Visual Audit Driver.
 -- Runs LIVE in CorsixTH v0.70.3 at 4K (ui_scale = 3) with all 6 flagship mods active:
 --   1. Loader shared utilities (unwrapString, sanitizeFont01V, formatMoney, emit, isMapEditor)
 --   2. Room Blueprints (1-click Paste & Import CTHBP1 w/ custom name, 6 Starters, 90-deg Rotation,
@@ -84,9 +84,10 @@ end
 
 local function close_transient_windows(ui)
   if not ui or not ui.windows then return end
+  local UICorsixQuickBar = rawget(_G, "UICorsixQuickBar")
   local to_close = {}
   for _, w in ipairs(ui.windows) do
-    if w.mod_transient then
+    if w.mod_transient and (not UICorsixQuickBar or not class.is(w, UICorsixQuickBar)) then
       to_close[#to_close + 1] = w
     end
   end
@@ -681,6 +682,252 @@ steps[#steps + 1] = function(app, world, ui)
   wait_until_tick = tick_counter + 6
 end
 
+-- Step 8b: Round 6 Native Base-Game Integration & Shared Dock/HUD Framework!
+-- 1. UICorsixQuickBar (16_hud_quickbar.png) + Ctrl+Shift+B toggle + persistence
+steps[#steps + 1] = function(app, world, ui)
+  local UICorsixQuickBar = rawget(_G, "UICorsixQuickBar")
+  local qbar = UICorsixQuickBar and ui:getWindow(UICorsixQuickBar)
+  assert_ok(qbar ~= nil, "UICorsixQuickBar visible on hospital map")
+  local pills = ModLoader.getHudPills and ModLoader.getHudPills() or {}
+  assert_ok(#pills >= 7, "UICorsixQuickBar registered all 6 mod pills + Mods (" .. tostring(#pills) .. ")")
+  take_shot(ui, "16_hud_quickbar.png")
+
+  -- Test Ctrl+Shift+B toggle OFF -> ON
+  fire_hotkey(ui, "b", { ctrl = true, shift = true })
+  local qbar_off = ui:getWindow(UICorsixQuickBar)
+  assert_ok(ModLoader.isHudBarEnabled() == false and (qbar_off == nil or qbar_off.visible == false),
+    "Ctrl+Shift+B cleanly toggled UICorsixQuickBar OFF")
+  fire_hotkey(ui, "b", { ctrl = true, shift = true })
+  local qbar_on = ui:getWindow(UICorsixQuickBar)
+  assert_ok(ModLoader.isHudBarEnabled() == true and qbar_on ~= nil and qbar_on.visible == true,
+    "Ctrl+Shift+B cleanly toggled UICorsixQuickBar back ON")
+
+  -- 2. Vanilla UIBuildRoom -> UIBuildRoomBlueprintsCard (zero orphan)
+  local UIBuildRoom = rawget(_G, "UIBuildRoom")
+  local UIBuildRoomBlueprintsCard = rawget(_G, "UIBuildRoomBlueprintsCard")
+  if UIBuildRoom then
+    local br = UIBuildRoom(ui)
+    ui:addWindow(br)
+    assert_ok(ui:getWindow(UIBuildRoomBlueprintsCard) ~= nil, "UIBuildRoom docked UIBuildRoomBlueprintsCard cleanly")
+    br:close()
+    assert_ok(ui:getWindow(UIBuildRoomBlueprintsCard) == nil, "UIBuildRoomBlueprintsCard closed with zero orphan")
+  end
+
+  -- 3. Vanilla UIFurnishCorridor -> UIFurnishCorridorPlusCard (zero orphan)
+  local UIFurnishCorridor = rawget(_G, "UIFurnishCorridor")
+  local UIFurnishCorridorPlusCard = rawget(_G, "UIFurnishCorridorPlusCard")
+  if UIFurnishCorridor then
+    local fc = UIFurnishCorridor(ui)
+    ui:addWindow(fc)
+    assert_ok(ui:getWindow(UIFurnishCorridorPlusCard) ~= nil, "UIFurnishCorridor docked UIFurnishCorridorPlusCard cleanly")
+    fc:close()
+    assert_ok(ui:getWindow(UIFurnishCorridorPlusCard) == nil, "UIFurnishCorridorPlusCard closed with zero orphan")
+  end
+
+  -- 4. Vanilla UIEditRoom on a real room -> UIEditRoomActionsCard (20_edit_room_blueprints.png) + Move Intact handoff
+  local UIEditRoom = rawget(_G, "UIEditRoom")
+  local edit_target = ctx.stamped_room
+  if not edit_target or not world.rooms[edit_target.id] or edit_target.crashed then
+    for _, r in pairs(world.rooms or {}) do
+      if r and r.hospital == ui.hospital and r.is_active and not r.crashed then
+        edit_target = r
+        break
+      end
+    end
+  end
+  if UIEditRoom and edit_target then
+    ctx.edit_target_room = edit_target
+    local sx, sy = app.map:WorldToScreen(edit_target.x + 2, edit_target.y + 2)
+    ui:scrollMapTo(sx, sy)
+    ui:addWindow(UIEditRoom(ui, edit_target))
+  end
+  wait_until_tick = tick_counter + 8
+end
+steps[#steps + 1] = function(app, world, ui)
+  local UIEditRoom = rawget(_G, "UIEditRoom")
+  local UIEditRoomActionsCard = rawget(_G, "UIEditRoomActionsCard")
+  local UIRoomBlueprintOverlay = rawget(_G, "UIRoomBlueprintOverlay")
+  local ed = UIEditRoom and ui:getWindow(UIEditRoom)
+  local card = UIEditRoomActionsCard and ui:getWindow(UIEditRoomActionsCard)
+  assert_ok(ed ~= nil and card ~= nil, "UIEditRoom on existing room docked UIEditRoomActionsCard cleanly")
+  if card then
+    take_shot(ui, "20_edit_room_blueprints.png")
+    card:onClickMove()
+    local ov = UIRoomBlueprintOverlay and ui:getWindow(UIRoomBlueprintOverlay)
+    assert_ok(ov ~= nil and ui:getWindow(UIEditRoom) == nil and ui:getWindow(UIEditRoomActionsCard) == nil,
+      "UIEditRoom Move Room Intact closed edit dialog and launched Move overlay cleanly")
+    if ov then ov:close() end
+    -- Ensure target room remained intact (not aborted!)
+    assert_ok(ctx.edit_target_room and world.rooms[ctx.edit_target_room.id] ~= nil,
+      "UIEditRoom Move Room Intact preserved source room cleanly")
+  elseif ed then
+    ed:close()
+  end
+  wait_until_tick = tick_counter + 6
+end
+
+-- 5. Vanilla UIPatient -> UIDirectorPatientCard (#2064 Insurance + Live Priority Triage, 17_patient_insurance_triage.png)
+steps[#steps + 1] = function(app, world, ui)
+  local UIPatient = rawget(_G, "UIPatient")
+  local picked_pat = nil
+  for _, p in ipairs(ui.hospital.patients or {}) do
+    if p and not p.dead and not p.going_home and p.insurance_company then
+      picked_pat = p; break
+    end
+  end
+  if not picked_pat then
+    for _, p in ipairs(ui.hospital.patients or {}) do
+      if p and not p.dead and not p.going_home then picked_pat = p; break end
+    end
+  end
+  if UIPatient and picked_pat then
+    ctx.picked_patient = picked_pat
+    ui:addWindow(UIPatient(ui, picked_pat))
+  end
+  wait_until_tick = tick_counter + 8
+end
+steps[#steps + 1] = function(app, world, ui)
+  local UIPatient = rawget(_G, "UIPatient")
+  local UIDirectorPatientCard = rawget(_G, "UIDirectorPatientCard")
+  local pw = UIPatient and ui:getWindow(UIPatient)
+  local pcard = UIDirectorPatientCard and ui:getWindow(UIDirectorPatientCard)
+  assert_ok(pw ~= nil and pcard ~= nil, "UIPatient docked UIDirectorPatientCard (#2064 Insurance & Triage)")
+  if pcard then
+    take_shot(ui, "17_patient_insurance_triage.png")
+    pcall(pcard.onPrioritizeClick, pcard)
+  end
+  if pw then pw:close() end
+  assert_ok(ui:getWindow(UIDirectorPatientCard) == nil, "UIDirectorPatientCard closed with zero orphan")
+
+  -- 6. Vanilla UIMachine -> UIDirectorMachineCard + live Auto-Replace <20% policy trigger!
+  local UIMachine = rawget(_G, "UIMachine")
+  local UIDirectorMachineCard = rawget(_G, "UIDirectorMachineCard")
+  local qol_state = ModLoader.requireModFile("director_qol", "state.lua")
+  local qol_policies = ModLoader.requireModFile("director_qol", "policies.lua")
+  local mach, mach_room = nil, nil
+  for _, r in pairs(world.rooms or {}) do
+    if r and r.hospital == ui.hospital and r.is_active and not r.crashed and not r:getPatient() then
+      local m = findMachineInRoom(r)
+      if m and not m.user then
+        mach, mach_room = m, r
+        break
+      end
+    end
+  end
+  if UIMachine and mach and mach_room then
+    local mw = UIMachine(ui, mach, mach_room)
+    ui:addWindow(mw)
+    local mcard = UIDirectorMachineCard and ui:getWindow(UIDirectorMachineCard)
+    assert_ok(mcard ~= nil, "UIMachine docked UIDirectorMachineCard cleanly")
+    if mcard then
+      if not qol_state.data.policies.auto_replace_machines then
+        mcard:onToggleAutoReplace()
+      end
+      assert_ok(qol_state.data.policies.auto_replace_machines == true,
+        "UIDirectorMachineCard toggled Auto-Replace <20% ON cleanly")
+      -- Wear this idle machine to 90% used and trigger runAutoReplaceMachines!
+      mach.strength = 10
+      mach.times_used = 9
+      if ui.hospital.balance < 10000 then ui.hospital.balance = 15000 end
+      local replaced_before = qol_state.runtime.auto_replaced_count or 0
+      qol_policies.runAutoReplaceMachines(ui.hospital)
+      assert_ok((qol_state.runtime.auto_replaced_count or 0) > replaced_before and mach.times_used == 0,
+        "Auto-Replace <20% cleanly replaced worn idle machine")
+    end
+    mw:close()
+    assert_ok(ui:getWindow(UIDirectorMachineCard) == nil, "UIDirectorMachineCard closed with zero orphan")
+  end
+
+  -- 7. Vanilla UIPolicy -> UIDirectorPolicyCard + Auto-Send Uncurable toggle + Quick-Bar fullscreen auto-hide
+  local UIPolicy = rawget(_G, "UIPolicy")
+  local UIDirectorPolicyCard = rawget(_G, "UIDirectorPolicyCard")
+  local UICorsixQuickBar = rawget(_G, "UICorsixQuickBar")
+  if UIPolicy then
+    local polw = UIPolicy(ui)
+    ui:addWindow(polw)
+    local polcard = UIDirectorPolicyCard and ui:getWindow(UIDirectorPolicyCard)
+    assert_ok(polcard ~= nil, "UIPolicy docked UIDirectorPolicyCard cleanly")
+    local qbar_pol = ui:getWindow(UICorsixQuickBar)
+    assert_ok(qbar_pol == nil or qbar_pol.visible == false, "UICorsixQuickBar auto-hid during fullscreen UIPolicy")
+    if polcard then
+      polcard:onPolicyToggleClick(nil, { policy_key = "auto_send_uncurable" })
+      assert_ok(qol_state.data.policies.auto_send_uncurable == true,
+        "UIDirectorPolicyCard toggled Auto-Send Uncurable ON cleanly")
+    end
+    polw:close()
+    assert_ok(ui:getWindow(UIDirectorPolicyCard) == nil, "UIDirectorPolicyCard closed with zero orphan")
+    local qbar_restored = ui:getWindow(UICorsixQuickBar)
+    assert_ok(qbar_restored ~= nil and qbar_restored.visible == true, "UICorsixQuickBar auto-restored after closing UIPolicy")
+  end
+
+  -- 8. Vanilla UIResearch -> UIRivalResearchCard (zero orphan)
+  local UIResearch = rawget(_G, "UIResearch")
+  local UIRivalResearchCard = rawget(_G, "UIRivalResearchCard")
+  if UIResearch then
+    local rw = UIResearch(ui)
+    ui:addWindow(rw)
+    assert_ok(ui:getWindow(UIRivalResearchCard) ~= nil, "UIResearch docked UIRivalResearchCard cleanly")
+    rw:close()
+    assert_ok(ui:getWindow(UIRivalResearchCard) == nil, "UIRivalResearchCard closed with zero orphan")
+  end
+
+  -- 9. Vanilla UIStaffManagement (F3) -> docked Living Staff Inspector (19_staff_management_traits.png)
+  local UIStaffManagement = rawget(_G, "UIStaffManagement")
+  if UIStaffManagement then
+    ui:addWindow(UIStaffManagement(ui))
+  end
+  wait_until_tick = tick_counter + 8
+end
+steps[#steps + 1] = function(app, world, ui)
+  local UIStaffManagement = rawget(_G, "UIStaffManagement")
+  local UIStaffTraitCard = rawget(_G, "UIStaffTraitCard")
+  local sm = UIStaffManagement and ui:getWindow(UIStaffManagement)
+  local smcard = UIStaffTraitCard and ui:getWindow(UIStaffTraitCard)
+  assert_ok(sm ~= nil and smcard ~= nil, "UIStaffManagement (F3) docked Living Staff Inspector cleanly")
+  if sm then
+    if sm.selectIndex then pcall(sm.selectIndex, sm, 1) end
+    take_shot(ui, "19_staff_management_traits.png")
+    sm:close()
+  end
+  assert_ok(ui:getWindow(UIStaffTraitCard) == nil, "UIStaffManagement docked card closed with zero orphan")
+
+  -- 10. Vanilla UIProgressReport -> Unlocked Competitor Buttons 2..4 + Docked Rival Intelligence (18_progress_report_rivals.png)
+  local UIProgressReport = rawget(_G, "UIProgressReport")
+  if UIProgressReport then
+    ui:addWindow(UIProgressReport(ui))
+  end
+  wait_until_tick = tick_counter + 8
+end
+steps[#steps + 1] = function(app, world, ui)
+  local UIProgressReport = rawget(_G, "UIProgressReport")
+  local UIRivalProgressCard = rawget(_G, "UIRivalProgressCard")
+  local pr = UIProgressReport and ui:getWindow(UIProgressReport)
+  local prcard = UIRivalProgressCard and ui:getWindow(UIRivalProgressCard)
+  assert_ok(pr ~= nil and prcard ~= nil, "UIProgressReport docked UIRivalProgressCard cleanly")
+  if pr then
+    -- Verify competitor hospital buttons 2..4 (y = 96, 121, 146; player #1 is y = 71) are ENABLED and clicking #2 selects rival!
+    local comp_btn = nil
+    for _, b in ipairs(pr.buttons or {}) do
+      if b.x == 265 and b.r - b.x == 147 and b.b - b.y == 20 and b.y > 80 and b.enabled then
+        comp_btn = b
+        break
+      end
+    end
+    assert_ok(comp_btn ~= nil, "UIProgressReport unlocked competitor hospital buttons (2..4)")
+    if comp_btn and comp_btn.on_click then
+      comp_btn.on_click(pr)
+      assert_ok(pr.selected and pr.selected >= 2,
+        "Clicking competitor in UIProgressReport switched live selection to rival #" .. tostring(pr.selected))
+    end
+    -- Trigger sync so docked card updates to selected rival before screenshot
+    if prcard and prcard.syncWithHost then pcall(prcard.syncWithHost, prcard, pr) end
+    take_shot(ui, "18_progress_report_rivals.png")
+    pr:close()
+  end
+  assert_ok(ui:getWindow(UIRivalProgressCard) == nil, "UIRivalProgressCard closed with zero orphan")
+  wait_until_tick = tick_counter + 6
+end
+
 -- Step 9: Start Hospital Rush + Cross-Mod Stacking Checks + 300-TICK LIVE MULTI-MOD STRESS TEST!
 steps[#steps + 1] = function(app, world, ui)
   ctx.rush_engine = ModLoader.requireModFile("hospital_rush", "engine.lua")
@@ -803,6 +1050,8 @@ end
 -- Step 11: Verify Map Editor isolation -> Transition to Main Menu -> Verify zero orphaned windows & exit!
 steps[#steps + 1] = function(app, world, ui)
   assert_ok(ModLoader.isMapEditor(TheApp.ui) == true, "ModLoader.isMapEditor(ui) == true in Map Editor")
+  local UICorsixQuickBar = rawget(_G, "UICorsixQuickBar")
+  assert_ok(TheApp.ui:getWindow(UICorsixQuickBar) == nil, "UICorsixQuickBar hidden cleanly in Map Editor")
   assert_ok(ctx.rush_engine.getState().active == false, "Hospital Rush cleared on Map Editor transition")
   assert_ok(ctx.vj_popups.getPopupCount() == 0, "Visual Juice popups cleared on Map Editor transition")
 
@@ -836,7 +1085,7 @@ ModLoader.on("game_ui_ready", function(ui, world, app)
     started = true
     step_idx = 0
     wait_until_tick = tick_counter + 15
-    record("INFO", "game_ui_ready received; starting Round 4 6-Mod Stress & Integration E2E")
+    record("INFO", "game_ui_ready received; starting Round 6 Native Integration & 6-Mod Stress E2E")
   elseif reload_done then
     record("INFO", "game_ui_ready received after post-stress LoadGameFile reload")
   end

@@ -234,6 +234,14 @@ function UIDirectorDashboard:buildPolicyItems(hosp)
     "Urgent Machine Repair (under 30%)",
     "Handymen fix smoking or worn machines before watering plants or sweeping")
 
+  items[#items + 1] = makePolicyRow(pol, "auto_replace_machines",
+    string.format("Auto-Replace Machines (under 20%%) - %d done", rt.auto_replaced_count or 0),
+    "Automatically replace idle worn machines under 20% health (or under 3 uses) when funds allow")
+
+  items[#items + 1] = makePolicyRow(pol, "auto_send_uncurable",
+    string.format("Auto-Send Uncurable - %d sent home", rt.auto_sent_uncurable or 0),
+    "Automatically send home diagnosed patients whose cure room is unbuilt and unresearched")
+
   items[#items + 1] = makePolicyRow(pol, "parcel_zoning_enabled",
     "Smart Handyman Parcel Zoning",
     "Zoned handymen stay in assigned plots (rescue unassigned smoking machines if idle)")

@@ -4,6 +4,9 @@
 local Rivals = ModLoader.requireModFile("rival_market", "rivals.lua")
 local Contracts = ModLoader.requireModFile("rival_market", "contracts.lua")
 local UIRivalMarket = ModLoader.requireModFile("rival_market", "ui_market.lua")
+local Docks = ModLoader.requireModFile("rival_market", "ui_docks.lua")
+local UIRivalProgressCard = Docks.UIRivalProgressCard
+local UIRivalResearchCard = Docks.UIRivalResearchCard
 
 local MOD_ID = "rival_market"
 local hooks_installed = false
@@ -27,6 +30,17 @@ local function refreshOpenMarket()
   local win = ui:getWindow(UIRivalMarket)
   if win and not win.closed then
     win:refresh()
+  end
+  local prog_card = ui:getWindow(UIRivalProgressCard)
+  if prog_card and not prog_card.closed then
+    prog_card:syncWithHost(prog_card.host_win, ui)
+  end
+  local rsch_card = ui:getWindow(UIRivalResearchCard)
+  if rsch_card and not rsch_card.closed then
+    rsch_card:syncWithHost(rsch_card.host_win, ui)
+  end
+  if ModLoader and type(ModLoader.refreshHudBar) == "function" then
+    ModLoader.refreshHudBar()
   end
 end
 
@@ -96,6 +110,65 @@ local function installHooks()
 
   local WorldCls = rawget(_G, "World")
   local HospitalCls = rawget(_G, "Hospital")
+  local UIProgressReportCls = rawget(_G, "UIProgressReport")
+
+  -- Unlock vanilla UIProgressReport competitor hospital buttons (2..4) for live inspection (#967)
+  if UIProgressReportCls and type(UIProgressReportCls.UIProgressReport) == "function" then
+    ModLoader.wrapMethod(UIProgressReportCls, "UIProgressReport", function(orig, self, ui, ...)
+      local r1, r2 = orig(self, ui, ...)
+      if self.closed or not ui or ModLoader.isMapEditor(ui) then
+        return r1, r2
+      end
+      local world = ui.app and ui.app.world
+      if not world or type(world.hospitals) ~= "table" then
+        return r1, r2
+      end
+      Rivals.syncToAIHospitals(world)
+      local st = Rivals.getState(world)
+      local max_h = math.min(#world.hospitals, 4)
+
+      -- Enable all competitor hospital buttons created at (x=265, y=71+(num-1)*25, w=147, h=20)
+      -- Note: CorsixTH Button stores (x, y, r, b) where r = x + w and b = y + h!
+      if type(self.buttons) == "table" then
+        for _, btn in ipairs(self.buttons) do
+          local bx = btn and btn.x
+          local by = btn and btn.y
+          local bw = btn and (btn.w or (btn.r and bx and (btn.r - bx)))
+          local bh = btn and (btn.h or (btn.b and by and (btn.b - by)))
+          if bx == 265 and bw == 147 and bh == 20 and type(by) == "number" then
+            local num = math.floor((by - 71) / 25 + 0.5) + 1
+            if num >= 1 and num <= max_h and world.hospitals[num] then
+              btn:enable(true)
+              if num == 1 then
+                btn:setTooltip("Inspect your hospital goals and statistics")
+              else
+                local ai = world.hospitals[num]
+                local rv = nil
+                for _, r in ipairs(st.rivals) do
+                  if r.ai_hosp_index == num then rv = r; break end
+                end
+                rv = rv or st.rivals[num - 1]
+                local rname = (rv and rv.name) or Rivals.safeFontText(Rivals.unwrapStr(ai.name, "Rival"))
+                local arch = (rv and rv.archetype_label) or "Regional Rival"
+                btn:setTooltip(Rivals.safeFontText("Inspect " .. rname .. " (" .. arch .. ")"))
+              end
+            end
+          end
+        end
+      end
+
+      -- Clean up vanilla "(not yet implemented)" text on the population chart tooltip
+      if type(self.tooltip_regions) == "table" then
+        for _, region in ipairs(self.tooltip_regions) do
+          if region and region.x == 433 and region.y == 64 then
+            region.text = "Regional patient share percentage for the selected hospital"
+          end
+        end
+      end
+
+      return r1, r2
+    end, MOD_ID)
+  end
 
   if WorldCls and type(WorldCls.updateSpawnDates) == "function" then
     ModLoader.wrapMethod(WorldCls, "updateSpawnDates", function(orig, self, ...)
@@ -222,11 +295,104 @@ ModLoader.addMenuAction("Rival Market (Ctrl+Shift+M)", function(ui)
   toggleMarketWindow(ui)
 end, { mod_id = MOD_ID })
 
+-- Round 6: Native Base-Game Dialog Docking (UIProgressReport & UIResearch)
+if type(ModLoader.attachDockCard) == "function" then
+  ModLoader.attachDockCard(MOD_ID, {
+    host_class = "UIProgressReport",
+    side = "right",
+    gap = 8,
+    min_screen_width = 840,
+    create_card = function(host_win, ui)
+      if not isGameplayUI(ui) then return nil end
+      return UIRivalProgressCard(ui, host_win)
+    end,
+    sync_card = function(card, host_win, ui)
+      if card and not card.closed and card.syncWithHost then
+        card:syncWithHost(host_win, ui)
+      end
+    end,
+  })
+
+  ModLoader.attachDockCard(MOD_ID, {
+    host_class = "UIResearch",
+    side = "right",
+    gap = 8,
+    min_screen_width = 840,
+    create_card = function(host_win, ui)
+      if not isGameplayUI(ui) then return nil end
+      return UIRivalResearchCard(ui, host_win)
+    end,
+    sync_card = function(card, host_win, ui)
+      if card and not card.closed and card.syncWithHost then
+        card:syncWithHost(host_win, ui)
+      end
+    end,
+  })
+end
+
+-- Round 6: Unified Top-Left HUD Quick-Bar Pill ("Market", order = 40)
+if type(ModLoader.registerHudPill) == "function" then
+  ModLoader.registerHudPill(MOD_ID, {
+    id = "market",
+    label = "Market",
+    order = 40,
+    get_text = function(ui, world)
+      if not world then return "Market" end
+      local st = Rivals.getState(world)
+      local hosp = (ui and ui.hospital) or (world.getLocalPlayerHospital and world:getLocalPlayerHospital())
+      if st.poach_bid and Rivals.validatePoachingBid(hosp, world) then
+        return "! Poach Bid"
+      end
+      local total = #st.active_contracts + #st.offers
+      if total > 0 then
+        return string.format("Market (%d)", total)
+      end
+      return "Market"
+    end,
+    get_alert = function(ui, world)
+      if not world then return false end
+      local st = Rivals.getState(world)
+      local hosp = (ui and ui.hospital) or (world.getLocalPlayerHospital and world:getLocalPlayerHospital())
+      if st.poach_bid and Rivals.validatePoachingBid(hosp, world) then
+        return "danger"
+      end
+      if #st.active_contracts > 0 then
+        return "active"
+      end
+      return false
+    end,
+    tooltip = function(ui, world)
+      if not world then
+        return "Open Rival Hospitals & Medical Market (Ctrl+Shift+M)"
+      end
+      local st = Rivals.getState(world)
+      local hosp = (ui and ui.hospital) or (world.getLocalPlayerHospital and world:getLocalPlayerHospital())
+      if st.poach_bid and Rivals.validatePoachingBid(hosp, world) then
+        return Rivals.safeFontText(string.format(
+          "POACHING ALERT: %s is bidding for Consultant %s! Click to respond.",
+          st.poach_bid.rival_name, st.poach_bid.staff_name
+        ))
+      end
+      local rank, total_h = Rivals.getPlayerRank(world)
+      local roy = Rivals.getTotalMonthlyRoyalties()
+      return Rivals.safeFontText(string.format(
+        "Rival Market (Ctrl+Shift+M): Rank %d of %d - Royalties +%s per mo - %d active, %d offers",
+        rank, total_h, Rivals.formatCash(roy), #st.active_contracts, #st.offers
+      ))
+    end,
+    on_click = function(ui)
+      toggleMarketWindow(ui)
+    end,
+  })
+end
+
 ModLoader.log(MOD_ID, "Rival Hospitals & Medical Market initialized (Ctrl+Shift+M).")
 
 return {
   Rivals = Rivals,
   Contracts = Contracts,
   UIRivalMarket = UIRivalMarket,
+  UIRivalProgressCard = UIRivalProgressCard,
+  UIRivalResearchCard = UIRivalResearchCard,
   toggle = toggleMarketWindow,
 }

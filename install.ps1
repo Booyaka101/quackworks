@@ -66,7 +66,7 @@ function Remove-BootstrapBlock {
   return [regex]::Replace($Text, $pattern, "`r`n")
 }
 
-$LoaderFiles = @("mod_loader.lua", "mod_manager_dialog.lua")
+$LoaderFiles = @("mod_loader.lua", "mod_manager_dialog.lua", "hud_quickbar.lua")
 
 function Show-InstallStatus {
   Write-Host "=== CorsixTH+ Status ===" -ForegroundColor Cyan

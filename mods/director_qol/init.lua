@@ -7,7 +7,9 @@ local handyman_ai = ModLoader.requireModFile("director_qol", "handyman_ai.lua")
 local policies = ModLoader.requireModFile("director_qol", "policies.lua")
 local triage = ModLoader.requireModFile("director_qol", "triage.lua")
 local alerts_audio = ModLoader.requireModFile("director_qol", "alerts_audio.lua")
+local analytics = ModLoader.requireModFile("director_qol", "analytics.lua")
 local UIDirectorDashboard = ModLoader.requireModFile("director_qol", "dashboard_dialog.lua")
+local dock_cards = ModLoader.requireModFile("director_qol", "dock_cards.lua")
 
 -- Load persisted settings immediately
 state.load()
@@ -18,18 +20,80 @@ handyman_ai.installHooks()
 policies.installHooks()
 alerts_audio.installHooks()
 
--- Toggle the Hospital Director Dashboard (F8 or Mods menu)
-local function toggleDashboard(ui)
+-- Open or toggle the Hospital Director Dashboard (F8, Mods menu, Quick-Bar, or Policy card)
+local function openDashboard(ui, initial_tab)
   if not ui or (ModLoader.isMapEditor and ModLoader.isMapEditor(ui)) or ui.map_editor or not ui.hospital then
     return false
   end
   local existing = ui:getWindow(UIDirectorDashboard)
   if existing then
+    if initial_tab and existing.active_tab ~= initial_tab and existing.selectTab then
+      existing:selectTab(initial_tab)
+      return true
+    end
     existing:close()
     return true
   end
-  ModLoader.openWindow(ui, UIDirectorDashboard(ui))
+  ModLoader.openWindow(ui, UIDirectorDashboard(ui, initial_tab))
   return true
+end
+
+local function toggleDashboard(ui)
+  return openDashboard(ui, nil)
+end
+
+-- Install native base-game docked cards (UIPatient, UIMachine, UIPolicy)
+dock_cards.install(openDashboard)
+
+-- Count unbuilt cure/diagnosis rooms with active patients currently waiting (#3132 HUD alert)
+local function countActiveUnbuiltRooms(hosp)
+  if not hosp then
+    return 0
+  end
+  local unbuilt = analytics.getUnbuiltCureRooms(hosp)
+  local waiting_rooms = 0
+  for _, item in ipairs(unbuilt) do
+    if (item.patient_count or 0) > 0 and item.missing_rooms and #item.missing_rooms > 0 then
+      waiting_rooms = waiting_rooms + 1
+    end
+  end
+  return waiting_rooms
+end
+
+if ModLoader and ModLoader.registerHudPill then
+  ModLoader.registerHudPill(state.MOD_ID, {
+    id = "director",
+    label = "Director",
+    order = 20,
+    get_text = function(ui, world)
+      local hosp = (ui and ui.hospital) or (world and world.getLocalPlayerHospital and world:getLocalPlayerHospital())
+      local n = countActiveUnbuiltRooms(hosp)
+      if n > 0 then
+        return string.format("! %d Unbuilt", n)
+      end
+      return "Director"
+    end,
+    get_alert = function(ui, world)
+      local hosp = (ui and ui.hospital) or (world and world.getLocalPlayerHospital and world:getLocalPlayerHospital())
+      local n = countActiveUnbuiltRooms(hosp)
+      if n > 0 then
+        return "danger"
+      end
+      return false
+    end,
+    tooltip = function(ui, world)
+      local hosp = (ui and ui.hospital) or (world and world.getLocalPlayerHospital and world:getLocalPlayerHospital())
+      local n = countActiveUnbuiltRooms(hosp)
+      if n > 0 then
+        return string.format("Alert: %s with patients waiting - Click to open Unbuilt Cures (F8)",
+          state.plural(n, "unbuilt room"))
+      end
+      return "Open Hospital Director Dashboard (F8)"
+    end,
+    on_click = function(ui)
+      openDashboard(ui, "unbuilt")
+    end,
+  })
 end
 
 ModLoader.registerHotkey("f8", nil, "Hospital Director Dashboard", function(ui)
@@ -78,16 +142,18 @@ end, state.MOD_ID)
 ModLoader.on("world_exited", function()
   state.resetRuntime()
   triage.reset()
+  policies.reset()
   alerts_audio.resetWorldState()
 end, state.MOD_ID)
 
--- Periodic world_tick checks: Traffic/Triage (~60 ticks), Auto-Pause tick clock, Auto-Training (~120 ticks)
+-- Periodic world_tick checks: Traffic/Triage (~60 ticks), Auto-Replace/Uncurable (~45 ticks), Auto-Training (~120 ticks)
 ModLoader.on("world_tick", function(world)
   if not world then
     return
   end
   alerts_audio.onWorldTick()
   triage.onWorldTick(world)
+  policies.onWorldTick(world)
 
   if not state.data.policies.auto_training then
     return
