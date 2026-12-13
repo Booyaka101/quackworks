@@ -6,6 +6,7 @@ local state = ModLoader.requireModFile("director_qol", "state.lua")
 local analytics = ModLoader.requireModFile("director_qol", "analytics.lua")
 local handyman_ai = ModLoader.requireModFile("director_qol", "handyman_ai.lua")
 local policies = ModLoader.requireModFile("director_qol", "policies.lua")
+local alerts_audio = ModLoader.requireModFile("director_qol", "alerts_audio.lua")
 local unwrapStr = state.unwrapStr
 local plural = state.plural
 
@@ -34,7 +35,7 @@ local TABS = {
   { id = "alerts", label = "Bottlenecks", tooltip = "Queues, unstaffed rooms, worn machines (under 40%), low-health patients" },
   { id = "vip", label = "VIP Audit", tooltip = "Live checklist of CorsixTH VIP rating criteria & last visit summary (#2657)" },
   { id = "handymen", label = "Handymen", tooltip = "Assign handymen to owned hospital plots & inspect tasks" },
-  { id = "policies", label = "Policies", tooltip = "Configure Auto-Training, Auto-Grant Raises (#2649), and Handyman AI" },
+  { id = "policies", label = "Policies", tooltip = "Configure Traffic, Triage, Auto-Pause, Audio QoL, Training & Raises" },
 }
 
 class "UIDirectorDashboard" (UIResizable)
@@ -83,14 +84,15 @@ function UIDirectorDashboard:UIDirectorDashboard(ui, initial_tab)
   self.summary_panel = self:addBevelPanel(10, 64, 560, 22, col_panel):setAutoClip(true)
   self.summary_panel.lowered = true
 
-  -- List View (used by unbuilt, alerts, vip, handymen): y = 92 .. 350
+  -- Unified Scrollable List View (used by ALL 5 tabs): y = 92 .. 350
   self.list_rows = {}
   for i = 1, VISIBLE_ROWS do
     local ry = 92 + (i - 1) * ROW_STEP
     local base_col = (i % 2 == 1) and col_row or col_row_alt
 
     local badge_panel = self:addBevelPanel(10, ry, 64, ROW_HEIGHT, col_neutral):setAutoClip(true)
-    badge_panel.lowered = true
+    local badge_btn = badge_panel:makeButton(0, 0, 64, ROW_HEIGHT, nil, self.onRowBadgeClick)
+    badge_btn.row_index = i
 
     local main_panel = self:addBevelPanel(78, ry, 362, ROW_HEIGHT, base_col):setAutoClip(true)
     local main_btn = main_panel:makeButton(0, 0, 362, ROW_HEIGHT, nil, self.onRowMainClick)
@@ -102,6 +104,7 @@ function UIDirectorDashboard:UIDirectorDashboard(ui, initial_tab)
 
     self.list_rows[i] = {
       badge_panel = badge_panel,
+      badge_btn = badge_btn,
       main_panel = main_panel,
       main_btn = main_btn,
       action_panel = action_panel,
@@ -113,10 +116,6 @@ function UIDirectorDashboard:UIDirectorDashboard(ui, initial_tab)
   self.scrollbar_base = self:addColourPanel(550, 92, 20, ROW_STEP * VISIBLE_ROWS - 2,
     col_shadow.red, col_shadow.green, col_shadow.blue)
   self.scrollbar = self.scrollbar_base:makeScrollbar(col_bg, UIDirectorDashboard.onStaticScroll, 1, 1, VISIBLE_ROWS, 1)
-
-  -- Policies View (used by policies tab): y = 92 .. 354
-  self.policy_widgets = {}
-  self:buildPoliciesView()
 
   -- Footer Hint / Last VIP Strip (y = 360, h = 22)
   self.footer_panel = self:addBevelPanel(10, 360, 560, 22, col_panel):setAutoClip(true)
@@ -132,156 +131,6 @@ function UIDirectorDashboard:UIDirectorDashboard(ui, initial_tab)
 
   self:setDefaultPosition(0.5, 0.5)
   self:selectTab(self.active_tab)
-end
-
--- Helper to register a policy widget (panel + optional button) for clean show/hide toggling
-function UIDirectorDashboard:trackPolicyWidget(panel, btn)
-  self.policy_widgets[#self.policy_widgets + 1] = { panel = panel, btn = btn }
-  return panel, btn
-end
-
-function UIDirectorDashboard:buildPoliciesView()
-  -- Card 1: Auto-Training (y = 94, h = 48)
-  local p1 = self:addBevelPanel(10, 94, 560, 48, col_row)
-  p1.lowered = true
-  self:trackPolicyWidget(p1)
-
-  local l1a = self:addBevelPanel(16, 98, 336, 18, col_row):setLabel("Auto-Training (Assign Idle Consultant & Trainees)", nil, "left"):setAutoClip(true)
-  l1a.lowered = true
-  self:trackPolicyWidget(l1a)
-
-  self.pol_train_info = self:addBevelPanel(16, 118, 336, 18, col_panel):setLabel("", nil, "left"):setAutoClip(true)
-  self.pol_train_info.lowered = true
-  self:trackPolicyWidget(self.pol_train_info)
-
-  local t1p = self:addBevelPanel(358, 102, 98, 30, col_ok):setLabel("OFF")
-  local t1b = t1p:makeButton(0, 0, 98, 30, nil, self.onPolicyToggle)
-    :setTooltip("Periodically assign idle Consultants & trainees to built Training Rooms")
-  t1b.policy_key = "auto_training"
-  self.pol_train_panel = t1p
-  self:trackPolicyWidget(t1p, t1b)
-
-  local a1p = self:addBevelPanel(462, 102, 102, 30, col_btn):setLabel("Assign Now")
-  local a1b = a1p:makeButton(0, 0, 102, 30, nil, self.onAutoTrainNow)
-    :setTooltip("Immediately check Training Rooms and dispatch idle Consultant and trainees")
-  self:trackPolicyWidget(a1p, a1b)
-
-  -- Card 2: Auto-Grant Wage Raises #2649 (y = 148, h = 48)
-  local p2 = self:addBevelPanel(10, 148, 560, 48, col_row_alt)
-  p2.lowered = true
-  self:trackPolicyWidget(p2)
-
-  local l2a = self:addBevelPanel(16, 152, 336, 18, col_row_alt):setLabel("Auto-Grant Wage Raises (#2649)", nil, "left"):setAutoClip(true)
-  l2a.lowered = true
-  self:trackPolicyWidget(l2a)
-
-  self.pol_raise_info = self:addBevelPanel(16, 172, 336, 18, col_panel):setLabel("", nil, "left"):setAutoClip(true)
-  self.pol_raise_info.lowered = true
-  self:trackPolicyWidget(self.pol_raise_info)
-
-  local t2p = self:addBevelPanel(358, 156, 98, 30, col_ok):setLabel("OFF")
-  local t2b = t2p:makeButton(0, 0, 98, 30, nil, self.onPolicyToggle)
-    :setTooltip("Auto-grants pay raises within cap when hospital balance is over $1000")
-  t2b.policy_key = "auto_raise"
-  self.pol_raise_panel = t2p
-  self:trackPolicyWidget(t2p, t2b)
-
-  local c2p = self:addBevelPanel(462, 156, 102, 30, col_btn):setLabel("Cap: +15%")
-  local c2b = c2p:makeButton(0, 0, 102, 30, nil, self.onCycleRaiseCap)
-    :setTooltip("Click to cycle maximum % raise auto-granted (larger requests still prompt)")
-  self.pol_raise_cap_panel = c2p
-  self:trackPolicyWidget(c2p, c2b)
-
-  -- Card 3: Urgent Machine Repair Priority (y = 202, h = 46)
-  local p3 = self:addBevelPanel(10, 202, 560, 46, col_row)
-  p3.lowered = true
-  self:trackPolicyWidget(p3)
-
-  local l3a = self:addBevelPanel(16, 206, 440, 18, col_row):setLabel("Urgent Machine Repair Priority (under 30% Strength)", nil, "left"):setAutoClip(true)
-  l3a.lowered = true
-  self:trackPolicyWidget(l3a)
-
-  local l3b = self:addBevelPanel(16, 226, 440, 16, col_panel):setLabel("Handymen fix smoking or worn machines before watering plants or sweeping.", nil, "left"):setAutoClip(true)
-  l3b.lowered = true
-  self:trackPolicyWidget(l3b)
-
-  local t3p = self:addBevelPanel(462, 210, 102, 30, col_ok):setLabel("ON")
-  local t3b = t3p:makeButton(0, 0, 102, 30, nil, self.onPolicyToggle)
-    :setTooltip("Prioritize urgent machine repairs ahead of watering plants")
-  t3b.policy_key = "urgent_repair_priority"
-  self.pol_repair_panel = t3p
-  self:trackPolicyWidget(t3p, t3b)
-
-  -- Card 4: Smart Handyman Parcel Zoning (y = 254, h = 46)
-  local p4 = self:addBevelPanel(10, 254, 560, 46, col_row_alt)
-  p4.lowered = true
-  self:trackPolicyWidget(p4)
-
-  local l4a = self:addBevelPanel(16, 258, 440, 18, col_row_alt):setLabel("Smart Handyman Parcel Zoning", nil, "left"):setAutoClip(true)
-  l4a.lowered = true
-  self:trackPolicyWidget(l4a)
-
-  local l4b = self:addBevelPanel(16, 278, 440, 16, col_panel):setLabel("Zoned handymen stay in their assigned plot (rescue unassigned smoking machines if idle).", nil, "left"):setAutoClip(true)
-  l4b.lowered = true
-  self:trackPolicyWidget(l4b)
-
-  local t4p = self:addBevelPanel(462, 262, 102, 30, col_ok):setLabel("ON")
-  local t4b = t4p:makeButton(0, 0, 102, 30, nil, self.onPolicyToggle)
-    :setTooltip("Enable smart parcel zoning behavior (assign zones in the Handymen tab)")
-  t4b.policy_key = "parcel_zoning_enabled"
-  self.pol_zone_panel = t4p
-  self:trackPolicyWidget(t4p, t4b)
-
-  -- Card 5: Drug Casebook Bulk Bar #2316 (y = 306, h = 46)
-  local p5 = self:addBevelPanel(10, 306, 560, 46, col_row)
-  p5.lowered = true
-  self:trackPolicyWidget(p5)
-
-  local l5a = self:addBevelPanel(16, 310, 336, 18, col_row):setLabel("Drug Casebook Bulk Price Controls (#2316)", nil, "left"):setAutoClip(true)
-  l5a.lowered = true
-  self:trackPolicyWidget(l5a)
-
-  local l5b = self:addBevelPanel(16, 330, 336, 16, col_panel):setLabel("Show docked -10%, 100%, +10%, Fair Max bar in Drug Casebook.", nil, "left"):setAutoClip(true)
-  l5b.lowered = true
-  self:trackPolicyWidget(l5b)
-
-  local t5p = self:addBevelPanel(358, 314, 98, 30, col_ok):setLabel("ON")
-  local t5b = t5p:makeButton(0, 0, 98, 30, nil, self.onPolicyToggle)
-    :setTooltip("Toggle the bulk pricing companion toolbar in the Drug Casebook")
-  t5b.policy_key = "casebook_bulk_bar"
-  self.pol_casebook_panel = t5p
-  self:trackPolicyWidget(t5p, t5b)
-
-  local o5p = self:addBevelPanel(462, 314, 102, 30, col_btn):setLabel("Open Casebook")
-  local o5b = o5p:makeButton(0, 0, 102, 30, nil, self.onOpenCasebook)
-    :setTooltip("Open Drug Casebook now to adjust all disease prices")
-  self:trackPolicyWidget(o5p, o5b)
-end
-
-function UIDirectorDashboard:setViewMode(is_policies)
-  -- Show/hide list rows & scrollbar
-  for i = 1, VISIBLE_ROWS do
-    local row = self.list_rows[i]
-    row.badge_panel:setVisible(not is_policies)
-    row.main_panel:setVisible(not is_policies)
-    row.action_panel:setVisible(not is_policies)
-    if is_policies then
-      row.main_btn:enable(false)
-      row.action_btn:enable(false)
-    end
-  end
-  self.scrollbar_base:setVisible(not is_policies)
-  self.scrollbar.slider:setVisible(not is_policies)
-  self.scrollbar.visible = not is_policies
-  self.scrollbar.enabled = not is_policies
-
-  -- Show/hide policy cards
-  for _, w in ipairs(self.policy_widgets) do
-    w.panel:setVisible(is_policies)
-    if w.btn then
-      w.btn:enable(is_policies)
-    end
-  end
 end
 
 function UIDirectorDashboard:selectTab(tab_id)
@@ -318,7 +167,7 @@ function UIDirectorDashboard.onStaticScroll()
 end
 
 function UIDirectorDashboard:onMouseWheel(x, y)
-  if self.active_tab ~= "policies" and self:hitTest(self.cursor_x, self.cursor_y) then
+  if self:hitTest(self.cursor_x, self.cursor_y) then
     local sb = self.scrollbar
     local max_top = math.max(1, sb.max_value - sb.page_size + 1)
     local new_val = sb.value + (y > 0 and -1 or 1)
@@ -327,10 +176,102 @@ function UIDirectorDashboard:onMouseWheel(x, y)
     if new_val ~= sb.value then
       sb:setRange(1, sb.max_value, sb.page_size, new_val)
       self:renderListRows()
-      return true
     end
+    return true
   end
   return UIResizable.onMouseWheel(self, x, y)
+end
+
+local function makePolicyRow(pol, key, label, tooltip, action_kind, action_label, action_tooltip)
+  local enabled = not not pol[key]
+  return {
+    badge = enabled and "ON" or "OFF",
+    badge_col = enabled and col_ok or col_neutral,
+    clickable_badge = true,
+    text = label,
+    action_label = action_label or (enabled and "Disable" or "Enable"),
+    action_col = action_label and col_btn or (enabled and col_ok or col_neutral),
+    clickable_main = true,
+    clickable_action = true,
+    policy_key = key,
+    action_kind = action_kind or "toggle",
+    tooltip = tooltip,
+    action_tooltip = action_tooltip or tooltip,
+  }
+end
+
+function UIDirectorDashboard:buildPolicyItems(hosp)
+  local pol = state.data.policies
+  local rt = state.runtime
+  local items = {}
+
+  items[#items + 1] = makePolicyRow(pol, "auto_queue_rebalance",
+    string.format("Auto Queue Rebalance - %d moved", rt.rebalanced_count or 0),
+    "Reroute back-of-queue patients to shorter staffed rooms of the same type")
+
+  items[#items + 1] = makePolicyRow(pol, "emergency_triage",
+    string.format("Emergency Triage Priority - %d rescued", rt.triaged_count or 0),
+    "Promote critical (under 25% HP) and emergency patients to the front of queues")
+
+  items[#items + 1] = makePolicyRow(pol, "auto_training",
+    "Auto-Training - " .. policies.getTrainingSummary(hosp),
+    "Periodically dispatch idle Consultants and trainees to built Training Rooms",
+    "auto_train_now", "Assign Now",
+    "Immediately check Training Rooms and dispatch idle Consultant and trainees")
+
+  local raise_suffix = string.format("%d granted", rt.auto_raise_count or 0)
+  if rt.auto_raise_last then
+    raise_suffix = raise_suffix .. " (" .. rt.auto_raise_last .. ")"
+  end
+  items[#items + 1] = makePolicyRow(pol, "auto_raise",
+    "Auto-Grant Raises (#2649) - " .. raise_suffix,
+    "Auto-grants pay raises within cap when hospital balance is over $1000",
+    "cycle_raise_cap", policies.getRaiseCapLabel(),
+    "Click to cycle maximum % raise auto-granted (larger requests still prompt)")
+
+  items[#items + 1] = makePolicyRow(pol, "urgent_repair_priority",
+    "Urgent Machine Repair (under 30% Strength)",
+    "Handymen fix smoking or worn machines before watering plants or sweeping")
+
+  items[#items + 1] = makePolicyRow(pol, "parcel_zoning_enabled",
+    "Smart Handyman Parcel Zoning",
+    "Zoned handymen stay in assigned plots (rescue unassigned smoking machines if idle)")
+
+  items[#items + 1] = makePolicyRow(pol, "casebook_bulk_bar",
+    "Drug Casebook Bulk Bar (#2316)",
+    "Show docked -10%, 100%, +10%, Fair Max bar in Drug Casebook",
+    "open_casebook", "Casebook",
+    "Open Drug Casebook now to adjust all disease prices")
+
+  items[#items + 1] = makePolicyRow(pol, "autopause_emergency",
+    "Auto-Pause Alert: Emergency Arrival",
+    "Automatically pause the game once when a new emergency arrives")
+
+  items[#items + 1] = makePolicyRow(pol, "autopause_epidemic",
+    "Auto-Pause Alert: Epidemic Outbreak",
+    "Automatically pause the game once when an epidemic breaks out")
+
+  items[#items + 1] = makePolicyRow(pol, "autopause_vip",
+    "Auto-Pause Alert: VIP Arrival",
+    "Automatically pause the game once when a VIP visitor arrives")
+
+  items[#items + 1] = makePolicyRow(pol, "autopause_smoking_machine",
+    "Auto-Pause Alert: Machine Smoking",
+    "Automatically pause once when a machine drops under 4 uses and starts smoking")
+
+  items[#items + 1] = makePolicyRow(pol, "pause_music_on_pause",
+    "Pause Music on Game Pause (#3140)",
+    "Automatically pause and resume background music when the game pauses")
+
+  items[#items + 1] = makePolicyRow(pol, "focus_loss_mute",
+    "Auto-Mute on Focus Loss (#2370)",
+    "Mute game audio when alt-tabbed out and restore exact prior state on return")
+
+  items[#items + 1] = makePolicyRow(pol, "focus_loss_pause",
+    "Auto-Pause on Focus Loss (#2370)",
+    "Pause the game when alt-tabbed out and restore prior speed on return")
+
+  return items
 end
 
 function UIDirectorDashboard:refreshData()
@@ -347,13 +288,6 @@ function UIDirectorDashboard:refreshData()
   self.status_panel:setLabel(string.format("Balance: $%d - Rep: %d - Staff: %d - Patients: %d", bal, rep, staff_n, pat_n))
 
   local tab = self.active_tab
-  if tab == "policies" then
-    self:setViewMode(true)
-    self:renderPoliciesTab()
-    return
-  end
-
-  self:setViewMode(false)
   self.items = {}
 
   if tab == "unbuilt" then
@@ -541,10 +475,26 @@ function UIDirectorDashboard:refreshData()
       plural(#handymen, "Handyman", "Handymen"), #plot_list > 0 and table.concat(plot_list, ", ") or "1", urgent_str))
     self.summary_panel:setColour(col_panel)
     self.footer_panel:setLabel("Click Plot button to cycle zone, or click name to jump camera.")
+
+  elseif tab == "policies" then
+    self.items = self:buildPolicyItems(hosp)
+    local active_n = 0
+    for _, item in ipairs(self.items) do
+      if item.policy_key and state.data.policies[item.policy_key] then
+        active_n = active_n + 1
+      end
+    end
+    local rt = state.runtime
+    self.summary_panel:setLabel(string.format("Policies: %d of %d active - Rebalanced %d, Triaged %d, Auto-Paused %d",
+      active_n, #self.items, rt.rebalanced_count or 0, rt.triaged_count or 0, rt.autopause_count or 0))
+    self.summary_panel:setColour(col_panel)
+    self.footer_panel:setLabel("Click any row to toggle. Scroll for Auto-Pause and Audio QoL.")
   end
 
   local max_val = math.max(1, #self.items)
-  self.scrollbar:setRange(1, max_val, VISIBLE_ROWS, math.min(self.scrollbar.value or 1, max_val))
+  local max_top = math.max(1, max_val - VISIBLE_ROWS + 1)
+  local cur_val = math.min(self.scrollbar.value or 1, max_top)
+  self.scrollbar:setRange(1, max_val, VISIBLE_ROWS, cur_val)
   self:renderListRows()
 end
 
@@ -558,8 +508,22 @@ function UIDirectorDashboard:renderListRows()
       row.main_panel:setVisible(true)
       row.action_panel:setVisible(true)
 
+      row.badge_btn:enable(true)
       row.badge_panel:setLabel(item.badge or "")
       row.badge_panel:setColour(item.badge_col or col_neutral)
+      if item.clickable_badge then
+        row.badge_panel.lowered = false
+        if item.tooltip then
+          row.badge_btn:setTooltip(item.tooltip)
+        else
+          row.badge_btn.tooltip = nil
+        end
+      else
+        row.badge_btn:enable(false)
+        row.badge_panel.lowered = true
+        row.badge_panel:setColour(item.badge_col or col_neutral)
+        row.badge_btn.tooltip = nil
+      end
 
       row.main_btn:enable(true)
       row.main_panel:setLabel(item.text or "", nil, "left")
@@ -590,44 +554,23 @@ function UIDirectorDashboard:renderListRows()
       row.badge_panel:setVisible(false)
       row.main_panel:setVisible(false)
       row.action_panel:setVisible(false)
+      row.badge_btn:enable(false)
       row.main_btn:enable(false)
       row.action_btn:enable(false)
     end
   end
 end
 
-local function styleToggle(panel, enabled)
-  panel:setLabel(enabled and "ON" or "OFF")
-  panel:setColour(enabled and col_ok or col_neutral)
-end
-
-function UIDirectorDashboard:renderPoliciesTab()
-  local pol = state.data.policies
-  styleToggle(self.pol_train_panel, pol.auto_training)
-  styleToggle(self.pol_raise_panel, pol.auto_raise)
-  styleToggle(self.pol_repair_panel, pol.urgent_repair_priority)
-  styleToggle(self.pol_zone_panel, pol.parcel_zoning_enabled)
-  styleToggle(self.pol_casebook_panel, pol.casebook_bulk_bar)
-
-  self.pol_train_info:setLabel(policies.getTrainingSummary(self.hospital), nil, "left")
-  self.pol_raise_cap_panel:setLabel(policies.getRaiseCapLabel())
-
-  local raise_txt = string.format("Auto-granted this session: %d", state.runtime.auto_raise_count or 0)
-  if state.runtime.auto_raise_last then
-    raise_txt = raise_txt .. " (Last: " .. state.runtime.auto_raise_last .. ")"
+function UIDirectorDashboard:togglePolicyKey(key)
+  if not key then
+    return
   end
-  self.pol_raise_info:setLabel(raise_txt, nil, "left")
-
-  local active_n = 0
-  if pol.auto_training then active_n = active_n + 1 end
-  if pol.auto_raise then active_n = active_n + 1 end
-  if pol.urgent_repair_priority then active_n = active_n + 1 end
-  if pol.parcel_zoning_enabled then active_n = active_n + 1 end
-  if pol.casebook_bulk_bar then active_n = active_n + 1 end
-
-  self.summary_panel:setLabel(string.format("Director Policies: %d of 5 enabled (saved automatically)", active_n))
-  self.summary_panel:setColour(col_panel)
-  self.footer_panel:setLabel("Settings auto-save via ModLoader without modifying vanilla saves.")
+  state.data.policies[key] = not state.data.policies[key]
+  state.save()
+  if key == "pause_music_on_pause" and self.hospital and self.hospital.world then
+    alerts_audio.syncMusicWithPause(self.hospital.world)
+  end
+  self:refreshData()
 end
 
 function UIDirectorDashboard:scrollToTarget(item)
@@ -679,6 +622,20 @@ function UIDirectorDashboard:scrollToTarget(item)
   return false
 end
 
+function UIDirectorDashboard:onRowBadgeClick(_, btn)
+  if not btn or not btn.row_index then
+    return
+  end
+  local idx = btn.row_index + (self.scrollbar.value or 1) - 1
+  local item = self.items[idx]
+  if not item then
+    return
+  end
+  if self.active_tab == "policies" and item.policy_key then
+    self:togglePolicyKey(item.policy_key)
+  end
+end
+
 function UIDirectorDashboard:onRowMainClick(_, btn)
   if not btn or not btn.row_index then
     return
@@ -688,7 +645,9 @@ function UIDirectorDashboard:onRowMainClick(_, btn)
   if not item then
     return
   end
-  if item.clickable_main then
+  if self.active_tab == "policies" and item.policy_key then
+    self:togglePolicyKey(item.policy_key)
+  elseif item.clickable_main then
     self:scrollToTarget(item)
   end
 end
@@ -713,27 +672,23 @@ function UIDirectorDashboard:onRowActionClick(_, btn)
     self:refreshData()
   elseif self.active_tab == "alerts" then
     self:scrollToTarget(item)
+  elseif self.active_tab == "policies" then
+    if item.action_kind == "auto_train_now" then
+      self:onAutoTrainNow()
+    elseif item.action_kind == "cycle_raise_cap" then
+      policies.cycleRaiseCap()
+      self:refreshData()
+    elseif item.action_kind == "open_casebook" then
+      self:onOpenCasebook()
+    elseif item.policy_key then
+      self:togglePolicyKey(item.policy_key)
+    end
   end
-end
-
-function UIDirectorDashboard:onPolicyToggle(_, btn)
-  if not btn or not btn.policy_key then
-    return
-  end
-  local key = btn.policy_key
-  state.data.policies[key] = not state.data.policies[key]
-  state.save()
-  self:renderPoliciesTab()
-end
-
-function UIDirectorDashboard:onCycleRaiseCap()
-  policies.cycleRaiseCap()
-  self:renderPoliciesTab()
 end
 
 function UIDirectorDashboard:onAutoTrainNow()
   local assigned = policies.runAutoTraining(self.hospital)
-  self:renderPoliciesTab()
+  self:refreshData()
   if assigned > 0 then
     ModLoader.notify(self.ui, string.format("Auto-Training dispatched %s to Training Room.", plural(assigned, "doctor")))
   else
@@ -754,11 +709,7 @@ function UIDirectorDashboard:onTick()
   -- Refresh live metrics roughly once per second (~50 UI ticks)
   if self.refresh_tick >= 50 then
     self.refresh_tick = 0
-    if self.active_tab ~= "policies" then
-      self:refreshData()
-    else
-      self:renderPoliciesTab()
-    end
+    self:refreshData()
   end
   return UIResizable.onTick(self)
 end

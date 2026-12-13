@@ -249,6 +249,17 @@ local function syncHud()
   end
 end
 
+local function emitFloating(text, color, entity)
+  if ModLoader and ModLoader.emit then
+    ModLoader.emit("floating_text", {
+      text = text,
+      color = color or "gold",
+      entity = entity,
+      category = "cross_mod",
+    })
+  end
+end
+
 -- Query helpers
 function M.getState()
   if not state then
@@ -398,6 +409,7 @@ local function applyMutatorEntryEffects(mutator_id, world, ui)
       state.stipend_paid_quarter_key = qkey
       if hosp and not w.free_build_mode then
         hosp:receiveMoney(1500, "Power Surge Maintenance Stipend")
+        emitFloating("+$1,500 STIPEND!", "gold")
       end
     end
   elseif mutator_id == "vip_audit" then
@@ -406,6 +418,7 @@ local function applyMutatorEntryEffects(mutator_id, world, ui)
   end
 
   refreshWorldSpawnDates(w)
+  emitFloating("MUTATOR: " .. mut.short_tag, "purple")
 
   if u then
     ModLoader.notify(u, mut.adviser_msg)
@@ -524,6 +537,7 @@ function M.selectPerk(perk_id, is_test_mode, ui)
   end
 
   local stacks = state.perks[perk_id]
+  emitFloating("PERK DRAFTED: " .. perk.name, "gold")
   if ui then
     if ui.playSound then
       pcall(ui.playSound, ui, "cheer.wav")
@@ -631,6 +645,7 @@ local function handleRushEndMonth(world)
     M.rollQuarterMutator(world, world.ui)
 
     if year_completed and world.ui then
+      emitFloating(string.format("WAVE %d COMPLETE!", state.wave - 1), "gold")
       if world.ui.playSound then
         pcall(world.ui.playSound, world.ui, "cheer.wav")
       end
@@ -810,6 +825,7 @@ function M.installHooks()
       if state.mutator_id == "power_surge" and not self.world.free_build_mode then
         self.hospital:receiveMoney(100, "Power Surge Repair Bonus")
         M.addScore(20)
+        emitFloating("+$100 REPAIR BONUS", "cyan", self)
       end
     end
     return r1, r2

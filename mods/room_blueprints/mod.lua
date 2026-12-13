@@ -1,9 +1,9 @@
 return {
   id = "room_blueprints",
   name = "Room Blueprints & Relocator",
-  version = "1.0.0",
+  version = "1.2.0",
   author = "CorsixTH+",
-  description = "Copy room layouts to a persistent blueprint library, stamp complete rooms in one click, and relocate existing rooms intact with machine state preserved.",
+  description = "Copy, rotate, share (CTHBP1), and stamp room blueprints with built-in Pro Starters, move rooms intact, and auto-furnish corridors with an Auto-Thermostat.",
   default_enabled = true,
   entry = "init.lua",
 }

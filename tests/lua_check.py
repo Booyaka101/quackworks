@@ -254,6 +254,15 @@ def static_strict_and_safety_lint(path: Path):
             f"{path}: uses --[[persistable:...]] comment (verify loader loads mod files via persist.dofile)"
         )
 
+    # Check setLabel string literals for Font01V-unsafe pipe character ('|' renders as a hand icon).
+    for lineno, raw_line in enumerate(src.splitlines(), start=1):
+        if "setLabel" in raw_line:
+            for lit in re.findall(r'setLabel\s*\(\s*"([^"]*)"', raw_line):
+                if "|" in lit or "[" in lit or "]" in lit:
+                    warnings.append(
+                        f"{path}:{lineno}: setLabel literal contains Font01V-unsafe char ('|', '[', or ']'): {lit!r}"
+                    )
+
     return errors, warnings
 
 

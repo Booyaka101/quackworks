@@ -139,7 +139,7 @@ function Inspect-ProcessLogs([string]$LogPath, [string]$StdOutPath, [string]$Std
 Write-Section "1. Lua 5.5 Syntax, Manifest & Strict Lints"
 $pyArgs = @($LuaCheckPy, "--repo", $RepoDir, "--lua-dll", $LuaDll)
 if ($RequireAllMods) {
-    $pyArgs += @("--require-mods", "room_blueprints,director_qol,hospital_rush")
+    $pyArgs += @("--require-mods", "room_blueprints,director_qol,hospital_rush,living_staff,rival_market,visual_juice")
 }
 $pyOut = & python @pyArgs 2>&1
 $pyExit = $LASTEXITCODE
@@ -201,6 +201,17 @@ if (-not (Test-Path $installScript)) {
                     Add-Failure "install.ps1 is not idempotent (CorsixTH.lua changed on second run)"
                 } else {
                     Write-Pass "install.ps1 succeeded twice idempotently; vanilla backup preserved"
+                    $statusOut = & powershell -NoProfile -ExecutionPolicy Bypass -File $installScript -Status 2>&1
+                    if ($LASTEXITCODE -ne 0) {
+                        Add-Failure "install.ps1 -Status failed (exit $LASTEXITCODE)"
+                    } else {
+                        $statusText = ($statusOut -join "`n")
+                        if ($statusText -match "out of date") {
+                            Add-Failure "install.ps1 -Status reported out-of-date loader files right after install"
+                        } else {
+                            Write-Pass "install.ps1 -Status clean (loader up to date)"
+                        }
+                    }
                 }
             }
         }

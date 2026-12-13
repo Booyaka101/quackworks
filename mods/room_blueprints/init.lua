@@ -6,13 +6,18 @@ local MOD_ID = "room_blueprints"
 local DATA_FILE = "blueprints.lua"
 
 local Core = ModLoader.requireModFile(MOD_ID, "blueprint_core.lua")
+local Furnisher = ModLoader.requireModFile(MOD_ID, "corridor_furnisher.lua")
 local UIRoomBlueprintOverlay = ModLoader.requireModFile(MOD_ID, "overlay.lua")
 local UIRoomBlueprints = ModLoader.requireModFile(MOD_ID, "ui_blueprints.lua")
+local UIBlueprintShareDialog = ModLoader.requireModFile(MOD_ID, "ui_share_dialog.lua")
+local UICorridorFurnisher = ModLoader.requireModFile(MOD_ID, "ui_furnish_dialog.lua")
 
 -- Module-local state (never attached to World/Hospital/Room for 100% save safety)
 local blueprints = {}
+local auto_thermostat = false
 local active_overlay = nil
 local pending_op = nil
+local saveLibrary
 
 local function sanitizeSavedString(s, fallback)
   local str = Core.unwrapString(s, fallback)
@@ -50,16 +55,23 @@ end
 local function loadLibrary()
   local data = ModLoader.loadData(MOD_ID, DATA_FILE)
   local dirty = false
-  if type(data) == "table" and type(data.blueprints) == "table" then
-    blueprints = {}
-    for _, bp in ipairs(data.blueprints) do
-      if type(bp) == "table" and bp.room_id and bp.width and bp.height and bp.door then
-        local cloned = cloneBlueprint(bp)
-        if cloned.name ~= bp.name or cloned.room_name ~= bp.room_name then
-          dirty = true
+  if type(data) == "table" then
+    if type(data.auto_thermostat) == "boolean" then
+      auto_thermostat = data.auto_thermostat
+    end
+    if type(data.blueprints) == "table" then
+      blueprints = {}
+      for _, bp in ipairs(data.blueprints) do
+        if type(bp) == "table" and bp.room_id and bp.width and bp.height and bp.door then
+          local cloned = cloneBlueprint(bp)
+          if cloned.name ~= bp.name or cloned.room_name ~= bp.room_name then
+            dirty = true
+          end
+          blueprints[#blueprints + 1] = cloned
         end
-        blueprints[#blueprints + 1] = cloned
       end
+    else
+      blueprints = {}
     end
   else
     blueprints = {}
@@ -69,10 +81,11 @@ local function loadLibrary()
   end
 end
 
-local function saveLibrary()
+saveLibrary = function()
   local ok, err = ModLoader.saveData(MOD_ID, {
-    version = 1,
+    version = 2,
     blueprints = blueprints,
+    auto_thermostat = auto_thermostat,
   }, DATA_FILE)
   if not ok then
     ModLoader.log(MOD_ID, "Failed to save blueprints: " .. tostring(err))
@@ -299,6 +312,110 @@ local function closeConflictingWindows(ui)
   if existing_lib then
     existing_lib:close()
   end
+  local existing_share = ui:getWindow(UIBlueprintShareDialog)
+  if existing_share then
+    existing_share:close()
+  end
+  local existing_furn = ui:getWindow(UICorridorFurnisher)
+  if existing_furn then
+    existing_furn:close()
+  end
+end
+
+function Controller.getStarters(hospital, world)
+  return Core.getStarterBlueprints(hospital, world)
+end
+
+function Controller.saveStarterToLibrary(starter_bp)
+  if not starter_bp then return false, "Invalid starter blueprint." end
+  local copy = cloneBlueprint(starter_bp)
+  copy.name = makeUniqueName(copy.name)
+  table.insert(blueprints, 1, copy)
+  saveLibrary()
+  return true, "Saved starter to library: " .. copy.name
+end
+
+function Controller.loadAllStarters(hospital, world)
+  local starters = Core.getStarterBlueprints(hospital, world)
+  local existing_names = {}
+  for _, bp in ipairs(blueprints) do
+    existing_names[bp.name] = true
+  end
+  local added = 0
+  for i = #starters, 1, -1 do
+    local s = starters[i]
+    if not existing_names[s.name] then
+      local copy = cloneBlueprint(s)
+      table.insert(blueprints, 1, copy)
+      existing_names[copy.name] = true
+      added = added + 1
+    end
+  end
+  if added > 0 then
+    saveLibrary()
+  end
+  return added
+end
+
+function Controller.importShareCode(ui, raw_str)
+  local world = ui and ui.app and ui.app.world or nil
+  local hospital = ui and ui.hospital or nil
+  local bp, err = Core.importShareCode(raw_str, hospital, world)
+  if not bp then
+    return false, err or "Invalid blueprint share code."
+  end
+  bp.name = makeUniqueName(bp.name)
+  table.insert(blueprints, 1, bp)
+  saveLibrary()
+  return true, "Imported blueprint: " .. bp.name
+end
+
+function Controller.openShareExport(ui, bp)
+  if not isGameplayUI(ui) or not bp then return end
+  closeConflictingWindows(ui)
+  local dlg = UIBlueprintShareDialog(ui, Controller, "export", bp)
+  ModLoader.openWindow(ui, dlg)
+end
+
+function Controller.openShareImport(ui)
+  if not isGameplayUI(ui) then return end
+  closeConflictingWindows(ui)
+  local dlg = UIBlueprintShareDialog(ui, Controller, "import", nil)
+  ModLoader.openWindow(ui, dlg)
+end
+
+function Controller.openCorridorFurnisher(ui, parcel_id)
+  if not isGameplayUI(ui) then return end
+  closeConflictingWindows(ui)
+  local dlg = UICorridorFurnisher(ui, Controller, parcel_id)
+  ModLoader.openWindow(ui, dlg)
+end
+
+function Controller.startPickPlot(ui)
+  if not isGameplayUI(ui) then return end
+  closeConflictingWindows(ui)
+  active_overlay = UIRoomBlueprintOverlay(ui, "pick_plot", nil, Controller)
+  ModLoader.openWindow(ui, active_overlay)
+end
+
+function Controller.onPlotPicked(ui, parcel_id)
+  if not isGameplayUI(ui) or not parcel_id then return end
+  ui:playSound("YesX.wav")
+  Controller.openCorridorFurnisher(ui, parcel_id)
+end
+
+function Controller.isAutoThermostatEnabled()
+  return auto_thermostat == true
+end
+
+function Controller.setAutoThermostatEnabled(val)
+  auto_thermostat = val and true or false
+  saveLibrary()
+  return auto_thermostat
+end
+
+function Controller.toggleAutoThermostat()
+  return Controller.setAutoThermostatEnabled(not auto_thermostat)
 end
 
 function Controller.openLibrary(ui, initial_tab, status_msg)
@@ -493,8 +610,12 @@ ModLoader.wrapMethod(Room, "enterEditMode", function(orig, self, ...)
   return orig(self, ...)
 end, MOD_ID)
 
--- Poll pending evacuations / area clears on world ticks
+-- Poll pending evacuations / area clears AND Auto-Thermostat on world ticks
 ModLoader.on("world_tick", function(world)
+  if auto_thermostat and world and world.ui and isGameplayUI(world.ui) then
+    Furnisher.tickThermostat(world, world.ui.hospital, true, false)
+  end
+
   if not pending_op then return end
   if pending_op.world ~= world then
     pending_op = nil
@@ -552,6 +673,7 @@ end, MOD_ID)
 ModLoader.on("world_exited", function()
   closeOverlay()
   pending_op = nil
+  Furnisher.resetThermostatThrottle()
 end, MOD_ID)
 
 -- Register hotkeys
@@ -565,9 +687,23 @@ ModLoader.registerHotkey("c", { "ctrl", "shift" }, "Copy Room Blueprint", functi
   return quickCopyHoveredOrPick(ui)
 end, { ingame_only = true })
 
+ModLoader.registerHotkey("f", { "ctrl", "shift" }, "Corridor Auto-Furnisher", function(ui)
+  if not isGameplayUI(ui) then return false end
+  Controller.openCorridorFurnisher(ui)
+  return true
+end, { ingame_only = true })
+
 -- Register Mods menu actions
 ModLoader.addMenuAction("Room Blueprints Library (F6)", function(ui)
   Controller.openLibrary(ui, "blueprints")
+end)
+
+ModLoader.addMenuAction("Pro Starter Templates", function(ui)
+  Controller.openLibrary(ui, "starters")
+end)
+
+ModLoader.addMenuAction("Import Blueprint Code (CTHBP1)", function(ui)
+  Controller.openShareImport(ui)
 end)
 
 ModLoader.addMenuAction("Copy Room Blueprint (Ctrl+Shift+C)", function(ui)
@@ -578,4 +714,16 @@ ModLoader.addMenuAction("Move Room Intact", function(ui)
   Controller.startPickMove(ui)
 end)
 
-ModLoader.log(MOD_ID, string.format("Loaded (%d saved blueprints).", #blueprints))
+ModLoader.addMenuAction("Corridor Auto-Furnisher (Ctrl+Shift+F)", function(ui)
+  Controller.openCorridorFurnisher(ui)
+end)
+
+ModLoader.addMenuAction("Toggle Auto-Thermostat", function(ui)
+  if not isGameplayUI(ui) then return end
+  local on = Controller.toggleAutoThermostat()
+  ModLoader.notify(ui, on and "Auto-Thermostat enabled (target warmth 0.24-0.34)."
+      or "Auto-Thermostat disabled.")
+end)
+
+ModLoader.log(MOD_ID, string.format("Loaded (%d saved blueprints, thermostat=%s).",
+    #blueprints, auto_thermostat and "ON" or "OFF"))

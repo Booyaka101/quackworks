@@ -45,6 +45,18 @@ local DEFAULT_POLICIES = {
   urgent_repair_priority = true,
   parcel_zoning_enabled = true,
   casebook_bulk_bar = true,
+  -- Round 3: Smart Traffic & Triage
+  auto_queue_rebalance = false,
+  emergency_triage = false,
+  -- Round 3: Configurable Auto-Pause Alerts
+  autopause_emergency = false,
+  autopause_epidemic = false,
+  autopause_vip = false,
+  autopause_smoking_machine = false,
+  -- Round 3: Audio & Focus QoL (#3140, #2370)
+  pause_music_on_pause = false,
+  focus_loss_mute = false,
+  focus_loss_pause = false,
 }
 
 M.MOD_ID = MOD_ID
@@ -63,6 +75,11 @@ M.runtime = {
   auto_train_assigned = 0,
   auto_train_tick = 0,
   last_vip = nil,
+  rebalanced_count = 0,
+  triaged_count = 0,
+  triage_tick = 0,
+  autopause_count = 0,
+  autopause_last = nil,
 }
 
 local function copyDefaults()
@@ -107,6 +124,11 @@ function M.resetRuntime()
   M.runtime.auto_train_assigned = 0
   M.runtime.auto_train_tick = 0
   M.runtime.last_vip = nil
+  M.runtime.rebalanced_count = 0
+  M.runtime.triaged_count = 0
+  M.runtime.triage_tick = 0
+  M.runtime.autopause_count = 0
+  M.runtime.autopause_last = nil
 end
 
 function M.getHospitalKey(hospital)

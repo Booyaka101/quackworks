@@ -29,8 +29,11 @@ local event_listeners = {}       -- [eventName] -> array of { fn, mod_id, active
 local registered_hotkeys = {}    -- array of { key, mods, label, fn, ingame_only, mod_id, active }
 local registered_menu_actions = {} -- array of { label, fn, check, condition, mod_id, active }
 local last_exited_world = nil    -- guards against duplicate world_exited fires for the same world
+local last_window_focused = nil  -- guards against duplicate window_focus fires
+local fallback_clipboard = nil   -- in-memory fallback for clipboard helpers
 
 local MAX_SERIALIZE_DEPTH = 64
+local MAX_CLIPBOARD_BYTES = 65536
 
 --------------------------------------------------------------------------------
 -- Path & Filesystem Helpers
@@ -487,6 +490,95 @@ function ModLoader.isMapEditor(ui)
 end
 
 --------------------------------------------------------------------------------
+-- Clipboard Helpers (call only on explicit user Copy/Paste actions, not onTick)
+--------------------------------------------------------------------------------
+
+local function getSdlClipboardFns()
+  local ok, sdl = pcall(require, "sdl")
+  if not ok or type(sdl) ~= "table" then
+    return nil, nil
+  end
+  local get_fn = sdl.getClipboardText or (sdl.wm and sdl.wm.getClipboardText)
+  local set_fn = sdl.setClipboardText or (sdl.wm and sdl.wm.setClipboardText)
+  return (type(get_fn) == "function" and get_fn or nil),
+         (type(set_fn) == "function" and set_fn or nil)
+end
+
+--! Copies plain text to the OS clipboard (if available) and caches it in-memory.
+--! Returns true on OS clipboard success, or false + reason if only cached in-memory.
+function ModLoader.setClipboardText(str)
+  if type(str) ~= "string" then
+    return false, "expected string"
+  end
+  -- Strip NUL bytes and enforce a safe size ceiling
+  str = str:gsub("%z", "")
+  if #str > MAX_CLIPBOARD_BYTES then
+    str = str:sub(1, MAX_CLIPBOARD_BYTES)
+  end
+  fallback_clipboard = str
+
+  local _, sdl_set = getSdlClipboardFns()
+  if sdl_set then
+    local ok, res = pcall(sdl_set, str)
+    if ok and res ~= false then
+      return true
+    end
+  end
+
+  if pathsep == "\\" and type(io.popen) == "function" then
+    local ok, success = pcall(function()
+      local p = io.popen("clip", "w")
+      if not p then return false end
+      p:write(str)
+      local closed = p:close()
+      return closed == true or closed == 0
+    end)
+    if ok and success then
+      return true
+    end
+  end
+
+  return false, "OS clipboard unavailable (cached in session)"
+end
+
+--! Reads plain text from the OS clipboard (if available), falling back to session cache.
+--! Returns string or nil if empty/unavailable.
+function ModLoader.getClipboardText()
+  local sdl_get = getSdlClipboardFns()
+  if sdl_get then
+    local ok, text = pcall(sdl_get)
+    if ok and type(text) == "string" and text ~= "" then
+      if #text > MAX_CLIPBOARD_BYTES then
+        text = text:sub(1, MAX_CLIPBOARD_BYTES)
+      end
+      return text
+    end
+  end
+
+  if pathsep == "\\" and type(io.popen) == "function" then
+    local ok, text = pcall(function()
+      local p = io.popen('powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command "Get-Clipboard -Raw"', "r")
+      if not p then return nil end
+      local out = p:read(MAX_CLIPBOARD_BYTES)
+      p:close()
+      return out
+    end)
+    if ok and type(text) == "string" and text ~= "" then
+      -- Trim single trailing CRLF/LF appended by PowerShell output
+      text = text:gsub("\r?\n$", "")
+      if text ~= "" then
+        return text
+      end
+    end
+  end
+
+  if type(fallback_clipboard) == "string" and fallback_clipboard ~= "" then
+    return fallback_clipboard
+  end
+  return nil
+end
+
+--------------------------------------------------------------------------------
 -- Multi-file Mod Loader Helper
 --------------------------------------------------------------------------------
 
@@ -558,6 +650,14 @@ local function emitEvent(event, ...)
     end
   end
   return consumed
+end
+
+--! Public fault-isolated cross-mod event emitter (e.g. ModLoader.emit("floating_text", payload)).
+function ModLoader.emit(event, ...)
+  if type(event) ~= "string" or event == "" then
+    return false
+  end
+  return emitEvent(event, ...)
 end
 
 --------------------------------------------------------------------------------
@@ -1222,6 +1322,19 @@ local function installCoreHooks()
 
       return orig(self, rawchar, modifiers, is_repeat)
     end)
+
+    -- Window focus hook (SDL active event -> UI/GameUI:onWindowActive)
+    if type(UI.onWindowActive) == "function" then
+      ModLoader.wrapMethod(UI, "onWindowActive", function(orig, self, gain)
+        local res = orig(self, gain)
+        local focused = (gain == 1 or gain == true)
+        if focused ~= last_window_focused then
+          last_window_focused = focused
+          emitEvent("window_focus", focused, self.app or rawget(_G, "TheApp"), self)
+        end
+        return res
+      end)
+    end
   end
 
   -- 4. App lifecycle hooks

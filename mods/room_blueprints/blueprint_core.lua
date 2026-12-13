@@ -1721,4 +1721,383 @@ function M.listHospitalRooms(world, hospital)
   return list
 end
 
+--------------------------------------------------------------------------------
+-- Factorio-Style Blueprint Share Codes (CTHBP1:<base64url>.<CRC32>)
+-- Pure deterministic parser/serializer: NEVER executes load() on user strings.
+--------------------------------------------------------------------------------
+
+local B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+local B64_ENC = {}
+local B64_DEC = {}
+for i = 1, 64 do
+  local ch = B64_ALPHABET:sub(i, i)
+  B64_ENC[i - 1] = ch
+  B64_DEC[string.byte(ch)] = i - 1
+end
+
+local CRC32_TABLE = {}
+for i = 0, 255 do
+  local c = i
+  for _ = 1, 8 do
+    if (c & 1) ~= 0 then
+      c = 0xEDB88320 ~ (c >> 1)
+    else
+      c = c >> 1
+    end
+  end
+  CRC32_TABLE[i] = c
+end
+
+local function computeCrc32Hex(str)
+  local crc = 0xFFFFFFFF
+  for i = 1, #str do
+    local b = string.byte(str, i)
+    crc = CRC32_TABLE[(crc ~ b) & 0xFF] ~ (crc >> 8)
+  end
+  crc = (crc ~ 0xFFFFFFFF) & 0xFFFFFFFF
+  return string.format("%08X", crc)
+end
+
+local function base64UrlEncode(data)
+  local out = {}
+  local len = #data
+  local i = 1
+  while i <= len do
+    local b1 = string.byte(data, i)
+    local b2 = (i + 1 <= len) and string.byte(data, i + 1) or nil
+    local b3 = (i + 2 <= len) and string.byte(data, i + 2) or nil
+    local n = (b1 << 16) | ((b2 or 0) << 8) | (b3 or 0)
+    out[#out + 1] = B64_ENC[(n >> 18) & 63]
+    out[#out + 1] = B64_ENC[(n >> 12) & 63]
+    if b2 then
+      out[#out + 1] = B64_ENC[(n >> 6) & 63]
+    end
+    if b3 then
+      out[#out + 1] = B64_ENC[n & 63]
+    end
+    i = i + 3
+  end
+  return table.concat(out)
+end
+
+local function base64UrlDecode(str)
+  local len = #str
+  if len == 0 or (len % 4) == 1 then
+    return nil, "Invalid share code length"
+  end
+  local out = {}
+  local i = 1
+  while i <= len do
+    local c1 = B64_DEC[string.byte(str, i)]
+    local c2 = B64_DEC[string.byte(str, i + 1)]
+    if not c1 or not c2 then
+      return nil, "Invalid character in share code"
+    end
+    local c3, c4
+    if i + 2 <= len then
+      c3 = B64_DEC[string.byte(str, i + 2)]
+      if not c3 then return nil, "Invalid character in share code" end
+    end
+    if i + 3 <= len then
+      c4 = B64_DEC[string.byte(str, i + 3)]
+      if not c4 then return nil, "Invalid character in share code" end
+    end
+    local n = (c1 << 18) | (c2 << 12) | ((c3 or 0) << 6) | (c4 or 0)
+    out[#out + 1] = string.char((n >> 16) & 0xFF)
+    if c3 then
+      out[#out + 1] = string.char((n >> 8) & 0xFF)
+    end
+    if c4 then
+      out[#out + 1] = string.char(n & 0xFF)
+    end
+    i = i + 4
+  end
+  return table.concat(out), nil
+end
+
+local DIR_TO_SHORT = { north = "n", east = "e", south = "s", west = "w" }
+local SHORT_TO_DIR = { n = "north", e = "east", s = "south", w = "west" }
+
+local function hexEncode(s)
+  return (s:gsub(".", function(c) return string.format("%02X", string.byte(c)) end))
+end
+
+local function hexDecode(h)
+  if (#h % 2) ~= 0 or not h:match("^[0-9A-Fa-f]*$") then
+    return nil
+  end
+  return (h:gsub("..", function(pair) return string.char(tonumber(pair, 16)) end))
+end
+
+local function sanitizeShareName(name)
+  local s = tostring(name or ""):gsub("[%c|/\\[%]]", " "):gsub("%s+", " "):match("^%s*(.-)%s*$")
+  if #s > 28 then s = s:sub(1, 28) end
+  return s
+end
+
+-- Export a blueprint table to a deterministic, checksummed CTHBP1 share code string.
+function M.exportShareCode(bp)
+  if type(bp) ~= "table" or not bp.room_id or not bp.width or not bp.height or not bp.door then
+    return nil, "Invalid blueprint data"
+  end
+  local d_short = DIR_TO_SHORT[bp.door.wall]
+  if not d_short then
+    return nil, "Invalid door wall"
+  end
+
+  local wins = {}
+  for _, w in ipairs(bp.windows or {}) do
+    local ws = DIR_TO_SHORT[w.wall]
+    if ws and w.dx ~= nil and w.dy ~= nil then
+      wins[#wins + 1] = { dx = math.floor(w.dx), dy = math.floor(w.dy), ws = ws }
+    end
+  end
+  table.sort(wins, function(a, b)
+    if a.dy ~= b.dy then return a.dy < b.dy end
+    if a.dx ~= b.dx then return a.dx < b.dx end
+    return a.ws < b.ws
+  end)
+  local win_parts = {}
+  for _, w in ipairs(wins) do
+    win_parts[#win_parts + 1] = string.format("%d,%d,%s", w.dx, w.dy, w.ws)
+  end
+
+  local objs = {}
+  for _, o in ipairs(bp.objects or {}) do
+    local ds = DIR_TO_SHORT[o.direction]
+    if o.id and ds and o.dx ~= nil and o.dy ~= nil then
+      objs[#objs + 1] = { id = tostring(o.id), dx = math.floor(o.dx), dy = math.floor(o.dy), ds = ds }
+    end
+  end
+  table.sort(objs, function(a, b)
+    if a.id ~= b.id then return a.id < b.id end
+    if a.dy ~= b.dy then return a.dy < b.dy end
+    if a.dx ~= b.dx then return a.dx < b.dx end
+    return a.ds < b.ds
+  end)
+  local obj_parts = {}
+  for _, o in ipairs(objs) do
+    obj_parts[#obj_parts + 1] = string.format("%s,%d,%d,%s", o.id, o.dx, o.dy, o.ds)
+  end
+
+  local clean_name = sanitizeShareName(bp.name or bp.room_name or bp.room_id)
+  local fields = {
+    "v=1",
+    "r=" .. tostring(bp.room_id),
+    "w=" .. tostring(math.floor(bp.width)),
+    "h=" .. tostring(math.floor(bp.height)),
+    "s=" .. (bp.swing_doors and "1" or "0"),
+    string.format("d=%d,%d,%s", math.floor(bp.door.dx), math.floor(bp.door.dy), d_short),
+  }
+  if #win_parts > 0 then
+    fields[#fields + 1] = "W=" .. table.concat(win_parts, ":")
+  end
+  if #obj_parts > 0 then
+    fields[#fields + 1] = "O=" .. table.concat(obj_parts, ":")
+  end
+  if #clean_name > 0 then
+    fields[#fields + 1] = "N=" .. hexEncode(clean_name)
+  end
+
+  local payload = table.concat(fields, ";")
+  local crc_hex = computeCrc32Hex(payload)
+  local encoded = base64UrlEncode(payload)
+  return "CTHBP1:" .. encoded .. "." .. crc_hex, nil
+end
+
+local function parseStrictInt(s)
+  if type(s) ~= "string" or not s:match("^%-?%d+$") then return nil end
+  return tonumber(s)
+end
+
+-- Import and strictly validate a CTHBP1 share code string into a blueprint table.
+function M.importShareCode(raw_str, hospital, world)
+  if type(raw_str) ~= "string" then
+    return nil, "Share code must be text"
+  end
+  local cleaned = raw_str:gsub("%s+", "")
+  if #cleaned == 0 then
+    return nil, "Paste a CTHBP1 blueprint code first"
+  end
+  if #cleaned > 8192 then
+    return nil, "Share code is too long"
+  end
+
+  local prefix, body, crc_given = cleaned:match("^(CTHBP1):([A-Za-z0-9%-_]+)%.([0-9A-Fa-f]+)$")
+  if not prefix or not body or not crc_given or #crc_given ~= 8 then
+    return nil, "Invalid share code format (expected CTHBP1:...)"
+  end
+
+  local payload, dec_err = base64UrlDecode(body)
+  if not payload then
+    return nil, dec_err or "Failed to decode share code"
+  end
+
+  local expected_crc = computeCrc32Hex(payload)
+  if expected_crc ~= crc_given:upper() then
+    return nil, "Corrupted blueprint code (checksum mismatch)"
+  end
+
+  local kv = {}
+  for token in payload:gmatch("[^;]+") do
+    local k, v = token:match("^([A-Za-z])=(.*)$")
+    if not k then
+      return nil, "Malformed field in blueprint code"
+    end
+    kv[k] = v
+  end
+
+  if kv.v ~= "1" then
+    return nil, "Unsupported blueprint code version"
+  end
+
+  local room_id = kv.r
+  if not room_id or not room_id:match("^[a-z0-9_]+$") then
+    return nil, "Invalid room id in blueprint code"
+  end
+  local room_info = TheApp.rooms and TheApp.rooms[room_id]
+  if not room_info then
+    return nil, "Unknown room type: " .. tostring(room_id)
+  end
+
+  local w = parseStrictInt(kv.w)
+  local h = parseStrictInt(kv.h)
+  local min_sz = room_info.minimum_size or 3
+  if not w or not h or w < min_sz or h < min_sz or w > 40 or h > 40 then
+    return nil, "Invalid room dimensions in blueprint code"
+  end
+
+  local swing_doors = (kv.s == "1")
+  if room_info.swing_doors ~= nil then
+    swing_doors = room_info.swing_doors and true or false
+  end
+
+  local ddx_s, ddy_s, dw_s = (kv.d or ""):match("^(%-?%d+),(%-?%d+),([nesw])$")
+  local ddx = parseStrictInt(ddx_s)
+  local ddy = parseStrictInt(ddy_s)
+  local dwall = SHORT_TO_DIR[dw_s]
+  if not ddx or not ddy or not dwall then
+    return nil, "Invalid door data in blueprint code"
+  end
+  local door_on_wall =
+      (dwall == "north" and ddy == 0 and ddx >= 0 and ddx < w) or
+      (dwall == "south" and ddy == h - 1 and ddx >= 0 and ddx < w) or
+      (dwall == "west" and ddx == 0 and ddy >= 0 and ddy < h) or
+      (dwall == "east" and ddx == w - 1 and ddy >= 0 and ddy < h)
+  if not door_on_wall then
+    return nil, "Door does not lie on room wall"
+  end
+  if swing_doors then
+    if dwall == "north" or dwall == "south" then
+      if ddx < 2 or ddx > w - 2 then
+        return nil, "Swing door too close to room corner"
+      end
+    else
+      if ddy < 2 or ddy > h - 2 then
+        return nil, "Swing door too close to room corner"
+      end
+    end
+  end
+
+  local windows = {}
+  if kv.W and #kv.W > 0 then
+    for wtok in kv.W:gmatch("[^:]+") do
+      local wx_s, wy_s, ww_s = wtok:match("^(%-?%d+),(%-?%d+),([nesw])$")
+      local wx = parseStrictInt(wx_s)
+      local wy = parseStrictInt(wy_s)
+      local wwall = SHORT_TO_DIR[ww_s]
+      if not wx or not wy or not wwall then
+        return nil, "Invalid window data in blueprint code"
+      end
+      local on_wall =
+          (wwall == "north" and wy == 0 and wx >= 0 and wx < w) or
+          (wwall == "south" and wy == h - 1 and wx >= 0 and wx < w) or
+          (wwall == "west" and wx == 0 and wy >= 0 and wy < h) or
+          (wwall == "east" and wx == w - 1 and wy >= 0 and wy < h)
+      if not on_wall then
+        return nil, "Window does not lie on room wall"
+      end
+      windows[#windows + 1] = { dx = wx, dy = wy, wall = wwall }
+    end
+  end
+
+  local objects = {}
+  if kv.O and #kv.O > 0 then
+    for otok in kv.O:gmatch("[^:]+") do
+      local oid, ox_s, oy_s, od_s = otok:match("^([a-z0-9_]+),(%-?%d+),(%-?%d+),([nesw])$")
+      local ox = parseStrictInt(ox_s)
+      local oy = parseStrictInt(oy_s)
+      local odir = SHORT_TO_DIR[od_s]
+      if not oid or not ox or not oy or not odir then
+        return nil, "Invalid object data in blueprint code"
+      end
+      if TRANSIENT_OBJECT_IDS[oid] then
+        return nil, "Disallowed transient object: " .. oid
+      end
+      local obj_def = TheApp.objects and TheApp.objects[oid]
+      if not obj_def or not obj_def.orientations or not obj_def.orientations[odir] then
+        return nil, "Unknown or invalid object: " .. oid
+      end
+      objects[#objects + 1] = { id = oid, dx = ox, dy = oy, direction = odir }
+    end
+  end
+
+  local room_name_str = unwrapString(room_info.name, room_id)
+  local bp_name = string.format("%s (%dx%d)", room_name_str, w, h)
+  if kv.N and #kv.N > 0 then
+    local decoded_name = hexDecode(kv.N)
+    if not decoded_name then
+      return nil, "Invalid name encoding in blueprint code"
+    end
+    local clean = sanitizeShareName(decoded_name)
+    if #clean > 0 then
+      bp_name = clean
+    end
+  end
+
+  local bp = {
+    name = bp_name,
+    room_id = room_id,
+    room_name = room_name_str,
+    width = w,
+    height = h,
+    swing_doors = swing_doors,
+    door = { dx = ddx, dy = ddy, wall = dwall },
+    windows = windows,
+    objects = objects,
+    estimated_cost = 0,
+  }
+
+  local ok_layout, layout_err = M.validateBlueprintLayout(bp)
+  if not ok_layout then
+    return nil, layout_err or "Blueprint layout failed validation"
+  end
+
+  local wld = world or (TheApp and TheApp.world)
+  local hosp = hospital or (wld and wld.getLocalPlayerHospital and wld:getLocalPlayerHospital())
+  if hosp and wld then
+    bp.estimated_cost = M.computeCost(bp, hosp, wld)
+  end
+
+  return bp, nil
+end
+
+-- Return fresh copies of the 6 Pro Starter Templates with live localized names & costs.
+function M.getStarterBlueprints(hospital, world)
+  local starters_mod = ModLoader.requireModFile("room_blueprints", "starters.lua")
+  local list = starters_mod and starters_mod.getAll and starters_mod.getAll() or {}
+  local wld = world or (TheApp and TheApp.world)
+  local hosp = hospital or (wld and wld.getLocalPlayerHospital and wld:getLocalPlayerHospital())
+  for _, bp in ipairs(list) do
+    local room_info = TheApp and TheApp.rooms and TheApp.rooms[bp.room_id]
+    if room_info and room_info.name then
+      bp.room_name = unwrapString(room_info.name, bp.room_name or bp.room_id)
+    end
+    if hosp and wld then
+      bp.estimated_cost = M.computeCost(bp, hosp, wld)
+    end
+  end
+  return list
+end
+
 return M

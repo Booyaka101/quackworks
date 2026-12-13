@@ -1,5 +1,5 @@
--- Room Blueprints & Relocator: Native UIResizable Library & Relocator Dialog
--- Fits comfortably at both 640x480@1x and 3840x2160@3x (540x360 logical px).
+-- Room Blueprints & Relocator: Native UIResizable Library, Starters & Relocator Dialog
+-- Fits comfortably at both 640x480@1x and 3840x2160@3x (560x382 logical px).
 -- Zero anonymous closures; mod_transient = true for 100% vanilla savegame safety.
 
 local Core = ModLoader.requireModFile("room_blueprints", "blueprint_core.lua")
@@ -56,7 +56,7 @@ end
 local UIRoomBlueprints = _G["UIRoomBlueprints"]
 
 function UIRoomBlueprints:UIRoomBlueprints(ui, controller, initial_tab, status_msg)
-  self:UIResizable(ui, 540, 360, COL_BG)
+  self:UIResizable(ui, 560, 382, COL_BG)
 
   self.ui = ui
   self.world = ui.app.world
@@ -76,85 +76,107 @@ function UIRoomBlueprints:UIRoomBlueprints(ui, controller, initial_tab, status_m
   self.active_tab = initial_tab or "blueprints"
   self.scroll_offset = 0
   self.selected_index = 1
-  self.status_text = status_msg or "Select a blueprint to stamp, or pick a hospital room."
+  self.status_text = status_msg or "Select a blueprint, try Starters, or Auto-Furnish corridors."
   self.hospital_rooms = {}
+  self.starter_blueprints = {}
 
   -- Header bar (y = 8, h = 24)
-  self:addBevelPanel(10, 8, 304, 24, COL_HEADER)
+  self:addBevelPanel(10, 8, 240, 24, COL_HEADER)
       :setLabel("Room Blueprints & Relocator", self.font, "center").lowered = true
 
-  self:addBevelPanel(320, 8, 86, 24, COL_GREEN)
+  self:addBevelPanel(254, 8, 78, 24, COL_GREEN)
       :setLabel("Pick Copy", self.font, "center")
-      :makeButton(0, 0, 86, 24, nil, self.onClickPickCopy)
+      :makeButton(0, 0, 78, 24, nil, self.onClickPickCopy)
       :setTooltip("Click any built room on the map to copy its layout (Ctrl+Shift+C)")
 
-  self:addBevelPanel(410, 8, 86, 24, COL_AMBER)
+  self:addBevelPanel(336, 8, 78, 24, COL_AMBER)
       :setLabel("Pick Move", self.font, "center")
-      :makeButton(0, 0, 86, 24, nil, self.onClickPickMove)
+      :makeButton(0, 0, 78, 24, nil, self.onClickPickMove)
       :setTooltip("Click any built room on the map to relocate it intact")
 
-  self:addBevelPanel(500, 8, 30, 24, COL_RED)
+  self:addBevelPanel(418, 8, 98, 24, COL_BLUE)
+      :setLabel("Import Code", self.font, "center")
+      :makeButton(0, 0, 98, 24, nil, self.onClickImportCode)
+      :setTooltip("Import a CTHBP1 blueprint share code from clipboard or text")
+
+  self:addBevelPanel(520, 8, 30, 24, COL_RED)
       :setLabel("X", self.font, "center")
       :makeButton(0, 0, 30, 24, nil, self.close)
       :setTooltip("Close Blueprints window (Esc)")
 
-  -- Left pane tabs (x = 10, w = 248)
-  self.tab_bp_panel = self:addBevelPanel(10, 38, 122, 22, COL_TAB_ON)
-      :setLabel("Blueprints (0)", self.font, "center")
-  self.tab_bp_btn = self.tab_bp_panel:makeButton(0, 0, 122, 22, nil, self.onClickTabBlueprints)
+  -- Left pane 3 tabs (x = 10 .. 274, total w = 264)
+  self.tab_bp_panel = self:addBevelPanel(10, 38, 86, 22, COL_TAB_ON)
+      :setLabel("Saved (0)", self.font, "center")
+  self.tab_bp_btn = self.tab_bp_panel:makeButton(0, 0, 86, 22, nil, self.onClickTabBlueprints)
       :setTooltip("Saved blueprints persisted across saves and levels")
 
-  self.tab_rooms_panel = self:addBevelPanel(136, 38, 122, 22, COL_TAB_OFF)
-      :setLabel("Hospital (0)", self.font, "center")
-  self.tab_rooms_btn = self.tab_rooms_panel:makeButton(0, 0, 122, 22, nil, self.onClickTabRooms)
+  self.tab_rooms_panel = self:addBevelPanel(99, 38, 86, 22, COL_TAB_OFF)
+      :setLabel("Rooms (0)", self.font, "center")
+  self.tab_rooms_btn = self.tab_rooms_panel:makeButton(0, 0, 86, 22, nil, self.onClickTabRooms)
       :setTooltip("Rooms currently built in your hospital")
 
-  -- Scrollable 10-row list (y = 66 .. 286, each h = 21, w = 224)
+  self.tab_starters_panel = self:addBevelPanel(188, 38, 86, 22, COL_TAB_OFF)
+      :setLabel("Starters (6)", self.font, "center")
+  self.tab_starters_btn = self.tab_starters_panel:makeButton(0, 0, 86, 22, nil, self.onClickTabStarters)
+      :setTooltip("Built-in Pro Starter Templates ready to stamp on Minute 1")
+
+  -- Scrollable 10-row list (y = 66 .. 286, each h = 20, w = 240)
   self.row_panels = {}
   self.row_buttons = {}
   for i = 1, NUM_ROWS do
     local ry = 66 + (i - 1) * 22
-    local pnl = self:addBevelPanel(10, ry, 224, 20, COL_ROW)
+    local pnl = self:addBevelPanel(10, ry, 240, 20, COL_ROW)
         :setLabel("", self.font, "left")
         :setAutoClip(true)
-    local btn = pnl:makeButton(0, 0, 224, 20, nil, self.onClickListRow)
+    local btn = pnl:makeButton(0, 0, 240, 20, nil, self.onClickListRow)
     btn.row_index = i
     self.row_panels[i] = pnl
     self.row_buttons[i] = btn
   end
 
-  -- Scroll Up / indicator / Down buttons (x = 238, w = 20)
-  self.scroll_up_btn = self:addBevelPanel(238, 66, 20, 24, COL_BLUE)
+  -- Scroll Up / indicator / Down buttons (x = 254, w = 20)
+  self.scroll_up_btn = self:addBevelPanel(254, 66, 20, 24, COL_BLUE)
       :setLabel("^", self.font, "center")
       :makeButton(0, 0, 20, 24, nil, self.onScrollUp)
       :setTooltip("Scroll up")
 
-  self.scroll_info_panel = self:addBevelPanel(238, 92, 20, 166, COL_PANEL)
+  self.scroll_info_panel = self:addBevelPanel(254, 92, 20, 166, COL_PANEL)
       :setLabel("", self.font, "center")
   self.scroll_info_panel.lowered = true
 
-  self.scroll_down_btn = self:addBevelPanel(238, 260, 20, 24, COL_BLUE)
+  self.scroll_down_btn = self:addBevelPanel(254, 260, 20, 24, COL_BLUE)
       :setLabel("v", self.font, "center")
       :makeButton(0, 0, 20, 24, nil, self.onScrollDown)
       :setTooltip("Scroll down")
 
-  -- Bottom-left hotkey hint box
-  self.hint_panel = self:addBevelPanel(10, 292, 248, 58, COL_PANEL)
+  -- Bottom-left utility bar: Corridor Auto-Furnisher + Auto-Thermostat (y = 292, h = 26)
+  self.furnish_panel = self:addBevelPanel(10, 292, 128, 26, COL_GREEN)
+      :setLabel("Auto-Furnish", self.font, "center")
+  self.furnish_btn = self.furnish_panel:makeButton(0, 0, 128, 26, nil, self.onClickAutoFurnish)
+      :setTooltip("Auto-furnish an owned plot's corridors (Ctrl+Shift+F)")
+
+  self.thermo_panel = self:addBevelPanel(142, 292, 132, 26, COL_BLUE)
+      :setLabel("Thermostat: OFF", self.font, "center")
+  self.thermo_btn = self.thermo_panel:makeButton(0, 0, 132, 26, nil, self.onClickToggleThermostat)
+      :setTooltip("Auto-Thermostat: keep patient warmth in ideal 0.24-0.34 band")
+
+  -- Bottom-left compact hotkey hint box (y = 322, h = 50)
+  self.hint_panel = self:addBevelPanel(10, 322, 264, 50, COL_PANEL)
       :setLabel({
-        "F6: Toggle Library - R: Rotate 90 deg",
-        "Ctrl+Shift+C: Copy hovered room",
+        "F6: Library - R: Rotate 90 deg",
+        "Ctrl+Shift+C: Copy - Ctrl+Shift+F: Furnish",
         "Shift+Click: Stamp multiple copies",
       }, self.font, "left")
   self.hint_panel.lowered = true
 
-  -- Right pane: Inspector & Actions (x = 266, w = 264)
-  self.detail_title_panel = self:addBevelPanel(266, 38, 264, 22, COL_HEADER)
+  -- Right pane: Inspector & Actions (x = 282, w = 268)
+  self.detail_title_panel = self:addBevelPanel(282, 38, 268, 22, COL_HEADER)
       :setLabel("No Selection", self.font, "center")
       :setAutoClip(true)
   self.detail_title_panel.lowered = true
 
-  -- Rename bar (for Blueprints tab)
-  self.rename_panel = self:addBevelPanel(266, 66, 192, 22, COL_TEXTBOX)
+  -- Rename bar (for Saved Blueprints tab, y = 66, h = 22)
+  self.rename_panel = self:addBevelPanel(282, 66, 196, 22, COL_TEXTBOX)
       :setLabel("", self.font, "left")
       :setAutoClip(true)
   self.rename_panel.lowered = true
@@ -162,36 +184,36 @@ function UIRoomBlueprints:UIRoomBlueprints(ui, controller, initial_tab, status_m
       :allowedInput({ "alpha", "numbers", "misc" })
       :characterLimit(28)
 
-  self.rename_save_panel = self:addBevelPanel(462, 66, 68, 22, COL_BLUE)
+  self.rename_save_panel = self:addBevelPanel(482, 66, 68, 22, COL_BLUE)
       :setLabel("Rename", self.font, "center")
   self.rename_save_btn = self.rename_save_panel:makeButton(0, 0, 68, 22, nil, self.onClickRename)
       :setTooltip("Save new name for the selected blueprint")
 
-  -- Details body panel
-  self.detail_body_panel = self:addBevelPanel(266, 94, 264, 158, COL_PANEL)
+  -- Details body panel (y = 94, h = 176)
+  self.detail_body_panel = self:addBevelPanel(282, 94, 268, 176, COL_PANEL)
       :setLabel({ "" }, self.font, "left")
   self.detail_body_panel.lowered = true
 
-  -- Action Row 1 (y = 258, h = 28)
-  self.primary_left_panel = self:addBevelPanel(266, 258, 130, 28, COL_GREEN)
+  -- Action Row 1 (y = 276, h = 28)
+  self.primary_left_panel = self:addBevelPanel(282, 276, 132, 28, COL_GREEN)
       :setLabel("Stamp Blueprint", self.font, "center")
-  self.primary_left_btn = self.primary_left_panel:makeButton(0, 0, 130, 28, nil, self.onClickPrimaryLeft)
+  self.primary_left_btn = self.primary_left_panel:makeButton(0, 0, 132, 28, nil, self.onClickPrimaryLeft)
 
-  self.primary_right_panel = self:addBevelPanel(400, 258, 130, 28, COL_AMBER)
-      :setLabel("Move Room", self.font, "center")
-  self.primary_right_btn = self.primary_right_panel:makeButton(0, 0, 130, 28, nil, self.onClickPrimaryRight)
+  self.primary_right_panel = self:addBevelPanel(418, 276, 132, 28, COL_AMBER)
+      :setLabel("Share Code", self.font, "center")
+  self.primary_right_btn = self.primary_right_panel:makeButton(0, 0, 132, 28, nil, self.onClickPrimaryRight)
 
-  -- Action Row 2 (y = 292, h = 26)
-  self.sec_left_panel = self:addBevelPanel(266, 292, 130, 26, COL_RED)
+  -- Action Row 2 (y = 310, h = 26)
+  self.sec_left_panel = self:addBevelPanel(282, 310, 132, 26, COL_RED)
       :setLabel("Delete", self.font, "center")
-  self.sec_left_btn = self.sec_left_panel:makeButton(0, 0, 130, 26, nil, self.onClickSecondaryLeft)
+  self.sec_left_btn = self.sec_left_panel:makeButton(0, 0, 132, 26, nil, self.onClickSecondaryLeft)
 
-  self.sec_right_panel = self:addBevelPanel(400, 292, 130, 26, COL_BLUE)
+  self.sec_right_panel = self:addBevelPanel(418, 310, 132, 26, COL_BLUE)
       :setLabel("Duplicate", self.font, "center")
-  self.sec_right_btn = self.sec_right_panel:makeButton(0, 0, 130, 26, nil, self.onClickSecondaryRight)
+  self.sec_right_btn = self.sec_right_panel:makeButton(0, 0, 132, 26, nil, self.onClickSecondaryRight)
 
-  -- Status strip (y = 324, h = 26)
-  self.status_panel = self:addBevelPanel(266, 324, 264, 26, COL_HEADER)
+  -- Status strip (y = 342, h = 30)
+  self.status_panel = self:addBevelPanel(282, 342, 268, 30, COL_HEADER)
       :setLabel(self.status_text, self.font, "center")
       :setAutoClip(true)
   self.status_panel.lowered = true
@@ -202,6 +224,8 @@ end
 function UIRoomBlueprints:getActiveItems()
   if self.active_tab == "blueprints" then
     return self.controller.getBlueprints()
+  elseif self.active_tab == "starters" then
+    return self.starter_blueprints
   else
     return self.hospital_rooms
   end
@@ -212,20 +236,26 @@ function UIRoomBlueprints:setStatus(msg)
   self.status_panel:setLabel(self.status_text, self.font, "center")
 end
 
+function UIRoomBlueprints:refreshThermostatButton()
+  local on = self.controller.isAutoThermostatEnabled and self.controller.isAutoThermostatEnabled() or false
+  self.thermo_panel:setLabel(on and "Thermostat: ON" or "Thermostat: OFF", self.font, "center")
+  self.thermo_panel:setColour(on and COL_GREEN or COL_BLUE)
+end
+
 function UIRoomBlueprints:refreshData()
   self.hospital_rooms = Core.listHospitalRooms(self.world, self.hospital)
+  self.starter_blueprints = self.controller.getStarters
+      and self.controller.getStarters(self.hospital, self.world)
+      or Core.getStarterBlueprints(self.hospital, self.world)
   local bps = self.controller.getBlueprints()
 
-  self.tab_bp_panel:setLabel(string.format("Blueprints (%d)", #bps), self.font, "center")
-  self.tab_rooms_panel:setLabel(string.format("Hospital (%d)", #self.hospital_rooms), self.font, "center")
+  self.tab_bp_panel:setLabel(string.format("Saved (%d)", #bps), self.font, "center")
+  self.tab_rooms_panel:setLabel(string.format("Rooms (%d)", #self.hospital_rooms), self.font, "center")
+  self.tab_starters_panel:setLabel(string.format("Starters (%d)", #self.starter_blueprints), self.font, "center")
 
-  if self.active_tab == "blueprints" then
-    self.tab_bp_panel:setColour(COL_TAB_ON)
-    self.tab_rooms_panel:setColour(COL_TAB_OFF)
-  else
-    self.tab_bp_panel:setColour(COL_TAB_OFF)
-    self.tab_rooms_panel:setColour(COL_TAB_ON)
-  end
+  self.tab_bp_panel:setColour(self.active_tab == "blueprints" and COL_TAB_ON or COL_TAB_OFF)
+  self.tab_rooms_panel:setColour(self.active_tab == "rooms" and COL_TAB_ON or COL_TAB_OFF)
+  self.tab_starters_panel:setColour(self.active_tab == "starters" and COL_TAB_ON or COL_TAB_OFF)
 
   local items = self:getActiveItems()
   if #items == 0 then
@@ -239,13 +269,14 @@ function UIRoomBlueprints:refreshData()
     if self.scroll_offset < 0 then self.scroll_offset = 0 end
   end
 
+  self:refreshThermostatButton()
   self:updateListRows()
   self:updateInspector()
 end
 
 function UIRoomBlueprints:updateListRows()
   local items = self:getActiveItems()
-  local is_bp = (self.active_tab == "blueprints")
+  local is_rooms = (self.active_tab == "rooms")
 
   for i = 1, NUM_ROWS do
     local idx = self.scroll_offset + i
@@ -255,7 +286,7 @@ function UIRoomBlueprints:updateListRows()
 
     if item then
       local label
-      if is_bp then
+      if not is_rooms then
         local nm = Core.unwrapString(item.name or item.room_name, item.room_id)
         local dim = string.format("(%dx%d)", item.width or 0, item.height or 0)
         if nm:find(dim, 1, true) then
@@ -282,16 +313,47 @@ function UIRoomBlueprints:updateListRows()
   self.scroll_down_btn:enable(self.scroll_offset < max_scroll)
 end
 
+function UIRoomBlueprints:renderBlueprintDetails(sel, is_starter)
+  local room_info = TheApp.rooms[sel.room_id]
+  local rname = room_info and Core.unwrapString(room_info.name, sel.room_id)
+      or Core.unwrapString(sel.room_name, sel.room_id)
+  local cost = Core.computeCost(sel, self.hospital, self.world)
+  local avail_ok, avail_err = Core.checkAvailability(sel, self.hospital, self.world, false)
+  local door_str = capitalize(sel.door and sel.door.wall or "?")
+  if sel.swing_doors then
+    door_str = door_str .. " (Swing)"
+  end
+  local win_count = sel.windows and #sel.windows or 0
+  local obj_count = sel.objects and #sel.objects or 0
+  local cost_line = self.world.free_build_mode and "Cost: FREE (Free Build)"
+      or string.format("Cost: $%d (Cash: $%d)", cost, self.hospital.balance)
+
+  local lines = {
+    "Type: " .. rname,
+    string.format("Size: %dx%d - Door: %s", sel.width, sel.height, door_str),
+    string.format("Windows: %d - Items: %d", win_count, obj_count),
+    cost_line,
+    avail_ok and (is_starter and "Pro Starter - Ready to stamp!" or "Status: Ready to stamp")
+        or ("Unavailable: " .. tostring(avail_err)),
+    "Contents:",
+  }
+  local summary_lines = wrapTextLines(Core.summarizeObjects(sel), 36, 4)
+  for _, sl in ipairs(summary_lines) do
+    lines[#lines + 1] = "  " .. sl
+  end
+  self.detail_body_panel:setLabel(lines, self.font, "left")
+  return avail_ok
+end
+
 function UIRoomBlueprints:updateInspector()
   local items = self:getActiveItems()
   local sel = (self.selected_index >= 1) and items[self.selected_index] or nil
-  local is_bp = (self.active_tab == "blueprints")
 
   if self.rename_box.active then
     self.rename_box:setActive(false)
   end
 
-  if is_bp then
+  if self.active_tab == "blueprints" then
     self.rename_panel:setVisible(true)
     self.rename_save_panel:setVisible(true)
     self.rename_box.enabled = (sel ~= nil)
@@ -301,44 +363,17 @@ function UIRoomBlueprints:updateInspector()
       local sel_name = Core.unwrapString(sel.name or sel.room_name, sel.room_id)
       self.detail_title_panel:setLabel(sel_name, self.font, "center")
       self.rename_box:setText(Core.unwrapString(sel.name, ""))
-
-      local room_info = TheApp.rooms[sel.room_id]
-      local rname = room_info and Core.unwrapString(room_info.name, sel.room_id)
-          or Core.unwrapString(sel.room_name, sel.room_id)
-      local cost = Core.computeCost(sel, self.hospital, self.world)
-      local avail_ok, avail_err = Core.checkAvailability(sel, self.hospital, self.world, false)
-      local door_str = capitalize(sel.door and sel.door.wall or "?")
-      if sel.swing_doors then
-        door_str = door_str .. " (Swing)"
-      end
-      local win_count = sel.windows and #sel.windows or 0
-      local obj_count = sel.objects and #sel.objects or 0
-      local cost_line = self.world.free_build_mode and "Cost: FREE (Free Build)"
-          or string.format("Cost: $%d (Cash: $%d)", cost, self.hospital.balance)
-
-      local lines = {
-        "Type: " .. rname,
-        string.format("Size: %dx%d - Door: %s", sel.width, sel.height, door_str),
-        string.format("Windows: %d - Items: %d", win_count, obj_count),
-        cost_line,
-        avail_ok and "Status: Ready to stamp" or ("Unavailable: " .. tostring(avail_err)),
-        "Contents:",
-      }
-      local summary_lines = wrapTextLines(Core.summarizeObjects(sel), 36, 4)
-      for _, sl in ipairs(summary_lines) do
-        lines[#lines + 1] = "  " .. sl
-      end
-      self.detail_body_panel:setLabel(lines, self.font, "left")
+      local avail_ok = self:renderBlueprintDetails(sel, false)
 
       self.primary_left_panel:setLabel("Stamp Blueprint", self.font, "center")
       self.primary_left_panel:setColour(COL_GREEN)
       self.primary_left_btn:enable(avail_ok)
       self.primary_left_btn:setTooltip("Place a complete copy of this room on the hospital map")
 
-      self.primary_right_panel:setLabel("Pick Move", self.font, "center")
-      self.primary_right_panel:setColour(COL_AMBER)
+      self.primary_right_panel:setLabel("Share Code", self.font, "center")
+      self.primary_right_panel:setColour(COL_BLUE)
       self.primary_right_btn:enable(true)
-      self.primary_right_btn:setTooltip("Click any existing room on the map to relocate it intact")
+      self.primary_right_btn:setTooltip("Export a CTHBP1 share code to copy and share with friends")
 
       self.sec_left_panel:setLabel("Delete", self.font, "center")
       self.sec_left_panel:setColour(COL_RED)
@@ -355,22 +390,24 @@ function UIRoomBlueprints:updateInspector()
       self.detail_body_panel:setLabel({
         "Your blueprint library is empty.",
         "",
-        "How to save a blueprint:",
-        "1. Click 'Pick Copy' above and click",
-        "   any built room in your hospital,",
-        "2. Hover a room and press Ctrl+Shift+C,",
-        "3. Or switch to the 'Hospital' tab.",
+        "Quick ways to get started:",
+        "1. Click 'Starters (6)' to stamp or load",
+        "   validated Pro Starter rooms!",
+        "2. Click 'Import Code' for CTHBP1 codes,",
+        "3. Or click 'Pick Copy' on any room.",
         "",
-        "Blueprints persist across levels!",
+        "Blueprints persist across all levels!",
       }, self.font, "left")
 
-      self.primary_left_panel:setLabel("Stamp Blueprint", self.font, "center")
+      self.primary_left_panel:setLabel("Load Starters", self.font, "center")
       self.primary_left_panel:setColour(COL_GREEN)
-      self.primary_left_btn:enable(false)
+      self.primary_left_btn:enable(true)
+      self.primary_left_btn:setTooltip("Add all 6 Pro Starter Templates to your saved library")
 
-      self.primary_right_panel:setLabel("Pick Move", self.font, "center")
-      self.primary_right_panel:setColour(COL_AMBER)
+      self.primary_right_panel:setLabel("Import Code", self.font, "center")
+      self.primary_right_panel:setColour(COL_BLUE)
       self.primary_right_btn:enable(true)
+      self.primary_right_btn:setTooltip("Paste a CTHBP1 share code to import a blueprint")
 
       self.sec_left_panel:setLabel("Delete", self.font, "center")
       self.sec_left_panel:setColour(COL_RED)
@@ -379,6 +416,37 @@ function UIRoomBlueprints:updateInspector()
       self.sec_right_panel:setLabel("Duplicate", self.font, "center")
       self.sec_right_panel:setColour(COL_BLUE)
       self.sec_right_btn:enable(false)
+    end
+  elseif self.active_tab == "starters" then
+    self.rename_panel:setVisible(false)
+    self.rename_save_panel:setVisible(false)
+    self.rename_box.enabled = false
+    self.rename_save_btn:enable(false)
+
+    if sel then
+      local sel_name = Core.unwrapString(sel.name or sel.room_name, sel.room_id)
+      self.detail_title_panel:setLabel(sel_name, self.font, "center")
+      local avail_ok = self:renderBlueprintDetails(sel, true)
+
+      self.primary_left_panel:setLabel("Stamp Starter", self.font, "center")
+      self.primary_left_panel:setColour(COL_GREEN)
+      self.primary_left_btn:enable(avail_ok)
+      self.primary_left_btn:setTooltip("Stamp this Pro Starter directly onto your hospital map")
+
+      self.primary_right_panel:setLabel("Save to Library", self.font, "center")
+      self.primary_right_panel:setColour(COL_AMBER)
+      self.primary_right_btn:enable(true)
+      self.primary_right_btn:setTooltip("Save this starter template into your editable Saved library")
+
+      self.sec_left_panel:setLabel("Load All (6)", self.font, "center")
+      self.sec_left_panel:setColour(COL_BLUE)
+      self.sec_left_btn:enable(true)
+      self.sec_left_btn:setTooltip("Add all missing Pro Starter templates to your Saved library")
+
+      self.sec_right_panel:setLabel("Share Code", self.font, "center")
+      self.sec_right_panel:setColour(COL_BLUE)
+      self.sec_right_btn:enable(true)
+      self.sec_right_btn:setTooltip("Export this starter template as a CTHBP1 share code")
     end
   else
     -- Hospital Rooms tab
@@ -440,9 +508,9 @@ function UIRoomBlueprints:updateInspector()
         "No finished rooms found in your",
         "hospital yet.",
         "",
-        "Build any room, then come back here",
-        "(or press Ctrl+Shift+C while hovering",
-        "a room) to copy or relocate it!",
+        "Try the Starters tab to stamp a ready",
+        "GP Office or Pharmacy immediately, or",
+        "build any room and copy it here!",
       }, self.font, "left")
 
       self.primary_left_panel:setLabel("Copy Blueprint", self.font, "center")
@@ -473,6 +541,13 @@ end
 
 function UIRoomBlueprints:onClickTabRooms()
   self.active_tab = "rooms"
+  self.scroll_offset = 0
+  self.selected_index = 1
+  self:refreshData()
+end
+
+function UIRoomBlueprints:onClickTabStarters()
+  self.active_tab = "starters"
   self.scroll_offset = 0
   self.selected_index = 1
   self:refreshData()
@@ -534,6 +609,28 @@ function UIRoomBlueprints:onClickPickMove()
   ctrl.startPickMove(ui)
 end
 
+function UIRoomBlueprints:onClickImportCode()
+  local ui = self.ui
+  local ctrl = self.controller
+  self:close()
+  ctrl.openShareImport(ui)
+end
+
+function UIRoomBlueprints:onClickAutoFurnish()
+  local ui = self.ui
+  local ctrl = self.controller
+  self:close()
+  ctrl.openCorridorFurnisher(ui)
+end
+
+function UIRoomBlueprints:onClickToggleThermostat()
+  local on = self.controller.toggleAutoThermostat()
+  self.ui:playSound("selectx.wav")
+  self:refreshThermostatButton()
+  self:setStatus(on and "Auto-Thermostat ON (comfort band 0.24-0.34)."
+      or "Auto-Thermostat OFF.")
+end
+
 function UIRoomBlueprints:onClickRename()
   if self.active_tab ~= "blueprints" then return end
   local bps = self.controller.getBlueprints()
@@ -557,14 +654,28 @@ end
 function UIRoomBlueprints:onClickPrimaryLeft()
   local items = self:getActiveItems()
   local sel = items[self.selected_index]
-  if not sel then return end
 
   if self.active_tab == "blueprints" then
+    if sel then
+      local ui = self.ui
+      local ctrl = self.controller
+      self:close()
+      ctrl.startStamp(ui, sel)
+    else
+      -- Empty library shortcut: Load All Starters!
+      local added = self.controller.loadAllStarters(self.hospital, self.world)
+      self.ui:playSound("YesX.wav")
+      self:setStatus(string.format("Loaded %d Pro Starter templates!", added))
+      self:refreshData()
+    end
+  elseif self.active_tab == "starters" then
+    if not sel then return end
     local ui = self.ui
     local ctrl = self.controller
     self:close()
     ctrl.startStamp(ui, sel)
   else
+    if not sel then return end
     local ok, msg = self.controller.copyRoomToLibrary(self.ui, sel)
     if ok then
       self.ui:playSound("YesX.wav")
@@ -580,11 +691,23 @@ end
 function UIRoomBlueprints:onClickPrimaryRight()
   local ui = self.ui
   local ctrl = self.controller
+  local items = self:getActiveItems()
+  local sel = items[self.selected_index]
+
   if self.active_tab == "blueprints" then
     self:close()
-    ctrl.startPickMove(ui)
+    if sel then
+      ctrl.openShareExport(ui, sel)
+    else
+      ctrl.openShareImport(ui)
+    end
+  elseif self.active_tab == "starters" then
+    if not sel then return end
+    local ok, msg = ctrl.saveStarterToLibrary(sel)
+    self.ui:playSound(ok and "YesX.wav" or "selectx.wav")
+    self:setStatus(msg)
+    self:refreshData()
   else
-    local sel = self.hospital_rooms[self.selected_index]
     if not sel then return end
     self:close()
     ctrl.startMoveRoom(ui, sel)
@@ -594,15 +717,24 @@ end
 function UIRoomBlueprints:onClickSecondaryLeft()
   local items = self:getActiveItems()
   local sel = items[self.selected_index]
-  if not sel then return end
 
   if self.active_tab == "blueprints" then
+    if not sel then return end
     local name = Core.unwrapString(sel.name, sel.room_id)
     self.controller.deleteBlueprint(self.selected_index)
     self:setStatus("Deleted: " .. name)
     self:refreshData()
+  elseif self.active_tab == "starters" then
+    local added = self.controller.loadAllStarters(self.hospital, self.world)
+    self.ui:playSound("YesX.wav")
+    if added > 0 then
+      self:setStatus(string.format("Added %d Pro Starter templates to Saved!", added))
+    else
+      self:setStatus("All 6 Pro Starters are already in Saved.")
+    end
+    self:refreshData()
   else
-    -- Center camera on the selected hospital room
+    if not sel then return end
     local cx = sel.x + sel.width / 2
     local cy = sel.y + sel.height / 2
     local sx, sy = self.ui.app.map:WorldToScreen(cx, cy)
@@ -623,6 +755,13 @@ function UIRoomBlueprints:onClickSecondaryRight()
       self:setStatus("Duplicated blueprint.")
       self:refreshData()
     end
+  elseif self.active_tab == "starters" then
+    local sel = self.starter_blueprints[self.selected_index]
+    if not sel then return end
+    local ui = self.ui
+    local ctrl = self.controller
+    self:close()
+    ctrl.openShareExport(ui, sel)
   else
     self:refreshData()
     self:setStatus("Hospital room list refreshed.")

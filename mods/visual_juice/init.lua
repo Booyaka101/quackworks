@@ -1,0 +1,210 @@
+-- Visual Juice & Floating Feedback (id = "visual_juice") - Entry Point
+-- Hooks GameUI:draw, Hospital/Patient/Machine/Doctor/Vip gameplay feedback,
+-- subscribes to cross-mod "floating_text" events, and wires Ctrl+Shift+J + Mods menu.
+
+local Popups = ModLoader.requireModFile("visual_juice", "popups.lua")
+local UIVisualJuice = ModLoader.requireModFile("visual_juice", "ui_visual_juice.lua")
+
+local MOD_ID = "visual_juice"
+local hooks_installed = false
+
+local function isGameplayUI(ui)
+  if ui == nil or not TheApp or TheApp.world == nil then return false end
+  if ModLoader and ModLoader.isMapEditor and ModLoader.isMapEditor(ui) then return false end
+  return not ui.map_editor
+    and not (TheApp.world.map and TheApp.world.map.level_number == "MAP EDITOR")
+end
+
+local function toggleDialog(ui)
+  local u = ui or (TheApp and TheApp.ui)
+  if not isGameplayUI(u) then return false end
+  local existing = u:getWindow(UIVisualJuice)
+  if existing then
+    existing:close()
+  else
+    ModLoader.openWindow(u, UIVisualJuice(u))
+  end
+  return true
+end
+
+local function installHooks()
+  if hooks_installed then return end
+  hooks_installed = true
+  Popups.loadSettings()
+
+  -- 1. Render floating popups ABOVE the hospital world map and BELOW all UI windows/dialogs
+  -- GameUI:draw draws app.map, resets canvas:scale(1), then calls Window.draw(self, canvas, 0, 0).
+  ModLoader.wrapMethod(Window, "draw", function(orig, self, canvas, x, y, ...)
+    if self == (TheApp and TheApp.ui) and isGameplayUI(self) then
+      Popups.draw(self, canvas)
+    end
+    return orig(self, canvas, x, y, ...)
+  end, MOD_ID)
+
+  -- 2. Cash payouts (Hospital:receiveMoneyForTreatment)
+  ModLoader.wrapMethod(Hospital, "receiveMoneyForTreatment", function(orig, self, patient, ...)
+    local amount = 0
+    local is_cure = false
+    if self:isPlayerHospital() and patient and not self.world.free_build_mode then
+      local disease_id = patient:getTreatmentDiseaseId()
+      local casebook = disease_id and self.disease_casebook and self.disease_casebook[disease_id]
+      if casebook then
+        is_cure = not casebook.pseudo
+        amount = (patient.pay_amount and patient.pay_amount > 0)
+            and patient.pay_amount or self:getTreatmentPrice(disease_id)
+      end
+    end
+    local r1, r2 = orig(self, patient, ...)
+    if amount and amount > 0 then
+      Popups.spawn({
+        text = "+$" .. Popups.formatNumber(amount),
+        color = is_cure and "green" or "mint",
+        entity = patient,
+        category = "cash",
+      })
+    end
+    return r1, r2
+  end, MOD_ID)
+
+  -- 3. Successful patient cure (Patient:cure)
+  ModLoader.wrapMethod(Patient, "cure", function(orig, self, ...)
+    local was_cured = self.cured == true
+    local r1, r2 = orig(self, ...)
+    if not was_cured and self.cured and self.hospital and self.hospital:isPlayerHospital() then
+      Popups.spawn({
+        text = "CURED!",
+        color = "green",
+        entity = self,
+        category = "cash",
+      })
+    end
+    return r1, r2
+  end, MOD_ID)
+
+  -- 4. Machine repaired (Machine:machineRepaired)
+  ModLoader.wrapMethod(Machine, "machineRepaired", function(orig, self, room, strength_reducible, ...)
+    local r1, r2 = orig(self, room, strength_reducible, ...)
+    if self.hospital and self.hospital:isPlayerHospital() then
+      Popups.spawn({
+        text = "REPAIRED!",
+        color = "cyan",
+        entity = self,
+        category = "repairs",
+      })
+    end
+    return r1, r2
+  end, MOD_ID)
+
+  -- 5. Doctor promotion & specialist graduation (Doctor:updateSkill)
+  ModLoader.wrapMethod(Doctor, "updateSkill", function(orig, self, trait, amount, ...)
+    local prof = self.profile
+    local was_junior = prof and prof.is_junior
+    local was_cons = prof and prof.is_consultant
+    local was_surg = prof and (prof.is_surgeon or 0) >= 1.0
+    local was_psych = prof and (prof.is_psychiatrist or 0) >= 1.0
+    local was_rsch = prof and (prof.is_researcher or 0) >= 1.0
+
+    local r1, r2 = orig(self, trait, amount, ...)
+
+    if prof and self.hospital and self.hospital:isPlayerHospital() then
+      if not was_cons and prof.is_consultant then
+        Popups.spawn({ text = "PROMOTED! CONSULTANT", color = "gold", entity = self, category = "staff" })
+      elseif was_junior and not prof.is_junior then
+        Popups.spawn({ text = "PROMOTED! DOCTOR", color = "gold", entity = self, category = "staff" })
+      elseif not was_surg and (prof.is_surgeon or 0) >= 1.0 then
+        Popups.spawn({ text = "QUALIFIED: SURGEON!", color = "purple", entity = self, category = "staff" })
+      elseif not was_psych and (prof.is_psychiatrist or 0) >= 1.0 then
+        Popups.spawn({ text = "QUALIFIED: PSYCHIATRIST!", color = "purple", entity = self, category = "staff" })
+      elseif not was_rsch and (prof.is_researcher or 0) >= 1.0 then
+        Popups.spawn({ text = "QUALIFIED: RESEARCHER!", color = "cyan", entity = self, category = "staff" })
+      end
+    end
+    return r1, r2
+  end, MOD_ID)
+
+  -- 6. VIP award (Vip:onDestroy)
+  ModLoader.wrapMethod(Vip, "onDestroy", function(orig, self, ...)
+    local hosp = self.last_hospital
+    local rating = self.vip_rating
+    local reward = self.cash_reward or 0
+    local is_free = self.world and self.world.free_build_mode
+    local tx, ty = self.tile_x, self.tile_y
+    local r1, r2 = orig(self, ...)
+    if hosp and hosp:isPlayerHospital() then
+      if is_free then
+        Popups.spawn({ text = "VIP +20 REP!", color = "gold", tile_x = tx, tile_y = ty, category = "staff" })
+      elseif rating and rating <= 7 and reward > 0 then
+        Popups.spawn({
+          text = "VIP +$" .. Popups.formatNumber(reward) .. "!",
+          color = "gold",
+          tile_x = tx,
+          tile_y = ty,
+          category = "staff",
+        })
+      end
+    end
+    return r1, r2
+  end, MOD_ID)
+
+  -- 7. Track external World:setSpeed calls so Turbo 5x indicator stays accurate
+  ModLoader.wrapMethod(World, "setSpeed", function(orig, self, new_speed, ...)
+    Popups.onExternalSetSpeed()
+    local r1, r2 = orig(self, new_speed, ...)
+    local u = TheApp and TheApp.ui
+    if u and u.getWindow then
+      local dlg = u:getWindow(UIVisualJuice)
+      if dlg then dlg:refresh() end
+    end
+    return r1, r2
+  end, MOD_ID)
+end
+
+installHooks()
+
+-- Cross-mod floating feedback event bus listener
+ModLoader.on("floating_text", function(evt)
+  if type(evt) == "string" then
+    Popups.spawn({ text = evt, color = "gold", category = "cross_mod" })
+  elseif type(evt) == "table" then
+    Popups.spawn({
+      text = evt.text,
+      color = evt.color or "gold",
+      entity = evt.entity,
+      room = evt.room,
+      tile_x = evt.tile_x or evt.x,
+      tile_y = evt.tile_y or evt.y,
+      screen = evt.screen,
+      duration = evt.duration,
+      category = evt.category or "cross_mod",
+    })
+  end
+end, MOD_ID)
+
+-- Advance popup lifetimes every frame tick (runs smoothly even during pauses)
+ModLoader.on("tick", function()
+  Popups.onTick()
+end, MOD_ID)
+
+ModLoader.on("save_pre", function()
+  Popups.onSavePre()
+end, MOD_ID)
+
+ModLoader.on("save_post", function()
+  Popups.onSavePost()
+end, MOD_ID)
+
+ModLoader.on("world_exited", function()
+  Popups.onWorldExited()
+end, MOD_ID)
+
+-- Register Ctrl+Shift+J hotkey (in-game only)
+ModLoader.registerHotkey("j", { "ctrl", "shift" }, "Visual Juice Settings", function(ui)
+  return toggleDialog(ui)
+end, { ingame_only = true })
+
+-- Register top-bar "Mods" menu entry
+ModLoader.addMenuAction("Visual Juice (Ctrl+Shift+J)", function(ui)
+  toggleDialog(ui)
+end)
+
+ModLoader.log(MOD_ID, "Visual Juice & Feedback v1.0.0 initialized (press Ctrl+Shift+J in-game).")

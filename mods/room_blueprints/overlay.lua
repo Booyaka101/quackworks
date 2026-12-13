@@ -59,6 +59,7 @@ function UIRoomBlueprintOverlay:UIRoomBlueprintOverlay(ui, mode, payload, contro
   self.last_tx = nil
   self.last_ty = nil
   self.hovered_room = nil
+  self.hovered_parcel_id = nil
   self.validation = nil
   self.cursor_x = ui.cursor_x or 0
   self.cursor_y = ui.cursor_y or 0
@@ -69,7 +70,7 @@ function UIRoomBlueprintOverlay:UIRoomBlueprintOverlay(ui, mode, payload, contro
 
   -- Suppress normal entity hit-testing while picking or stamping
   ui:setWorldHitTest(false)
-  if mode == "pick_copy" or mode == "pick_move" then
+  if mode == "pick_copy" or mode == "pick_move" or mode == "pick_plot" then
     ui:setCursor(ui.edit_room_cursor or ui.default_cursor)
   else
     ui:setCursor(ui.app.gfx:loadMainCursor("resize_room") or ui.default_cursor)
@@ -174,6 +175,31 @@ function UIRoomBlueprintOverlay:refreshAtScreenPos(sx, sy)
       end
     end
     return true
+  elseif self.mode == "pick_plot" then
+    local parcel_id = nil
+    if self.world:isOnMap(wx, wy) then
+      local flags = map:getCellFlags(wx, wy)
+      local player_id = self.hospital and self.hospital:getPlayerIndex() or 1
+      if flags.hospital and flags.owner == player_id and flags.parcelId and flags.parcelId > 0 then
+        parcel_id = flags.parcelId
+      end
+    end
+    self.hovered_parcel_id = parcel_id
+    if parcel_id then
+      local map_w, map_h = self.world.map.width, self.world.map.height
+      local player_id = self.hospital and self.hospital:getPlayerIndex() or 1
+      local flags = {}
+      for py = 2, map_h - 1 do
+        for px = 2, map_w - 1 do
+          map:getCellFlags(px, py, flags)
+          if flags.hospital and flags.owner == player_id and flags.parcelId == parcel_id
+              and flags.roomId == 0 and flags.passable then
+            self:paintCell(map, px, py, TILE_GOOD)
+          end
+        end
+      end
+    end
+    return true
   end
 
   -- Stamp or Move destination preview
@@ -271,6 +297,17 @@ function UIRoomBlueprintOverlay:onMouseDown(button, x, y)
         self.ui:playSound("wrong2.wav")
       end
       return true
+    elseif self.mode == "pick_plot" then
+      if self.hovered_parcel_id then
+        local pid = self.hovered_parcel_id
+        self:close()
+        if self.controller and self.controller.onPlotPicked then
+          self.controller.onPlotPicked(self.ui, pid)
+        end
+      else
+        self.ui:playSound("wrong2.wav")
+      end
+      return true
     elseif self.mode == "stamp" then
       local val = self.validation
       if val and val.valid and self.last_tx and self.last_ty then
@@ -359,6 +396,17 @@ function UIRoomBlueprintOverlay:draw(canvas, x, y)
     else
       sub_line = "Hover over a room to relocate - Right-click or Esc to cancel"
       badge_text = "Pick room to move"
+    end
+  elseif self.mode == "pick_plot" then
+    title_line = "CORRIDOR AUTO-FURNISHER - Click an owned plot"
+    if self.hovered_parcel_id then
+      sub_line = string.format("Plot #%d highlighted - Left-click to preview layout, Right-click or Esc cancel",
+          self.hovered_parcel_id)
+      badge_text = string.format("Furnish Plot #%d", self.hovered_parcel_id)
+      border_r, border_g, border_b = 46, 204, 113
+    else
+      sub_line = "Hover over an owned hospital plot - Right-click or Esc to cancel"
+      badge_text = "Pick owned plot"
     end
   else
     local bp = self.blueprint

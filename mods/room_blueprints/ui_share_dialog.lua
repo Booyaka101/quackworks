@@ -1,0 +1,259 @@
+-- Room Blueprints & Relocator: Share & Import Blueprint Code Dialog (CTHBP1)
+-- Native UIResizable modal (460x220 logical px, crisp at 4K ui_scale = 3).
+-- Zero closures; mod_transient = true; 100% Font01V-safe ASCII.
+
+local Core = ModLoader.requireModFile("room_blueprints", "blueprint_core.lua")
+
+local COL_BG      = { red = 138, green = 148, blue = 186 }
+local COL_HEADER  = { red = 78,  green = 96,  blue = 142 }
+local COL_PANEL   = { red = 104, green = 116, blue = 154 }
+local COL_TEXTBOX = { red = 84,  green = 94,  blue = 128 }
+local COL_GREEN   = { red = 64,  green = 146, blue = 96  }
+local COL_BLUE    = { red = 78,  green = 118, blue = 172 }
+local COL_AMBER   = { red = 184, green = 128, blue = 56  }
+local COL_RED     = { red = 176, green = 74,  blue = 74  }
+
+local function wrapFixed(str, width, max_lines)
+  local lines = {}
+  local s = tostring(str or "")
+  if #s == 0 then return { "(Empty - click Paste Clipboard or type CTHBP1:...)" } end
+  local pos = 1
+  while pos <= #s and #lines < max_lines do
+    local chunk = s:sub(pos, pos + width - 1)
+    if #lines == max_lines - 1 and pos + width - 1 < #s then
+      chunk = chunk:sub(1, math.max(1, width - 3)) .. "..."
+    end
+    lines[#lines + 1] = chunk
+    pos = pos + width
+  end
+  return lines
+end
+
+if not rawget(_G, "UIBlueprintShareDialog") then
+  class "UIBlueprintShareDialog" (UIResizable)
+end
+
+local UIBlueprintShareDialog = _G["UIBlueprintShareDialog"]
+
+-- mode: "export" or "import"
+function UIBlueprintShareDialog:UIBlueprintShareDialog(ui, controller, mode, blueprint)
+  self:UIResizable(ui, 460, 224, COL_BG)
+
+  self.ui = ui
+  self.world = ui.app.world
+  self.hospital = ui.hospital
+  self.controller = controller
+  self.mode = (mode == "export" and blueprint) and "export" or "import"
+  self.blueprint = blueprint
+  self.share_code = ""
+  self.reopen_library_on_close = true
+
+  self.mod_transient = true
+  self.modal_class = "main"
+  self.esc_closes = true
+  self.resizable = false
+  self.default_button_sound = "selectx.wav"
+  self:setDefaultPosition(0.5, 0.5)
+
+  self.font = ui.app.gfx:loadFontAndSpriteTable(
+      "QData", "Font01V", nil, nil, { ttf_shadow = true, apply_ui_scale = true })
+
+  -- Header
+  self.title_panel = self:addBevelPanel(10, 8, 404, 24, COL_HEADER)
+      :setLabel("Blueprint Share Code", self.font, "center")
+  self.title_panel.lowered = true
+
+  self:addBevelPanel(418, 8, 32, 24, COL_RED)
+      :setLabel("X", self.font, "center")
+      :makeButton(0, 0, 32, 24, nil, self.close)
+      :setTooltip("Close Share Code dialog (Esc)")
+
+  -- Subtitle & instructions
+  self.info_panel = self:addBevelPanel(10, 38, 440, 22, COL_PANEL)
+      :setLabel("", self.font, "left")
+      :setAutoClip(true)
+  self.info_panel.lowered = true
+
+  -- Editable single-line Textbox (supports typing or clipboard paste)
+  self.code_panel = self:addBevelPanel(10, 66, 440, 24, COL_TEXTBOX)
+      :setLabel("", self.font, "left")
+      :setAutoClip(true)
+  self.code_panel.lowered = true
+  self.code_box = self.code_panel:makeTextbox(nil, nil)
+      :allowedInput("all")
+      :characterLimit(2048)
+
+  -- Wrapped code preview panel (so full CTHBP1 code is readable at a glance)
+  self.preview_panel = self:addBevelPanel(10, 96, 440, 56, COL_PANEL)
+      :setLabel({ "" }, self.font, "left")
+  self.preview_panel.lowered = true
+
+  -- Action buttons row (y = 158, h = 26)
+  self.btn_left_panel = self:addBevelPanel(10, 158, 144, 26, COL_GREEN)
+      :setLabel("Copy Clipboard", self.font, "center")
+  self.btn_left = self.btn_left_panel:makeButton(0, 0, 144, 26, nil, self.onClickLeft)
+
+  self.btn_mid_panel = self:addBevelPanel(158, 158, 144, 26, COL_BLUE)
+      :setLabel("Switch to Import", self.font, "center")
+  self.btn_mid = self.btn_mid_panel:makeButton(0, 0, 144, 26, nil, self.onClickMiddle)
+
+  self.btn_right_panel = self:addBevelPanel(306, 158, 144, 26, COL_AMBER)
+      :setLabel("Back to Library", self.font, "center")
+  self.btn_right = self.btn_right_panel:makeButton(0, 0, 144, 26, nil, self.onClickBack)
+
+  -- Status strip (y = 190, h = 24)
+  self.status_panel = self:addBevelPanel(10, 190, 440, 24, COL_HEADER)
+      :setLabel("Ready.", self.font, "center")
+      :setAutoClip(true)
+  self.status_panel.lowered = true
+
+  self:refreshMode()
+end
+
+function UIBlueprintShareDialog:setStatus(msg)
+  self.status_panel:setLabel(tostring(msg or ""), self.font, "center")
+end
+
+function UIBlueprintShareDialog:refreshPreview(code_str)
+  self.preview_panel:setLabel(wrapFixed(code_str, 54, 3), self.font, "left")
+end
+
+function UIBlueprintShareDialog:refreshMode()
+  if self.code_box.active then
+    self.code_box:setActive(false)
+  end
+
+  if self.mode == "export" and self.blueprint then
+    local code, err = Core.exportShareCode(self.blueprint)
+    self.share_code = code or ""
+    local nm = Core.unwrapString(self.blueprint.name or self.blueprint.room_name, self.blueprint.room_id)
+    self.title_panel:setLabel("Export Blueprint Code (CTHBP1)", self.font, "center")
+    self.info_panel:setLabel(" Share: " .. nm, self.font, "left")
+    self.code_box:setText(self.share_code)
+    self:refreshPreview(self.share_code)
+
+    self.btn_left_panel:setLabel("Copy Clipboard", self.font, "center")
+    self.btn_left_panel:setColour(COL_GREEN)
+    self.btn_left:enable(#self.share_code > 0)
+    self.btn_left:setTooltip("Copy this CTHBP1 share code to your system clipboard")
+
+    self.btn_mid_panel:setLabel("Import a Code", self.font, "center")
+    self.btn_mid_panel:setColour(COL_BLUE)
+    self.btn_mid:enable(true)
+    self.btn_mid:setTooltip("Switch to Import mode to paste a friend's blueprint code")
+
+    if err then
+      self:setStatus("Export error: " .. tostring(err))
+    else
+      self:setStatus(string.format("Code ready (%d chars) - click Copy Clipboard.", #self.share_code))
+    end
+  else
+    self.mode = "import"
+    self.title_panel:setLabel("Import Blueprint Code (CTHBP1)", self.font, "center")
+    self.info_panel:setLabel(" Click Paste Clipboard or type a CTHBP1 code below:", self.font, "left")
+    self.code_box:setText(self.share_code or "")
+    self:refreshPreview(self.share_code or "")
+
+    self.btn_left_panel:setLabel("Paste Clipboard", self.font, "center")
+    self.btn_left_panel:setColour(COL_BLUE)
+    self.btn_left:enable(true)
+    self.btn_left:setTooltip("Read a CTHBP1 blueprint code from your system clipboard")
+
+    self.btn_mid_panel:setLabel("Import Code", self.font, "center")
+    self.btn_mid_panel:setColour(COL_GREEN)
+    self.btn_mid:enable(true)
+    self.btn_mid:setTooltip("Validate and save this blueprint to your library")
+
+    self:setStatus("Paste a CTHBP1 share code and click Import Code.")
+  end
+end
+
+function UIBlueprintShareDialog:setCodeText(str)
+  self.share_code = tostring(str or "")
+  if self.code_box.active then
+    self.code_box:setActive(false)
+  end
+  self.code_box:setText(self.share_code)
+  self:refreshPreview(self.share_code)
+end
+
+function UIBlueprintShareDialog:onClickLeft()
+  if self.mode == "export" then
+    local code = self.share_code
+    if not code or #code == 0 then
+      self.ui:playSound("wrong2.wav")
+      self:setStatus("Nothing to copy.")
+      return
+    end
+    local ok = false
+    if ModLoader and ModLoader.setClipboardText then
+      ok = ModLoader.setClipboardText(code)
+    end
+    if ok then
+      self.ui:playSound("YesX.wav")
+      self:setStatus("Copied CTHBP1 share code to clipboard!")
+    else
+      self.ui:playSound("selectx.wav")
+      self:setStatus("Clipboard unavailable - copy code from box above.")
+    end
+  else
+    local text = nil
+    if ModLoader and ModLoader.getClipboardText then
+      text = ModLoader.getClipboardText()
+    end
+    if type(text) == "string" and #text > 0 then
+      local cleaned = text:gsub("[%r%n]+", ""):match("^%s*(.-)%s*$")
+      self:setCodeText(cleaned)
+      self.ui:playSound("YesX.wav")
+      self:setStatus(string.format("Pasted %d chars - click Import Code to save.", #cleaned))
+    else
+      self.ui:playSound("wrong2.wav")
+      self:setStatus("Clipboard is empty or unavailable.")
+    end
+  end
+end
+
+function UIBlueprintShareDialog:onClickMiddle()
+  if self.mode == "export" then
+    self.mode = "import"
+    self.share_code = ""
+    self:refreshMode()
+    return
+  end
+
+  if self.code_box.active then
+    self.code_box:setActive(false)
+  end
+  local raw = tostring(self.code_box.text or self.share_code or "")
+  self:refreshPreview(raw)
+
+  local ok, res_or_err = self.controller.importShareCode(self.ui, raw)
+  if ok then
+    self.ui:playSound("YesX.wav")
+    local ui = self.ui
+    local ctrl = self.controller
+    self.reopen_library_on_close = false
+    self:close()
+    ctrl.openLibrary(ui, "blueprints", res_or_err)
+  else
+    self.ui:playSound("wrong2.wav")
+    self:setStatus(tostring(res_or_err or "Invalid blueprint code"))
+  end
+end
+
+function UIBlueprintShareDialog:onClickBack()
+  local ui = self.ui
+  local ctrl = self.controller
+  self.reopen_library_on_close = false
+  self:close()
+  ctrl.openLibrary(ui, "blueprints")
+end
+
+function UIBlueprintShareDialog:close()
+  if self.code_box and self.code_box.active then
+    self.code_box:setActive(false)
+  end
+  UIResizable.close(self)
+end
+
+return UIBlueprintShareDialog
