@@ -1,0 +1,561 @@
+-- Room Blueprints & Relocator (Flagship Mod 1 for CorsixTH+)
+-- Entry point: manages persistent blueprint library, hotkeys, menu actions,
+-- interactive map overlays, and safe room evacuation/relocation lifecycle.
+
+local MOD_ID = "room_blueprints"
+local DATA_FILE = "blueprints.lua"
+
+local Core = ModLoader.requireModFile(MOD_ID, "blueprint_core.lua")
+local UIRoomBlueprintOverlay = ModLoader.requireModFile(MOD_ID, "overlay.lua")
+local UIRoomBlueprints = ModLoader.requireModFile(MOD_ID, "ui_blueprints.lua")
+
+-- Module-local state (never attached to World/Hospital/Room for 100% save safety)
+local blueprints = {}
+local active_overlay = nil
+local pending_op = nil
+
+local function sanitizeSavedString(s, fallback)
+  local str = Core.unwrapString(s, fallback)
+  local cleaned = str:gsub("LocalisedString%s+Current value:", "")
+  return cleaned
+end
+
+local function cloneBlueprint(bp)
+  local windows = {}
+  for i, w in ipairs(bp.windows or {}) do
+    windows[i] = { dx = w.dx, dy = w.dy, wall = w.wall }
+  end
+  local objects = {}
+  for i, o in ipairs(bp.objects or {}) do
+    objects[i] = { id = o.id, dx = o.dx, dy = o.dy, direction = o.direction }
+  end
+  return {
+    name = sanitizeSavedString(bp.name or bp.room_name or bp.room_id, "Blueprint"),
+    room_id = bp.room_id,
+    room_name = sanitizeSavedString(bp.room_name or bp.room_id, ""),
+    width = bp.width,
+    height = bp.height,
+    swing_doors = bp.swing_doors and true or false,
+    door = {
+      dx = bp.door.dx,
+      dy = bp.door.dy,
+      wall = bp.door.wall,
+    },
+    windows = windows,
+    objects = objects,
+    estimated_cost = bp.estimated_cost or 0,
+  }
+end
+
+local function loadLibrary()
+  local data = ModLoader.loadData(MOD_ID, DATA_FILE)
+  local dirty = false
+  if type(data) == "table" and type(data.blueprints) == "table" then
+    blueprints = {}
+    for _, bp in ipairs(data.blueprints) do
+      if type(bp) == "table" and bp.room_id and bp.width and bp.height and bp.door then
+        local cloned = cloneBlueprint(bp)
+        if cloned.name ~= bp.name or cloned.room_name ~= bp.room_name then
+          dirty = true
+        end
+        blueprints[#blueprints + 1] = cloned
+      end
+    end
+  else
+    blueprints = {}
+  end
+  if dirty then
+    saveLibrary()
+  end
+end
+
+local function saveLibrary()
+  local ok, err = ModLoader.saveData(MOD_ID, {
+    version = 1,
+    blueprints = blueprints,
+  }, DATA_FILE)
+  if not ok then
+    ModLoader.log(MOD_ID, "Failed to save blueprints: " .. tostring(err))
+  end
+end
+
+local function makeUniqueName(base_name)
+  local exists = {}
+  for _, bp in ipairs(blueprints) do
+    exists[bp.name] = true
+  end
+  if not exists[base_name] then
+    return base_name
+  end
+  local n = 2
+  while exists[base_name .. " #" .. n] do
+    n = n + 1
+  end
+  return base_name .. " #" .. n
+end
+
+local function isGameplayUI(ui)
+  return ui ~= nil
+      and ui.app ~= nil
+      and ui.app.world ~= nil
+      and ui.hospital ~= nil
+      and not ui.map_editor
+end
+
+local function closeOverlay()
+  if active_overlay and not active_overlay.closed then
+    active_overlay:close()
+  end
+  active_overlay = nil
+end
+
+local function cancelPendingOp(restore_room)
+  if not pending_op then return end
+  local op = pending_op
+  pending_op = nil
+  if restore_room and op.kind == "move" and op.source_room and op.world then
+    local room = op.source_room
+    if op.world.rooms and op.world.rooms[room.id] == room and not room.is_active and not room.crashed then
+      op.world:markRoomAsBuilt(room)
+    end
+  end
+end
+
+local function executeStampNow(ui, bp, tx, ty)
+  local world = ui.app.world
+  local hospital = ui.hospital
+  local val = Core.validatePlacement(bp, tx, ty, world, hospital, nil)
+  if not val.valid then
+    ui:playSound("wrong2.wav")
+    ModLoader.notify(ui, "Cannot stamp blueprint: " .. tostring(val.reason or "invalid location"))
+    return false
+  end
+
+  local room, err = Core.buildRoomFromBlueprint(bp, tx, ty, world, hospital, ui, {
+    is_move = false,
+    cost = val.cost,
+  })
+  if not room then
+    ui:playSound("wrong2.wav")
+    ModLoader.notify(ui, "Stamp failed: " .. tostring(err))
+    return false
+  end
+
+  ui:playSound("YesX.wav")
+  local cost_str = (val.cost > 0 and not world.free_build_mode) and (" ($" .. tostring(val.cost) .. ")") or ""
+  ModLoader.notify(ui, "Stamped " .. Core.unwrapString(bp.name, bp.room_id) .. cost_str .. "!")
+  return true
+end
+
+local function executeMoveNow(ui, source_room, bp, tx, ty)
+  local world = ui.app.world
+  local hospital = ui.hospital
+
+  -- Verify source room still exists and is intact
+  if not source_room or not world.rooms[source_room.id] or source_room.crashed then
+    ModLoader.notify(ui, "Move cancelled: source room no longer exists.")
+    return false
+  end
+
+  local val = Core.validatePlacement(bp, tx, ty, world, hospital, source_room)
+  if not val.valid then
+    if not source_room.is_active then
+      world:markRoomAsBuilt(source_room)
+    end
+    ui:playSound("wrong2.wav")
+    ModLoader.notify(ui, "Cannot move room: " .. tostring(val.reason or "invalid destination"))
+    return false
+  end
+
+  -- Re-capture exact object states (machine strength/times_used, plant state) right before teardown
+  local fresh_bp, saved_states = Core.captureRoom(source_room, world, true)
+  if not fresh_bp then
+    if not source_room.is_active then
+      world:markRoomAsBuilt(source_room)
+    end
+    ui:playSound("wrong2.wav")
+    ModLoader.notify(ui, "Move failed: could not capture room state.")
+    return false
+  end
+
+  local old_x, old_y = source_room.x, source_room.y
+  Core.removeRoomClean(source_room, world, ui)
+
+  local new_room, err = Core.buildRoomFromBlueprint(fresh_bp, tx, ty, world, hospital, ui, {
+    is_move = true,
+    saved_states = saved_states,
+    cost = val.cost,
+  })
+  if not new_room then
+    -- Attempt clean rollback to original coordinates
+    ModLoader.log(MOD_ID, "Move build failed (" .. tostring(err) .. "), rolling back to original position.")
+    Core.buildRoomFromBlueprint(fresh_bp, old_x, old_y, world, hospital, ui, {
+      is_move = true,
+      saved_states = saved_states,
+      cost = 0,
+    })
+    ui:playSound("wrong2.wav")
+    ModLoader.notify(ui, "Move failed and was restored cleanly.")
+    return false
+  end
+
+  ui:playSound("YesX.wav")
+  local fee_str = (val.cost > 0 and not world.free_build_mode) and (" ($" .. tostring(val.cost) .. " relocation fee)") or ""
+  ModLoader.notify(ui, "Relocated " .. Core.unwrapString(fresh_bp.room_name, fresh_bp.room_id) .. " intact" .. fee_str .. "!")
+  return true
+end
+
+local function tryFinishPendingOp()
+  if not pending_op then return end
+  local op = pending_op
+  local world = op.world
+
+  if op.kind == "move" then
+    if not op.source_room or not world.rooms[op.source_room.id] or op.source_room.crashed then
+      pending_op = nil
+      return
+    end
+    local occupants = Core.countRoomOccupants(op.source_room)
+    local blockers = Core.findAndNudgeObscuringHumanoids(
+        op.tx, op.ty, op.bp.width, op.bp.height, world, op.source_room, false)
+    if occupants == 0 and #blockers == 0 then
+      pending_op = nil
+      executeMoveNow(op.ui, op.source_room, op.bp, op.tx, op.ty)
+    end
+  elseif op.kind == "stamp" then
+    local blockers = Core.findAndNudgeObscuringHumanoids(
+        op.tx, op.ty, op.bp.width, op.bp.height, world, nil, false)
+    if #blockers == 0 then
+      pending_op = nil
+      executeStampNow(op.ui, op.bp, op.tx, op.ty)
+    end
+  end
+end
+
+-- Forward declaration for controller methods
+local Controller = {}
+
+function Controller.getBlueprints()
+  return blueprints
+end
+
+function Controller.copyRoomToLibrary(ui, room)
+  if not isGameplayUI(ui) then
+    return false, "Must be in-game to copy a room."
+  end
+  local bp, err = Core.captureRoom(room, ui.app.world, false)
+  if not bp then
+    return false, err or "Could not capture room."
+  end
+  bp.name = makeUniqueName(bp.name)
+  table.insert(blueprints, 1, bp)
+  saveLibrary()
+  return true, "Saved blueprint: " .. bp.name
+end
+
+function Controller.renameBlueprint(index, new_name)
+  local bp = blueprints[index]
+  if not bp then return false end
+  bp.name = new_name
+  saveLibrary()
+  return true
+end
+
+function Controller.deleteBlueprint(index)
+  if not blueprints[index] then return false end
+  table.remove(blueprints, index)
+  saveLibrary()
+  return true
+end
+
+function Controller.duplicateBlueprint(index)
+  local bp = blueprints[index]
+  if not bp then return nil end
+  local copy = cloneBlueprint(bp)
+  copy.name = makeUniqueName(copy.name)
+  table.insert(blueprints, index + 1, copy)
+  saveLibrary()
+  return index + 1
+end
+
+local function closeConflictingWindows(ui)
+  closeOverlay()
+  local UIFullscreenCls = rawget(_G, "UIFullscreen")
+  if UIFullscreenCls then
+    local fs = ui:getWindow(UIFullscreenCls)
+    if fs then fs:close() end
+  end
+  local existing_lib = ui:getWindow(UIRoomBlueprints)
+  if existing_lib then
+    existing_lib:close()
+  end
+end
+
+function Controller.openLibrary(ui, initial_tab, status_msg)
+  if not isGameplayUI(ui) then return end
+  closeOverlay()
+  local existing = ui:getWindow(UIRoomBlueprints)
+  if existing then
+    if initial_tab then
+      existing.active_tab = initial_tab
+    end
+    if status_msg then
+      existing:setStatus(status_msg)
+    end
+    existing:refreshData()
+    existing:bringToTop()
+    return
+  end
+  local dlg = UIRoomBlueprints(ui, Controller, initial_tab, status_msg)
+  ModLoader.openWindow(ui, dlg)
+end
+
+function Controller.toggleLibrary(ui)
+  if not isGameplayUI(ui) then return end
+  local existing = ui:getWindow(UIRoomBlueprints)
+  if existing then
+    existing:close()
+    return
+  end
+  Controller.openLibrary(ui)
+end
+
+function Controller.startPickCopy(ui)
+  if not isGameplayUI(ui) then return end
+  closeConflictingWindows(ui)
+  active_overlay = UIRoomBlueprintOverlay(ui, "pick_copy", nil, Controller)
+  ModLoader.openWindow(ui, active_overlay)
+end
+
+function Controller.startPickMove(ui)
+  if not isGameplayUI(ui) then return end
+  closeConflictingWindows(ui)
+  active_overlay = UIRoomBlueprintOverlay(ui, "pick_move", nil, Controller)
+  ModLoader.openWindow(ui, active_overlay)
+end
+
+function Controller.startStamp(ui, bp)
+  if not isGameplayUI(ui) or not bp then return end
+  closeConflictingWindows(ui)
+  active_overlay = UIRoomBlueprintOverlay(ui, "stamp", { blueprint = bp }, Controller)
+  ModLoader.openWindow(ui, active_overlay)
+end
+
+function Controller.startMoveRoom(ui, room)
+  if not isGameplayUI(ui) or not Core.isRoomValidForBlueprint(room) then
+    if ui then
+      ModLoader.notify(ui, "Select a finished, active room to move.")
+    end
+    return
+  end
+  local bp, err = Core.captureRoom(room, ui.app.world, false)
+  if not bp then
+    ModLoader.notify(ui, "Cannot move room: " .. tostring(err))
+    return
+  end
+  closeConflictingWindows(ui)
+  active_overlay = UIRoomBlueprintOverlay(ui, "move", {
+    blueprint = bp,
+    source_room = room,
+  }, Controller)
+  ModLoader.openWindow(ui, active_overlay)
+end
+
+function Controller.onOverlayClosed(overlay)
+  if active_overlay == overlay then
+    active_overlay = nil
+  end
+end
+
+function Controller.onRoomPickedForCopy(ui, room)
+  local ok, msg = Controller.copyRoomToLibrary(ui, room)
+  if ok then
+    ui:playSound("YesX.wav")
+    ModLoader.notify(ui, msg)
+    Controller.openLibrary(ui, "blueprints", msg)
+  else
+    ui:playSound("wrong2.wav")
+    ModLoader.notify(ui, msg or "Failed to copy room.")
+  end
+end
+
+function Controller.onRoomPickedForMove(ui, room)
+  Controller.startMoveRoom(ui, room)
+end
+
+function Controller.onStampConfirmed(ui, bp, tx, ty)
+  local world = ui.app.world
+  local blockers = Core.findAndNudgeObscuringHumanoids(tx, ty, bp.width, bp.height, world, nil, true)
+  if #blockers == 0 then
+    executeStampNow(ui, bp, tx, ty)
+  else
+    cancelPendingOp(true)
+    pending_op = {
+      kind = "stamp",
+      ui = ui,
+      world = world,
+      hospital = ui.hospital,
+      bp = cloneBlueprint(bp),
+      tx = tx,
+      ty = ty,
+      ticks = 0,
+      max_ticks = 450,
+    }
+    if world:isPaused() then
+      ModLoader.notify(ui, "Unpause briefly so people can step out of the build area.")
+    else
+      ModLoader.notify(ui, "Clearing people from build area before stamping...")
+    end
+  end
+end
+
+function Controller.onMoveConfirmed(ui, source_room, bp, tx, ty)
+  local world = ui.app.world
+  cancelPendingOp(true)
+
+  local occupants = Core.countRoomOccupants(source_room)
+  local blockers = Core.findAndNudgeObscuringHumanoids(
+      tx, ty, bp.width, bp.height, world, source_room, true)
+
+  if occupants == 0 and #blockers == 0 then
+    executeMoveNow(ui, source_room, bp, tx, ty)
+  else
+    Core.evacuateRoom(source_room)
+    pending_op = {
+      kind = "move",
+      ui = ui,
+      world = world,
+      hospital = ui.hospital,
+      source_room = source_room,
+      bp = cloneBlueprint(bp),
+      tx = tx,
+      ty = ty,
+      ticks = 0,
+      max_ticks = 600,
+    }
+    if world:isPaused() then
+      ModLoader.notify(ui, "Unpause briefly so staff and patients can exit before moving room.")
+    else
+      ModLoader.notify(ui, "Evacuating " .. Core.unwrapString(source_room.room_info.name, source_room.room_info.id) .. " before relocating...")
+    end
+  end
+end
+
+local function quickCopyHoveredOrPick(ui)
+  if not isGameplayUI(ui) then return false end
+  local world = ui.app.world
+  if ui.cursor_x and ui.cursor_y then
+    local wx, wy = ui:ScreenToWorld(ui.cursor_x, ui.cursor_y)
+    wx, wy = math.floor(wx), math.floor(wy)
+    if world:isOnMap(wx, wy) then
+      local room = world:getRoom(wx, wy)
+      if room and room.hospital == ui.hospital and Core.isRoomValidForBlueprint(room) then
+        local ok, msg = Controller.copyRoomToLibrary(ui, room)
+        if ok then
+          ui:playSound("YesX.wav")
+          ModLoader.notify(ui, msg)
+          local lib = ui:getWindow(UIRoomBlueprints)
+          if lib then
+            lib:setStatus(msg)
+            lib:refreshData()
+          end
+          return true
+        end
+      end
+    end
+  end
+  Controller.startPickCopy(ui)
+  return true
+end
+
+-- Load saved blueprints on startup
+loadLibrary()
+
+-- Intercept Room:enterEditMode during pending room relocation so evacuating a room
+-- completes our Move instead of popping open CorsixTH's vanilla UIEditRoom.
+ModLoader.wrapMethod(Room, "enterEditMode", function(orig, self, ...)
+  if pending_op and pending_op.kind == "move" and pending_op.source_room == self then
+    tryFinishPendingOp()
+    return
+  end
+  return orig(self, ...)
+end, MOD_ID)
+
+-- Poll pending evacuations / area clears on world ticks
+ModLoader.on("world_tick", function(world)
+  if not pending_op then return end
+  if pending_op.world ~= world then
+    pending_op = nil
+    return
+  end
+
+  pending_op.ticks = pending_op.ticks + 1
+  if pending_op.ticks % 25 == 0 then
+    local op = pending_op
+    Core.findAndNudgeObscuringHumanoids(
+        op.tx, op.ty, op.bp.width, op.bp.height, world, op.source_room, true)
+    if op.kind == "move" and op.source_room then
+      Core.evacuateRoom(op.source_room)
+    end
+  end
+
+  tryFinishPendingOp()
+
+  if pending_op and pending_op.ticks >= pending_op.max_ticks then
+    local op = pending_op
+    cancelPendingOp(true)
+    if op.ui then
+      op.ui:playSound("wrong2.wav")
+      ModLoader.notify(op.ui, "Room action timed out waiting for area to clear.")
+    end
+  end
+end, MOD_ID)
+
+-- Escape cancels active placement/picker overlay cleanly
+ModLoader.on("key_press", function(key)
+  if key == "escape" and active_overlay and not active_overlay.closed then
+    if active_overlay.ui then
+      active_overlay.ui:playSound("no4.wav")
+    end
+    closeOverlay()
+    return true
+  end
+end, MOD_ID)
+
+-- Save-game safety: always close overlays (clearing layer 4) and restore any pending room before persist.dump
+ModLoader.on("save_pre", function()
+  closeOverlay()
+  cancelPendingOp(true)
+end, MOD_ID)
+
+-- Reset transient state when leaving a level
+ModLoader.on("world_exited", function()
+  active_overlay = nil
+  pending_op = nil
+end, MOD_ID)
+
+-- Register hotkeys
+ModLoader.registerHotkey("f6", nil, "Room Blueprints & Relocator", function(ui)
+  if not isGameplayUI(ui) then return false end
+  Controller.toggleLibrary(ui)
+  return true
+end, { ingame_only = true })
+
+ModLoader.registerHotkey("c", { "ctrl", "shift" }, "Copy Room Blueprint", function(ui)
+  return quickCopyHoveredOrPick(ui)
+end, { ingame_only = true })
+
+-- Register Mods menu actions
+ModLoader.addMenuAction("Room Blueprints Library (F6)", function(ui)
+  Controller.openLibrary(ui, "blueprints")
+end)
+
+ModLoader.addMenuAction("Copy Room Blueprint (Ctrl+Shift+C)", function(ui)
+  Controller.startPickCopy(ui)
+end)
+
+ModLoader.addMenuAction("Move Room Intact", function(ui)
+  Controller.startPickMove(ui)
+end)
+
+ModLoader.log(MOD_ID, string.format("Loaded (%d saved blueprints).", #blueprints))

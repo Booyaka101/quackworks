@@ -1,0 +1,366 @@
+-- Hospital Rush: Main Control & Status Window (F7) + Compact HUD Pill
+-- Native CorsixTH UIResizable dialogs, safe at ui_scale = 3 on 4K & 640x480@1x.
+-- 100% strict.lua & persistance.lua compliant (no closures on buttons, mod_transient).
+
+local Data = ModLoader.requireModFile("hospital_rush", "data.lua")
+local Engine = ModLoader.requireModFile("hospital_rush", "engine.lua")
+local UIRushPerkDraft = ModLoader.requireModFile("hospital_rush", "ui_perk_draft.lua")
+
+-- Palette
+local col_bg = { red = 46, green = 54, blue = 78 }
+local col_header = { red = 70, green = 84, blue = 122 }
+local col_tile = { red = 58, green = 68, blue = 96 }
+local col_inset = { red = 38, green = 46, blue = 66 }
+local col_start = { red = 56, green = 138, blue = 82 }
+local col_pause = { red = 176, green = 128, blue = 48 }
+local col_reset = { red = 154, green = 66, blue = 66 }
+local col_draft = { red = 148, green = 112, blue = 44 }
+local col_draft_idle = { red = 84, green = 94, blue = 128 }
+local col_btn = { red = 76, green = 88, blue = 122 }
+local col_perk_off = { red = 52, green = 58, blue = 78 }
+local col_hud_bg = { red = 34, green = 42, blue = 62 }
+local col_hud_paused = { red = 128, green = 98, blue = 42 }
+local col_hud_draft = { red = 172, green = 132, blue = 38 }
+
+local function setPanelColor(panel, col)
+  panel:setColour(col)
+  if TheApp and TheApp.video then
+    panel.lowered_colour = TheApp.video:mapRGB(col.red, col.green, col.blue)
+  end
+end
+
+--------------------------------------------------------------------------------
+-- UIRushPanel: Main Control & Status Window (toggled via F7 or Mods menu)
+--------------------------------------------------------------------------------
+class "UIRushPanel" (UIResizable)
+
+---@type UIRushPanel
+local UIRushPanel = _G["UIRushPanel"]
+
+function UIRushPanel:UIRushPanel(ui)
+  self:UIResizable(ui, 480, 392, col_bg)
+
+  self.ui = ui
+  self.mod_transient = true
+  self.modal_class = "hospital_rush_panel"
+  self.esc_closes = true
+  self.resizable = false
+  self.default_button_sound = "selectx.wav"
+
+  local font = ui.app.gfx:loadFontAndSpriteTable(
+    "QData", "Font01V", nil, nil, { ttf_shadow = true, apply_ui_scale = true }
+  )
+  self.rush_font = font
+
+  -- Header
+  local header = self:addBevelPanel(12, 10, 456, 24, col_header)
+  header:setLabel("HOSPITAL RUSH - WAVE & MUTATOR MODE", font, "center"):setAutoClip(true)
+  header.lowered = true
+
+  -- Row 1: 3 Status / Wave / Score tiles
+  self.tile_wave = self:addBevelPanel(12, 40, 146, 46, col_tile)
+  self.tile_wave:setLabel({"", ""}, font, "center")
+  self.tile_wave.lowered = true
+
+  self.tile_timer = self:addBevelPanel(166, 40, 148, 46, col_tile)
+  self.tile_timer:setLabel({"", ""}, font, "center")
+  self.tile_timer.lowered = true
+
+  self.tile_score = self:addBevelPanel(322, 40, 146, 46, col_tile)
+  self.tile_score:setLabel({"", ""}, font, "center")
+  self.tile_score.lowered = true
+
+  -- Row 2: Active Mutator card
+  local mut_box = self:addBevelPanel(12, 94, 456, 86, col_tile)
+  mut_box.lowered = true
+
+  self.mut_banner = self:addBevelPanel(18, 100, 444, 22, col_header)
+  self.mut_banner:setLabel("", font, "center"):setAutoClip(true)
+
+  self.mut_summary = self:addBevelPanel(18, 125, 444, 22, col_inset)
+  self.mut_summary:setLabel("", font, "center"):setAutoClip(true)
+  self.mut_summary.lowered = true
+
+  self.mut_details = self:addColourPanel(18, 150, 444, 26, col_tile.red, col_tile.green, col_tile.blue)
+  self.mut_details:setLabel({""}, font, "left")
+
+  -- Row 3: Active Perks (2x4 grid showing all 8 perks with stack badges)
+  local perks_box = self:addBevelPanel(12, 188, 456, 116, col_tile)
+  perks_box.lowered = true
+
+  self.perks_header = self:addBevelPanel(18, 193, 444, 19, col_header)
+  self.perks_header:setLabel("ACTIVE PERKS", font, "center"):setAutoClip(true)
+  self.perks_header.lowered = true
+
+  self.perk_panels = {}
+  for idx, perk in ipairs(Data.PERKS) do
+    local col = (idx - 1) % 2
+    local row = math.floor((idx - 1) / 2)
+    local px = 18 + col * 226
+    local py = 216 + row * 21
+    local p = self:addBevelPanel(px, py, 218, 19, col_perk_off)
+    p:setLabel(perk.name, font, "left"):setAutoClip(true)
+    p:setTooltip(perk.name .. ": " .. perk.effect)
+    self.perk_panels[perk.id] = p
+  end
+
+  -- Row 4: Primary controls
+  self.btn_start_panel = self:addBevelPanel(12, 312, 146, 28, col_start)
+  self.btn_start_panel:setLabel("Start Rush", font, "center")
+  self.btn_start = self.btn_start_panel:makeButton(0, 0, 146, 28, nil, self.onStartOrPause)
+  self.btn_start:setTooltip("Start a Hospital Rush run or Pause or Resume the current wave.")
+
+  self.btn_draft_panel = self:addBevelPanel(166, 312, 148, 28, col_draft_idle)
+  self.btn_draft_panel:setLabel("Test Perk Draft", font, "center")
+  self.btn_draft = self.btn_draft_panel:makeButton(0, 0, 148, 28, nil, self.onOpenDraft)
+  self.btn_draft:setTooltip("Claim a pending Perk Draft or preview the 3-choice Perk Draft dialog.")
+
+  self.btn_reset_panel = self:addBevelPanel(322, 312, 146, 28, col_reset)
+  self.btn_reset_panel:setLabel("Reset Run", font, "center")
+  self.btn_reset = self.btn_reset_panel:makeButton(0, 0, 146, 28, nil, self.onResetRun)
+  self.btn_reset:setTooltip("End the current Hospital Rush run and clear all active mutators and perks.")
+
+  -- Row 5: HUD toggle & Close
+  self.btn_hud_panel = self:addBevelPanel(12, 348, 222, 28, col_btn)
+  self.btn_hud_panel:setLabel("HUD Pill: ON", font, "center")
+  self.btn_hud = self.btn_hud_panel:makeButton(0, 0, 222, 28, nil, self.onToggleHud)
+  self.btn_hud:setTooltip("Show or hide the compact top-right Hospital Rush status pill while active.")
+
+  local btn_close_panel = self:addBevelPanel(244, 348, 224, 28, col_btn)
+  btn_close_panel:setLabel("Close (F7 or Esc)", font, "center")
+  btn_close_panel:makeButton(0, 0, 224, 28, nil, self.close)
+    :setTooltip("Close the Hospital Rush control panel.")
+
+  self:setPosition(0.5, 0.5)
+  self:refresh()
+end
+
+function UIRushPanel:refresh()
+  local st = Engine.getState()
+  local mut = Engine.getActiveMutator()
+  local world = TheApp and TheApp.world
+
+  -- Status & Wave tile
+  if not st.active then
+    self.tile_wave:setLabel({ "MODE: STANDBY", "Ready on Any Map" })
+    self.tile_timer:setLabel({ "Quarterly Mutators", "Annual Perk Drafts" })
+  elseif st.paused then
+    self.tile_wave:setLabel({ "STATUS: PAUSED", string.format("Wave %d - Q%d of 4", st.wave, st.quarter) })
+    local days = Engine.getDaysRemainingInQuarter(world)
+    self.tile_timer:setLabel({ string.format("Next Roll: %dd", days), "Scaling: Paused" })
+  else
+    self.tile_wave:setLabel({ "STATUS: ACTIVE", string.format("Wave %d - Q%d of 4", st.wave, st.quarter) })
+    local days = Engine.getDaysRemainingInQuarter(world)
+    local spawn_mult = Data.getWaveSpawnMultiplier(st.wave)
+    if st.mutator_id == "flu_surge" then
+      spawn_mult = spawn_mult * 1.50
+    end
+    self.tile_timer:setLabel({ string.format("Next Roll: %dd", days), string.format("Arrivals: %.2fx", spawn_mult) })
+  end
+
+  self.tile_score:setLabel({
+    "Score: " .. Data.formatNumber(st.score),
+    string.format("Best: %s (W%d)", Data.formatNumber(Engine.getBestScore()), Engine.getBestWave()),
+  })
+
+  -- Mutator card
+  if st.active and mut then
+    local prefix = st.paused and "(PAUSED) " or "ACTIVE MUTATOR: "
+    setPanelColor(self.mut_banner, st.paused and col_hud_paused or mut.accent)
+    self.mut_banner:setLabel(prefix .. mut.name:upper())
+    self.mut_summary:setLabel(mut.summary)
+    self.mut_details:setLabel({ mut.details })
+  else
+    setPanelColor(self.mut_banner, col_header)
+    self.mut_banner:setLabel("NO ACTIVE MUTATOR")
+    self.mut_summary:setLabel("Press 'Start Rush' to begin Wave 1 + Starter Perk Draft!")
+    self.mut_details:setLabel({ "Survive quarterly mutators and draft a new stackable perk every year." })
+  end
+
+  -- Perks grid
+  local total_perks = Engine.getTotalPerkCount()
+  self.perks_header:setLabel(string.format(
+    "PERKS (%d) - Cured: %d, Deaths: %d, Repairs: %d",
+    total_perks, st.cured_in_rush, st.deaths_in_rush, st.repairs_in_rush
+  ))
+  for _, perk in ipairs(Data.PERKS) do
+    local p = self.perk_panels[perk.id]
+    if p then
+      local stacks = (st.perks and st.perks[perk.id]) or 0
+      if stacks > 0 then
+        setPanelColor(p, perk.accent)
+        p:setLabel(string.format("(x%d) %s", stacks, perk.name))
+      else
+        setPanelColor(p, col_perk_off)
+        p:setLabel("(--) " .. perk.name)
+      end
+    end
+  end
+
+  -- Start / Pause / Resume button
+  self.btn_start:enable(true)
+  if not st.active then
+    setPanelColor(self.btn_start_panel, col_start)
+    self.btn_start_panel:setLabel("Start Rush")
+  elseif st.paused then
+    setPanelColor(self.btn_start_panel, col_start)
+    self.btn_start_panel:setLabel("Resume Rush")
+  else
+    setPanelColor(self.btn_start_panel, col_pause)
+    self.btn_start_panel:setLabel("Pause Rush")
+  end
+
+  -- Draft button
+  self.btn_draft:enable(true)
+  if st.active and st.pending_drafts > 0 then
+    setPanelColor(self.btn_draft_panel, col_draft)
+    self.btn_draft_panel:setLabel(string.format("Claim Perk (%d)!", st.pending_drafts))
+  else
+    setPanelColor(self.btn_draft_panel, col_draft_idle)
+    self.btn_draft_panel:setLabel("Test Perk Draft")
+  end
+
+  -- Reset button
+  self.btn_reset:enable(st.active)
+
+  -- HUD toggle button
+  self.btn_hud_panel:setLabel(Engine.isHudEnabled() and "HUD Pill: ON" or "HUD Pill: OFF")
+end
+
+function UIRushPanel:onStartOrPause()
+  local st = Engine.getState()
+  if not st.active then
+    Engine.startRun(self.ui)
+  else
+    Engine.togglePause(self.ui)
+  end
+  self:refresh()
+end
+
+function UIRushPanel:onOpenDraft()
+  local st = Engine.getState()
+  local existing = self.ui:getWindow(UIRushPerkDraft)
+  if existing then
+    existing:close()
+  end
+  if st.active and st.pending_drafts > 0 then
+    ModLoader.openWindow(self.ui, UIRushPerkDraft(self.ui, false, "HOSPITAL RUSH - CLAIM PERK DRAFT"))
+  else
+    ModLoader.openWindow(self.ui, UIRushPerkDraft(self.ui, true, "PERK DRAFT (TEST PREVIEW)"))
+  end
+end
+
+function UIRushPanel:onResetRun()
+  Engine.resetRun(self.ui)
+  self:refresh()
+end
+
+function UIRushPanel:onToggleHud()
+  Engine.setHudEnabled(not Engine.isHudEnabled())
+  self:refresh()
+end
+
+function UIRushPanel:afterLoad(old, new)
+  self:close()
+  UIResizable.afterLoad(self, old, new)
+end
+
+--------------------------------------------------------------------------------
+-- UIRushHud: Compact non-intrusive HUD Pill while Hospital Rush is active
+--------------------------------------------------------------------------------
+class "UIRushHud" (UIResizable)
+
+---@type UIRushHud
+local UIRushHud = _G["UIRushHud"]
+
+function UIRushHud:UIRushHud(ui)
+  self:UIResizable(ui, 296, 44, col_hud_bg)
+
+  self.ui = ui
+  self.mod_transient = true
+  self.modal_class = "hospital_rush_hud"
+  self.esc_closes = false
+  self.resizable = false
+  self.default_button_sound = "selectx.wav"
+
+  local font = ui.app.gfx:loadFontAndSpriteTable(
+    "QData", "Font01V", nil, nil, { ttf_shadow = true, apply_ui_scale = true }
+  )
+  self.rush_font = font
+
+  self.top_panel = self:addBevelPanel(4, 3, 288, 18, col_header)
+  self.top_panel:setLabel("", font, "center"):setAutoClip(true)
+
+  self.bot_panel = self:addBevelPanel(4, 23, 288, 18, col_inset)
+  self.bot_panel:setLabel("", font, "center"):setAutoClip(true)
+  self.bot_panel.lowered = true
+
+  -- Clickable overlay button on the top banner opens Rush panel (right-click opens draft if pending)
+  self.open_btn = self.top_panel:makeButton(0, 0, 288, 38, nil, self.onClickHud, self, self.onRightClickHud)
+  self.open_btn:setTooltip("Hospital Rush HUD - Left-click to open Rush Panel (F7). Drag border to move.")
+
+  self:setPosition(-16, 26)
+  self:refresh()
+end
+
+function UIRushHud:refresh()
+  local st = Engine.getState()
+  local mut = Engine.getActiveMutator()
+  local world = TheApp and TheApp.world
+  local days = Engine.getDaysRemainingInQuarter(world)
+
+  if not st.active then
+    self:close()
+    return
+  end
+
+  if st.paused then
+    setPanelColor(self.top_panel, col_hud_paused)
+    self.top_panel:setLabel(string.format("PAUSED - W%d Q%d - %s", st.wave, st.quarter, mut and mut.short_tag or "NONE"))
+  else
+    setPanelColor(self.top_panel, mut and mut.accent or col_header)
+    self.top_panel:setLabel(string.format("W%d Q%d - %s (%dd)", st.wave, st.quarter, mut and mut.short_tag or "NONE", days))
+  end
+
+  if st.pending_drafts > 0 then
+    setPanelColor(self.bot_panel, col_hud_draft)
+    self.bot_panel:setLabel(string.format("PERK DRAFT READY (%d)! Click (F7)", st.pending_drafts))
+  else
+    setPanelColor(self.bot_panel, col_inset)
+    self.bot_panel:setLabel(string.format(
+      "Score: %s - Perks: %d (F7)",
+      Data.formatNumber(st.score), Engine.getTotalPerkCount()
+    ))
+  end
+end
+
+function UIRushHud:onClickHud()
+  local existing = self.ui:getWindow(UIRushPanel)
+  if existing then
+    existing:close()
+  else
+    ModLoader.openWindow(self.ui, UIRushPanel(self.ui))
+  end
+end
+
+function UIRushHud:onRightClickHud()
+  local st = Engine.getState()
+  if st.active and st.pending_drafts > 0 then
+    local existing = self.ui:getWindow(UIRushPerkDraft)
+    if not existing then
+      ModLoader.openWindow(self.ui, UIRushPerkDraft(self.ui, false, "HOSPITAL RUSH - CLAIM PERK DRAFT"))
+    end
+  else
+    self:onClickHud()
+  end
+end
+
+function UIRushHud:afterLoad(old, new)
+  self:close()
+  UIResizable.afterLoad(self, old, new)
+end
+
+return {
+  UIRushPanel = UIRushPanel,
+  UIRushHud = UIRushHud,
+}

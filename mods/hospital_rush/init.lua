@@ -1,0 +1,130 @@
+-- Hospital Rush (id = "hospital_rush") - Mod Entry Point
+-- Wires Engine, UI dialogs, F7 hotkey, Mods menu actions, and save/load lifecycle.
+
+local Engine = ModLoader.requireModFile("hospital_rush", "engine.lua")
+local UIRushPerkDraft = ModLoader.requireModFile("hospital_rush", "ui_perk_draft.lua")
+local RushUI = ModLoader.requireModFile("hospital_rush", "ui_rush_panel.lua")
+local UIRushPanel = RushUI.UIRushPanel
+local UIRushHud = RushUI.UIRushHud
+
+local MOD_ID = "hospital_rush"
+
+local function isGameplayUI(ui)
+  return ui ~= nil and TheApp and TheApp.world ~= nil and not ui.map_editor
+end
+
+local function syncHud(ui)
+  local u = ui or (TheApp and TheApp.ui)
+  if not isGameplayUI(u) then return end
+  local st = Engine.getState()
+  local hud = u:getWindow(UIRushHud)
+  if st.active and Engine.isHudEnabled() then
+    if hud then
+      hud:refresh()
+    else
+      ModLoader.openWindow(u, UIRushHud(u))
+    end
+  else
+    if hud then
+      hud:close()
+    end
+  end
+end
+
+local function refreshOpenWindows()
+  local u = TheApp and TheApp.ui
+  if not isGameplayUI(u) then return end
+  local panel = u:getWindow(UIRushPanel)
+  if panel then
+    panel:refresh()
+  end
+  local hud = u:getWindow(UIRushHud)
+  if hud then
+    hud:refresh()
+  end
+end
+
+local function toggleRushPanel(ui)
+  local u = ui or (TheApp and TheApp.ui)
+  if not isGameplayUI(u) then return false end
+  local existing = u:getWindow(UIRushPanel)
+  if existing then
+    existing:close()
+  else
+    ModLoader.openWindow(u, UIRushPanel(u))
+  end
+  return true
+end
+
+local function openPerkDraft(ui, is_test_mode, header_text)
+  local u = ui or (TheApp and TheApp.ui)
+  if not isGameplayUI(u) then return false end
+  local existing = u:getWindow(UIRushPerkDraft)
+  if existing then
+    existing:close()
+  end
+  local st = Engine.getState()
+  if is_test_mode == nil then
+    is_test_mode = not (st.active and st.pending_drafts > 0)
+  end
+  ModLoader.openWindow(u, UIRushPerkDraft(u, is_test_mode, header_text))
+  return true
+end
+
+-- Register UI callbacks on Engine
+Engine.setUICallbacks({
+  onStateChanged = refreshOpenWindows,
+  onOpenPerkDraft = openPerkDraft,
+  onSyncHud = function() syncHud() end,
+})
+
+-- Install gameplay method hooks
+Engine.installHooks()
+
+-- Register F7 hotkey (in-game only)
+ModLoader.registerHotkey("f7", nil, "Hospital Rush Panel", function(ui)
+  return toggleRushPanel(ui)
+end, { ingame_only = true })
+
+-- Register top-bar "Mods" menu actions
+ModLoader.addMenuAction("Hospital Rush (F7)", function(ui)
+  toggleRushPanel(ui)
+end)
+
+ModLoader.addMenuAction("Hospital Rush: Perk Draft", function(ui)
+  openPerkDraft(ui, nil, nil)
+end)
+
+-- Lifecycle events
+ModLoader.on("world_created", function(world)
+  Engine.onWorldCreated(world)
+end, MOD_ID)
+
+ModLoader.on("world_loaded", function(world)
+  Engine.onWorldLoaded(world)
+end, MOD_ID)
+
+ModLoader.on("game_ui_ready", function(ui)
+  if not isGameplayUI(ui) then return end
+  syncHud(ui)
+end, MOD_ID)
+
+ModLoader.on("world_exited", function()
+  Engine.onWorldExited()
+end, MOD_ID)
+
+ModLoader.on("save_pre", function()
+  -- Persist Rush state cleanly into ModData/hospital_rush/runs.lua before persist.dump
+  -- (ModLoader auto-closes all mod_transient windows right before persist.dump.)
+  Engine.saveStore()
+end, MOD_ID)
+
+ModLoader.on("save_post", function()
+  -- Re-open the compact HUD pill if Rush is active and HUD is enabled
+  local u = TheApp and TheApp.ui
+  if isGameplayUI(u) then
+    syncHud(u)
+  end
+end, MOD_ID)
+
+ModLoader.log(MOD_ID, "Hospital Rush v1.0.0 initialized (press F7 in-game to open).")

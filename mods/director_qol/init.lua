@@ -1,0 +1,75 @@
+-- Hospital Director QoL (director_qol) - Main Entry Point
+-- Registers hooks, F8 hotkey, Mods menu item, and lifecycle events via ModLoader.
+
+local state = ModLoader.requireModFile("director_qol", "state.lua")
+local casebook_bulk = ModLoader.requireModFile("director_qol", "casebook_bulk.lua")
+local handyman_ai = ModLoader.requireModFile("director_qol", "handyman_ai.lua")
+local policies = ModLoader.requireModFile("director_qol", "policies.lua")
+local UIDirectorDashboard = ModLoader.requireModFile("director_qol", "dashboard_dialog.lua")
+
+-- Load persisted settings immediately
+state.load()
+
+-- Install class method hooks (fault-isolated and save-safe via ModLoader.wrapMethod)
+casebook_bulk.installHooks()
+handyman_ai.installHooks()
+policies.installHooks()
+
+-- Toggle the Hospital Director Dashboard (F8 or Mods menu)
+local function toggleDashboard(ui)
+  if not ui or ui.map_editor or not ui.hospital then
+    return false
+  end
+  local existing = ui:getWindow(UIDirectorDashboard)
+  if existing then
+    existing:close()
+    return true
+  end
+  ModLoader.openWindow(ui, UIDirectorDashboard(ui))
+  return true
+end
+
+ModLoader.registerHotkey("f8", nil, "Hospital Director Dashboard", function(ui)
+  return toggleDashboard(ui)
+end, { ingame_only = true })
+
+ModLoader.addMenuAction("Hospital Director Dashboard (F8)", function(ui)
+  toggleDashboard(ui)
+end)
+
+-- Restore saved handyman parcel zones on level load / save load
+ModLoader.on("game_ui_ready", function(ui, world)
+  if not ui or ui.map_editor or not world then
+    return
+  end
+  local hosp = world:getLocalPlayerHospital()
+  if hosp then
+    state.restoreHandymanZones(hosp)
+  end
+end, state.MOD_ID)
+
+-- Reset per-level transient state when leaving a world
+ModLoader.on("world_exited", function()
+  state.resetRuntime()
+end, state.MOD_ID)
+
+-- Periodic Auto-Training check (every ~120 world ticks, respecting pause/speed)
+ModLoader.on("world_tick", function(world)
+  if not state.data.policies.auto_training then
+    return
+  end
+  if not world then
+    return
+  end
+  state.runtime.auto_train_tick = state.runtime.auto_train_tick + 1
+  if state.runtime.auto_train_tick < 120 then
+    return
+  end
+  state.runtime.auto_train_tick = 0
+  local hosp = world:getLocalPlayerHospital()
+  if hosp then
+    policies.runAutoTraining(hosp)
+  end
+end, state.MOD_ID)
+
+ModLoader.log(state.MOD_ID, "Hospital Director QoL initialized (F8 Dashboard, Bulk Casebook, Smart Handyman AI, Policies).")

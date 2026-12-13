@@ -1,0 +1,1169 @@
+--[[ CorsixTH+ Mod Loader
+  Minimal, fault-isolated, save-game-safe mod loader for CorsixTH v0.70.3 (Lua 5.5).
+
+  Discovers mods in %APPDATA%\CorsixTH\Mods\<id>\ (with mod.lua manifest),
+  persists enable/disable state in %APPDATA%\CorsixTH\mods_enabled.lua,
+  and exposes the global `ModLoader` API.
+--]]
+
+local lfs = require("lfs")
+local pathsep = package.config:sub(1, 1)
+
+strict_declare_global "ModLoader"
+ModLoader = {}
+
+-- Internal state (module-local: never serialized into CorsixTH savegames)
+local bootstrapped = false
+local user_data_dir = nil
+local mods_dir = nil
+local mod_data_dir = nil
+local enabled_state_path = nil
+
+local discovered_mods = {}       -- ordered array of mod records
+local mods_by_id = {}            -- [id] -> mod record
+local enabled_map = {}           -- [id] -> boolean (persisted in mods_enabled.lua)
+local current_loading_mod = nil  -- id of mod currently executing its entry file
+local mod_file_cache = {}        -- ["modId::relPath"] -> packed return values
+
+local event_listeners = {}       -- [eventName] -> array of { fn, mod_id, active }
+local registered_hotkeys = {}    -- array of { key, mods, label, fn, ingame_only, mod_id, active }
+local registered_menu_actions = {} -- array of { label, fn, check, condition, mod_id, active }
+
+--------------------------------------------------------------------------------
+-- Path & Filesystem Helpers
+--------------------------------------------------------------------------------
+
+local function ensureTrailingSep(path)
+  if not path or path == "" then return "" end
+  if path:sub(-1) ~= pathsep and path:sub(-1) ~= "/" then
+    return path .. pathsep
+  end
+  return path
+end
+
+local function stripTrailingSep(path)
+  if not path then return "" end
+  return (path:gsub("[/\\]+$", ""))
+end
+
+local function ensureDir(path)
+  path = stripTrailingSep(path)
+  if path == "" then return false end
+  if lfs.attributes(path, "mode") == "directory" then
+    return true
+  end
+  local parent = path:match("^(.*)[/\\][^/\\]+$")
+  if parent and parent ~= path then
+    ensureDir(parent)
+  end
+  local ok = lfs.mkdir(path)
+  if ok then return true end
+  return lfs.attributes(path, "mode") == "directory"
+end
+
+local function resolveUserDataDir()
+  if user_data_dir then
+    return user_data_dir
+  end
+
+  local dir = nil
+  local app = rawget(_G, "TheApp")
+  if app and type(app.getConfigPath) == "function" then
+    local conf_path = app:getConfigPath()
+    if type(conf_path) == "string" and conf_path ~= "" then
+      dir = conf_path:match("^(.-)[^/\\]*$")
+    end
+  end
+
+  if not dir or dir == "" then
+    local ok, cf = pcall(corsixth.require, "config_finder")
+    if ok and type(cf) == "table" and type(cf.config_filename) == "string" then
+      dir = cf.config_filename:match("^(.-)[^/\\]*$")
+    end
+  end
+
+  if not dir or dir == "" then
+    local appdata = os.getenv("AppData") or os.getenv("APPDATA")
+    if appdata and appdata ~= "" then
+      dir = ensureTrailingSep(appdata) .. "CorsixTH" .. pathsep
+    else
+      dir = "." .. pathsep
+    end
+  end
+
+  user_data_dir = ensureTrailingSep(dir)
+  mods_dir = user_data_dir .. "Mods" .. pathsep
+  mod_data_dir = user_data_dir .. "ModData" .. pathsep
+  enabled_state_path = user_data_dir .. "mods_enabled.lua"
+
+  ensureDir(user_data_dir)
+  ensureDir(mods_dir)
+  ensureDir(mod_data_dir)
+  return user_data_dir
+end
+
+local function sanitizeId(id)
+  if type(id) ~= "string" then
+    error("modId must be a string", 2)
+  end
+  if id == "" or id:find("..", 1, true) or id:find("/", 1, true) or id:find("\\", 1, true) then
+    error("Invalid modId: " .. tostring(id), 2)
+  end
+  return id
+end
+
+local function sanitizeFilename(filename)
+  filename = filename or "data.lua"
+  if type(filename) ~= "string" or filename == "" then
+    error("filename must be a non-empty string", 2)
+  end
+  if filename:find("..", 1, true) or filename:find("/", 1, true) or filename:find("\\", 1, true) then
+    error("Invalid filename (must not contain path separators): " .. tostring(filename), 2)
+  end
+  return filename
+end
+
+--------------------------------------------------------------------------------
+-- Logging & Safe Serialization
+--------------------------------------------------------------------------------
+
+function ModLoader.log(modId, msg)
+  local prefix = modId and ("[Mod:" .. tostring(modId) .. "] ") or "[ModLoader] "
+  print(prefix .. tostring(msg))
+end
+
+local function recordModError(modId, context, err)
+  local text = tostring(err)
+  ModLoader.log(modId, "ERROR (" .. tostring(context) .. "): " .. text)
+  if modId and mods_by_id[modId] then
+    local rec = mods_by_id[modId]
+    if not rec.error then
+      rec.error = context .. ": " .. text
+    end
+    rec.last_error = context .. ": " .. text
+  end
+end
+
+local function isValidIdentifier(s)
+  return type(s) == "string" and s:match("^[A-Za-z_][A-Za-z0-9_]*$") ~= nil
+end
+
+local LUA_KEYWORDS = {
+  ["and"] = true, ["break"] = true, ["do"] = true, ["else"] = true,
+  ["elseif"] = true, ["end"] = true, ["false"] = true, ["for"] = true,
+  ["function"] = true, ["goto"] = true, ["if"] = true, ["in"] = true,
+  ["local"] = true, ["nil"] = true, ["not"] = true, ["or"] = true,
+  ["repeat"] = true, ["return"] = true, ["then"] = true, ["true"] = true,
+  ["until"] = true, ["while"] = true,
+}
+
+local function serializeValue(val, indent, seen)
+  local t = type(val)
+  if t == "nil" then
+    return "nil"
+  elseif t == "boolean" then
+    return val and "true" or "false"
+  elseif t == "number" then
+    if val ~= val or val == math.huge or val == -math.huge then
+      return "0"
+    end
+    return tostring(val)
+  elseif t == "string" then
+    return string.format("%q", val)
+  elseif t == "table" then
+    if seen[val] then
+      return "nil --[[cycle]]"
+    end
+    seen[val] = true
+
+    local next_indent = indent .. "  "
+    local parts = {}
+
+    -- Array part first
+    local n = #val
+    local array_keys = {}
+    for i = 1, n do
+      if val[i] ~= nil then
+        array_keys[i] = true
+        parts[#parts + 1] = next_indent .. serializeValue(val[i], next_indent, seen) .. ","
+      end
+    end
+
+    -- Hash keys sorted deterministically
+    local keys = {}
+    for k in pairs(val) do
+      if not array_keys[k] then
+        local kt = type(k)
+        if kt == "string" or kt == "number" or kt == "boolean" then
+          keys[#keys + 1] = k
+        end
+      end
+    end
+    table.sort(keys, function(a, b)
+      local ta, tb = type(a), type(b)
+      if ta ~= tb then return ta < tb end
+      if ta == "boolean" then return (a and 1 or 0) < (b and 1 or 0) end
+      return a < b
+    end)
+
+    for _, k in ipairs(keys) do
+      local v = val[k]
+      if v ~= nil then
+        local vt = type(v)
+        if vt == "nil" or vt == "boolean" or vt == "number" or vt == "string" or vt == "table" then
+          local key_str
+          if isValidIdentifier(k) and not LUA_KEYWORDS[k] then
+            key_str = k
+          else
+            key_str = "[" .. serializeValue(k, next_indent, seen) .. "]"
+          end
+          parts[#parts + 1] = next_indent .. key_str .. " = " .. serializeValue(v, next_indent, seen) .. ","
+        end
+      end
+    end
+
+    seen[val] = nil
+    if #parts == 0 then
+      return "{}"
+    end
+    return "{\n" .. table.concat(parts, "\n") .. "\n" .. indent .. "}"
+  else
+    return "nil"
+  end
+end
+
+local function writeLuaTableFile(filepath, tbl)
+  local body = "return " .. serializeValue(tbl, "", {}) .. "\n"
+  local tmp_path = filepath .. ".tmp"
+  local f, err = io.open(tmp_path, "wb")
+  if not f then
+    -- Fallback to direct write if .tmp cannot be created
+    f, err = io.open(filepath, "wb")
+    if not f then
+      return nil, err
+    end
+    f:write(body)
+    f:close()
+    return true
+  end
+
+  f:write(body)
+  f:close()
+
+  -- Atomic-ish replace on Windows (os.rename fails if target exists)
+  os.remove(filepath)
+  local ok, rename_err = os.rename(tmp_path, filepath)
+  if not ok then
+    -- Fallback: write directly
+    local f2, err2 = io.open(filepath, "wb")
+    if not f2 then
+      return nil, rename_err or err2
+    end
+    f2:write(body)
+    f2:close()
+    os.remove(tmp_path)
+  end
+  return true
+end
+
+local function loadLuaDataFile(filepath)
+  local f = io.open(filepath, "rb")
+  if not f then
+    return nil
+  end
+  local content = f:read("*a")
+  f:close()
+  if not content or content == "" then
+    return nil
+  end
+  -- Strip UTF-8 BOM if present
+  if content:sub(1, 3) == "\239\187\191" then
+    content = content:sub(4)
+  end
+
+  local chunk, load_err
+  if _VERSION == "Lua 5.1" then
+    chunk, load_err = loadstring(content, "@" .. filepath)
+    if chunk then
+      setfenv(chunk, {})
+    end
+  else
+    chunk, load_err = load(content, "@" .. filepath, "t", {})
+  end
+  if not chunk then
+    return nil, load_err
+  end
+
+  local ok, result = pcall(chunk)
+  if not ok then
+    return nil, result
+  end
+  return result
+end
+
+--------------------------------------------------------------------------------
+-- Public Data Storage API
+--------------------------------------------------------------------------------
+
+function ModLoader.getUserDataDir()
+  return resolveUserDataDir()
+end
+
+function ModLoader.getModsDir()
+  resolveUserDataDir()
+  return mods_dir
+end
+
+function ModLoader.getModDir(modId)
+  resolveUserDataDir()
+  modId = sanitizeId(modId)
+  if mods_by_id[modId] then
+    return mods_by_id[modId].dir
+  end
+  return mods_dir .. modId .. pathsep
+end
+
+function ModLoader.getModDataDir(modId)
+  resolveUserDataDir()
+  modId = sanitizeId(modId)
+  local dir = mod_data_dir .. modId .. pathsep
+  ensureDir(dir)
+  return dir
+end
+
+function ModLoader.saveData(modId, tbl, filename)
+  local dir = ModLoader.getModDataDir(modId)
+  filename = sanitizeFilename(filename)
+  if type(tbl) ~= "table" then
+    return nil, "saveData expects a table"
+  end
+  return writeLuaTableFile(dir .. filename, tbl)
+end
+
+function ModLoader.loadData(modId, filename)
+  local dir = ModLoader.getModDataDir(modId)
+  filename = sanitizeFilename(filename)
+  return loadLuaDataFile(dir .. filename)
+end
+
+function ModLoader.listDataFiles(modId)
+  local dir = ModLoader.getModDataDir(modId)
+  local files = {}
+  local ok, iter, state = pcall(lfs.dir, stripTrailingSep(dir))
+  if not ok then
+    return files
+  end
+  for entry in iter, state do
+    if entry ~= "." and entry ~= ".." and not entry:match("%.tmp$") then
+      local mode = lfs.attributes(dir .. entry, "mode")
+      if mode == "file" then
+        files[#files + 1] = entry
+      end
+    end
+  end
+  table.sort(files)
+  return files
+end
+
+function ModLoader.deleteData(modId, filename)
+  local dir = ModLoader.getModDataDir(modId)
+  filename = sanitizeFilename(filename)
+  return os.remove(dir .. filename)
+end
+
+--------------------------------------------------------------------------------
+-- Multi-file Mod Loader Helper
+--------------------------------------------------------------------------------
+
+function ModLoader.requireModFile(modId, relPath)
+  modId = sanitizeId(modId)
+  if type(relPath) ~= "string" or relPath == "" or relPath:find("..", 1, true) then
+    error("Invalid relative mod file path: " .. tostring(relPath), 2)
+  end
+  local norm = relPath:gsub("[/\\]+", pathsep)
+  local cache_key = modId .. "::" .. norm
+  local cached = mod_file_cache[cache_key]
+  if cached then
+    return unpack(cached, 1, cached.n)
+  end
+
+  local full_path = ModLoader.getModDir(modId) .. norm
+  local chunk, err = loadfile(full_path)
+  if not chunk then
+    error("Failed to compile mod file '" .. full_path .. "': " .. tostring(err), 2)
+  end
+
+  local prev_mod = current_loading_mod
+  current_loading_mod = modId
+  local results = table.pack(chunk())
+  current_loading_mod = prev_mod
+
+  mod_file_cache[cache_key] = results
+  return unpack(results, 1, results.n)
+end
+
+--------------------------------------------------------------------------------
+-- Event Bus
+--------------------------------------------------------------------------------
+
+function ModLoader.on(event, fn, modId)
+  assert(type(event) == "string", "ModLoader.on: event must be a string")
+  assert(type(fn) == "function", "ModLoader.on: fn must be a function")
+  local list = event_listeners[event]
+  if not list then
+    list = {}
+    event_listeners[event] = list
+  end
+  local entry = {
+    fn = fn,
+    mod_id = modId or current_loading_mod,
+    active = true,
+  }
+  list[#list + 1] = entry
+  return function()
+    entry.active = false
+  end
+end
+
+local function emitEvent(event, ...)
+  local list = event_listeners[event]
+  if not list or #list == 0 then
+    return false
+  end
+  local consumed = false
+  for i = 1, #list do
+    local entry = list[i]
+    if entry.active then
+      local ok, res = xpcall(entry.fn, debug.traceback, ...)
+      if not ok then
+        recordModError(entry.mod_id, "event:" .. event, res)
+      elseif res == true then
+        consumed = true
+      end
+    end
+  end
+  return consumed
+end
+
+--------------------------------------------------------------------------------
+-- Fault-Isolated Method Wrapping
+--------------------------------------------------------------------------------
+
+local function syncAppEventHandlers(orig, replacement)
+  local app = rawget(_G, "TheApp")
+  if not app or type(app.eventHandlers) ~= "table" then
+    return
+  end
+  for evt, handler in pairs(app.eventHandlers) do
+    if handler == orig then
+      app.eventHandlers[evt] = replacement
+    end
+  end
+end
+
+function ModLoader.wrapMethod(cls, methodName, wrapperFn, modId)
+  assert(type(cls) == "table", "ModLoader.wrapMethod: cls must be a table")
+  assert(type(methodName) == "string", "ModLoader.wrapMethod: methodName must be a string")
+  assert(type(wrapperFn) == "function", "ModLoader.wrapMethod: wrapperFn must be a function")
+
+  local owner_mod = modId or current_loading_mod
+  local orig = cls[methodName]
+  assert(type(orig) == "function",
+    "ModLoader.wrapMethod: method '" .. methodName .. "' not found on class")
+
+  local active = true
+
+  local function wrapped(self, ...)
+    if not active then
+      return orig(self, ...)
+    end
+    local args = table.pack(...)
+    local orig_called = false
+    local orig_results = nil
+
+    local function origProxy(...)
+      orig_called = true
+      orig_results = table.pack(orig(...))
+      return unpack(orig_results, 1, orig_results.n)
+    end
+
+    local results = table.pack(xpcall(function()
+      return wrapperFn(origProxy, self, unpack(args, 1, args.n))
+    end, debug.traceback))
+
+    if not results[1] then
+      recordModError(owner_mod, "wrap:" .. tostring(methodName), results[2])
+      if orig_called and orig_results then
+        return unpack(orig_results, 1, orig_results.n)
+      end
+      return orig(self, unpack(args, 1, args.n))
+    end
+    return unpack(results, 2, results.n)
+  end
+
+  cls[methodName] = wrapped
+  if cls == rawget(_G, "App") then
+    syncAppEventHandlers(orig, wrapped)
+  end
+
+  return function()
+    active = false
+    if cls[methodName] == wrapped then
+      cls[methodName] = orig
+      if cls == rawget(_G, "App") then
+        syncAppEventHandlers(wrapped, orig)
+      end
+    end
+  end
+end
+
+--------------------------------------------------------------------------------
+-- Hotkey Registry
+--------------------------------------------------------------------------------
+
+local function normalizeModifiers(mods)
+  local set = {}
+  if type(mods) ~= "table" then
+    return set
+  end
+  for k, v in pairs(mods) do
+    if type(k) == "number" and type(v) == "string" then
+      local low = v:lower()
+      if low ~= "numlockactive" and low ~= "capslock" then
+        set[low] = true
+      end
+    elseif type(k) == "string" and v then
+      local low = k:lower()
+      if low ~= "numlockactive" and low ~= "capslock" then
+        set[low] = true
+      end
+    end
+  end
+  return set
+end
+
+local function modifiersMatch(a, b)
+  for k, v in pairs(a) do
+    if v and not b[k] then return false end
+  end
+  for k, v in pairs(b) do
+    if v and not a[k] then return false end
+  end
+  return true
+end
+
+function ModLoader.registerHotkey(key, mods, label, fn, opts)
+  assert(type(key) == "string" and key ~= "", "ModLoader.registerHotkey: key must be a non-empty string")
+  assert(type(fn) == "function", "ModLoader.registerHotkey: fn must be a function")
+  opts = opts or {}
+  local entry = {
+    key = key:lower(),
+    mods = normalizeModifiers(mods),
+    label = tostring(label or key),
+    fn = fn,
+    ingame_only = (opts.ingame_only ~= false),
+    mod_id = opts.mod_id or current_loading_mod,
+    active = true,
+  }
+  registered_hotkeys[#registered_hotkeys + 1] = entry
+  return function()
+    entry.active = false
+  end
+end
+
+function ModLoader.getModHotkeys(modId)
+  local list = {}
+  for _, hk in ipairs(registered_hotkeys) do
+    if hk.active and hk.mod_id == modId then
+      list[#list + 1] = hk
+    end
+  end
+  return list
+end
+
+--------------------------------------------------------------------------------
+-- Menu Action Registry
+--------------------------------------------------------------------------------
+
+local function appendActionToMenu(menu, action)
+  local label = "  " .. action.label .. "  "
+  if action.check then
+    local initial = false
+    if type(action.condition) == "function" then
+      local ok, res = pcall(action.condition)
+      if ok then initial = not not res end
+    end
+    menu:appendCheckItem(label, initial, function(item)
+      local app = rawget(_G, "TheApp")
+      local ok, err = xpcall(action.fn, debug.traceback, app and app.ui, app, item.checked)
+      if not ok then
+        recordModError(action.mod_id, "menu:" .. action.label, err)
+      end
+    end, nil, action.condition and function()
+      local ok, res = pcall(action.condition)
+      return ok and not not res
+    end or nil)
+  else
+    menu:appendItem(label, function()
+      local app = rawget(_G, "TheApp")
+      local ok, err = xpcall(action.fn, debug.traceback, app and app.ui, app)
+      if not ok then
+        recordModError(action.mod_id, "menu:" .. action.label, err)
+      end
+    end)
+  end
+end
+
+function ModLoader.addMenuAction(label, fn, opts)
+  assert(type(label) == "string" and label ~= "", "ModLoader.addMenuAction: label must be a string")
+  assert(type(fn) == "function", "ModLoader.addMenuAction: fn must be a function")
+  opts = opts or {}
+  local entry = {
+    label = label,
+    fn = fn,
+    check = not not opts.check,
+    condition = opts.condition,
+    mod_id = opts.mod_id or current_loading_mod,
+    active = true,
+  }
+  registered_menu_actions[#registered_menu_actions + 1] = entry
+
+  -- If an in-game menu bar is already live, append immediately
+  local app = rawget(_G, "TheApp")
+  local menu_bar = app and app.ui and app.ui.menu_bar
+  if menu_bar and menu_bar._modloader_mods_menu then
+    appendActionToMenu(menu_bar._modloader_mods_menu, entry)
+  end
+
+  return function()
+    entry.active = false
+  end
+end
+
+--------------------------------------------------------------------------------
+-- Save-Safe Window & Notification Helpers
+--------------------------------------------------------------------------------
+
+function ModLoader.openWindow(ui, window)
+  assert(ui and window, "ModLoader.openWindow: requires (ui, window)")
+  window.mod_transient = true
+  ui:addWindow(window)
+  return window
+end
+
+function ModLoader.notify(ui, text)
+  text = tostring(text or "")
+  if text == "" then return end
+  if ui and ui.adviser and type(ui.adviser.say) == "function" then
+    local ok = pcall(ui.adviser.say, ui.adviser, { text = text }, false, true)
+    if ok then return end
+  end
+  ModLoader.log(nil, text)
+end
+
+local function closeTransientModWindows(ui)
+  if not ui or not ui.windows then return end
+  -- Snapshot list since :close() mutates ui.windows
+  local to_close = {}
+  for _, win in ipairs(ui.windows) do
+    if win and win.mod_transient then
+      to_close[#to_close + 1] = win
+    end
+  end
+  for i = #to_close, 1, -1 do
+    pcall(to_close[i].close, to_close[i])
+  end
+end
+
+--------------------------------------------------------------------------------
+-- Mod Discovery, Enable State & Loading
+--------------------------------------------------------------------------------
+
+local function loadEnabledState()
+  resolveUserDataDir()
+  local loaded = loadLuaDataFile(enabled_state_path)
+  if type(loaded) == "table" then
+    enabled_map = loaded
+  else
+    enabled_map = {}
+  end
+end
+
+local function saveEnabledState()
+  resolveUserDataDir()
+  local ok, err = writeLuaTableFile(enabled_state_path, enabled_map)
+  if not ok then
+    ModLoader.log(nil, "Warning: could not save mods_enabled.lua: " .. tostring(err))
+  end
+  return ok, err
+end
+
+function ModLoader.getMods()
+  return discovered_mods
+end
+
+function ModLoader.getMod(modId)
+  return mods_by_id[modId]
+end
+
+function ModLoader.isModEnabled(modId)
+  local rec = mods_by_id[modId]
+  if rec then
+    return not not rec.enabled
+  end
+  return enabled_map[modId] == true
+end
+
+function ModLoader.setModEnabled(modId, enabled)
+  enabled = not not enabled
+  enabled_map[modId] = enabled
+  local rec = mods_by_id[modId]
+  if rec then
+    rec.enabled = enabled
+    rec.needs_restart = (rec.enabled ~= rec.initial_enabled)
+  end
+  saveEnabledState()
+end
+
+function ModLoader.hasPendingRestart()
+  for _, rec in ipairs(discovered_mods) do
+    if rec.enabled ~= rec.initial_enabled then
+      return true
+    end
+  end
+  return false
+end
+
+local function discoverMods()
+  resolveUserDataDir()
+  loadEnabledState()
+
+  discovered_mods = {}
+  mods_by_id = {}
+
+  local folders = {}
+  local ok, iter, state = pcall(lfs.dir, stripTrailingSep(mods_dir))
+  if not ok then
+    ModLoader.log(nil, "Could not scan Mods directory: " .. tostring(mods_dir))
+    return
+  end
+
+  for entry in iter, state do
+    if entry ~= "." and entry ~= ".." then
+      local full = mods_dir .. entry
+      if lfs.attributes(full, "mode") == "directory" then
+        local manifest_path = full .. pathsep .. "mod.lua"
+        if lfs.attributes(manifest_path, "mode") == "file" then
+          folders[#folders + 1] = entry
+        end
+      end
+    end
+  end
+  table.sort(folders)
+
+  local state_dirty = false
+  for _, folder in ipairs(folders) do
+    local dir = mods_dir .. folder .. pathsep
+    local manifest_path = dir .. "mod.lua"
+    local manifest, manifest_err = loadLuaDataFile(manifest_path)
+
+    local rec
+    if type(manifest) ~= "table" then
+      rec = {
+        id = folder,
+        name = folder,
+        version = "?",
+        author = "Unknown",
+        description = "Invalid mod.lua manifest.",
+        default_enabled = false,
+        entry = "init.lua",
+        dir = dir,
+        manifest = nil,
+        enabled = false,
+        initial_enabled = false,
+        loaded = false,
+        needs_restart = false,
+        error = "Manifest error: " .. tostring(manifest_err or "mod.lua did not return a table"),
+      }
+      ModLoader.log(folder, rec.error)
+    else
+      local id = (type(manifest.id) == "string" and manifest.id ~= "") and manifest.id or folder
+      local default_enabled = (manifest.default_enabled ~= false)
+      local enabled = enabled_map[id]
+      if enabled == nil then
+        enabled = default_enabled
+        enabled_map[id] = enabled
+        state_dirty = true
+      else
+        enabled = not not enabled
+      end
+
+      rec = {
+        id = id,
+        name = tostring(manifest.name or id),
+        version = tostring(manifest.version or "1.0.0"),
+        author = tostring(manifest.author or "Unknown"),
+        description = tostring(manifest.description or ""),
+        default_enabled = default_enabled,
+        entry = tostring(manifest.entry or "init.lua"),
+        dir = dir,
+        manifest = manifest,
+        enabled = enabled,
+        initial_enabled = enabled,
+        loaded = false,
+        needs_restart = false,
+        error = nil,
+      }
+    end
+
+    discovered_mods[#discovered_mods + 1] = rec
+    mods_by_id[rec.id] = rec
+  end
+
+  if state_dirty or not lfs.attributes(enabled_state_path) then
+    saveEnabledState()
+  end
+end
+
+local function loadEnabledMods()
+  for _, rec in ipairs(discovered_mods) do
+    if rec.enabled and not rec.error then
+      local entry_path = rec.dir .. rec.entry:gsub("[/\\]+", pathsep)
+      local chunk, compile_err = loadfile(entry_path)
+      if not chunk then
+        rec.error = "Compile error: " .. tostring(compile_err)
+        rec.loaded = false
+        ModLoader.log(rec.id, rec.error)
+      else
+        current_loading_mod = rec.id
+        local ok, run_err = xpcall(chunk, debug.traceback)
+        current_loading_mod = nil
+        if not ok then
+          rec.error = "Runtime error: " .. tostring(run_err)
+          rec.loaded = false
+          ModLoader.log(rec.id, rec.error)
+        else
+          rec.loaded = true
+          rec.error = nil
+          ModLoader.log(rec.id, "Loaded " .. rec.name .. " v" .. rec.version)
+        end
+      end
+    end
+  end
+end
+
+--------------------------------------------------------------------------------
+-- Mod Manager Dialog Opener
+--------------------------------------------------------------------------------
+
+function ModLoader.openModManager(ui, mode)
+  if not ui then
+    local app = rawget(_G, "TheApp")
+    ui = app and app.ui
+  end
+  if not ui then return end
+
+  local UIModManager = rawget(_G, "UIModManager")
+  if not UIModManager then
+    local ok, err = pcall(corsixth.require, "mod_manager_dialog")
+    if not ok then
+      ModLoader.log(nil, "Failed to load mod_manager_dialog: " .. tostring(err))
+      return
+    end
+    UIModManager = rawget(_G, "UIModManager")
+  end
+  if not UIModManager then return end
+
+  -- Toggle if already open
+  local existing = ui:getWindow(UIModManager)
+  if existing then
+    existing:close()
+    return
+  end
+
+  local app = rawget(_G, "TheApp")
+  mode = mode or ((app and app.world) and "game" or "menu")
+  local dlg = UIModManager(ui, mode)
+  if mode == "game" then
+    ModLoader.openWindow(ui, dlg)
+  else
+    dlg.mod_transient = true
+    ui:addWindow(dlg)
+  end
+end
+
+--------------------------------------------------------------------------------
+-- Core CorsixTH Hooks
+--------------------------------------------------------------------------------
+
+local function isTextOrHotkeyInputActive(ui)
+  if not ui then return false end
+  if ui.textboxes then
+    for _, box in ipairs(ui.textboxes) do
+      if box.enabled and box.active then
+        return true
+      end
+    end
+  end
+  if ui.hotkeyboxes then
+    for _, box in ipairs(ui.hotkeyboxes) do
+      if box.enabled and box.active then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+local function installCoreHooks()
+  -- Load Mod Manager dialog class upfront (persist.dofile registered!)
+  local ok_dlg, err_dlg = pcall(corsixth.require, "mod_manager_dialog")
+  if not ok_dlg then
+    ModLoader.log(nil, "Warning: mod_manager_dialog failed to load: " .. tostring(err_dlg))
+  end
+
+  -- 1. Main Menu: add "Mods" button cleanly above "Exit"
+  local UIMainMenu = rawget(_G, "UIMainMenu")
+  if UIMainMenu then
+    function UIMainMenu:buttonMods()
+      ModLoader.openModManager(self.ui, "menu")
+    end
+
+    ModLoader.wrapMethod(UIMainMenu, "UIMainMenu", function(orig, self, ui)
+      orig(self, ui)
+
+      local app = rawget(_G, "TheApp")
+      local s = (app and app.config and app.config.ui_scale) or 1
+      local logical_h = app and app.config and math.floor(app.config.height / s) or 480
+      local btn_h = (self.height + 50 <= logical_h - 16) and 40 or 26
+      local step = btn_h + 10
+
+      -- Shift the last button ("Exit") down by `step` and insert "Mods" in its slot
+      local exit_btn = self.buttons and self.buttons[#self.buttons]
+      local insert_y
+      if exit_btn then
+        insert_y = exit_btn.y
+        exit_btn:setPosition(exit_btn.x, exit_btn.y + step)
+      else
+        insert_y = 20 + (self.no_menu_entries or 0) * 50
+      end
+
+      self:setSize(self.width, self.height + step)
+
+      local mods_count = #discovered_mods
+      local loaded_count = 0
+      for _, m in ipairs(discovered_mods) do
+        if m.loaded then loaded_count = loaded_count + 1 end
+      end
+      local label
+      if mods_count == 0 then
+        label = "Mods"
+      elseif loaded_count == mods_count then
+        label = "Mods (" .. loaded_count .. ")"
+      else
+        label = "Mods (" .. loaded_count .. " of " .. mods_count .. ")"
+      end
+
+      self:addBevelPanel(20, insert_y, 160, btn_h, Colours.PanelDefault)
+          :setLabel(label)
+          :makeButton(0, 0, 160, btn_h, nil, self.buttonMods)
+          :setTooltip("Manage CorsixTH+ mods (F9)")
+
+      self.no_menu_entries = (self.no_menu_entries or 0) + 1
+      self:setDefaultPosition(0.5, 0.25)
+
+      emitEvent("main_menu_ready", ui, self)
+    end)
+  end
+
+  -- 2. In-game Menu Bar: add "Mod Manager (F9)" to Options + dedicated "Mods" menu
+  local UIMenuBar = rawget(_G, "UIMenuBar")
+  local UIMenu = rawget(_G, "UIMenu")
+  if UIMenuBar and UIMenu then
+    ModLoader.wrapMethod(UIMenuBar, "makeGameMenu", function(orig, self, app)
+      orig(self, app)
+
+      -- Also add Mod Manager entry to Options menu (menus[2]) for discoverability
+      if self.menus and self.menus[2] and self.menus[2].menu then
+        self.menus[2].menu:appendItem("  MOD MANAGER (F9)  ", function()
+          ModLoader.openModManager(self.ui, "game")
+        end)
+      end
+
+      -- Dedicated top-bar Mods menu
+      local mods_menu = UIMenu()
+      mods_menu:appendItem("  MOD MANAGER (F9)  ", function()
+        ModLoader.openModManager(self.ui, "game")
+      end)
+      for _, action in ipairs(registered_menu_actions) do
+        if action.active then
+          appendActionToMenu(mods_menu, action)
+        end
+      end
+      self._modloader_mods_menu = mods_menu
+      self:addMenu("  MODS  ", mods_menu)
+    end)
+  end
+
+  -- 3. Keyboard dispatch: F9 Mod Manager + registered hotkeys + key_press event
+  local UI = rawget(_G, "UI")
+  if UI then
+    ModLoader.wrapMethod(UI, "onKeyDown", function(orig, self, rawchar, modifiers, is_repeat)
+      local app = self.app or rawget(_G, "TheApp")
+      if app and app.moviePlayer and app.moviePlayer.playing then
+        return orig(self, rawchar, modifiers, is_repeat)
+      end
+      if isTextOrHotkeyInputActive(self) then
+        return orig(self, rawchar, modifiers, is_repeat)
+      end
+
+      local rawchar_t, key = self:_determineKeyPressed(rawchar, modifiers)
+      if not rawchar_t then
+        return orig(self, rawchar, modifiers, is_repeat)
+      end
+
+      local mods = normalizeModifiers(modifiers)
+
+      -- Built-in F9 hotkey (no modifiers) toggles Mod Manager
+      if not is_repeat and key == "f9" and next(mods) == nil then
+        ModLoader.openModManager(self, (app and app.world) and "game" or "menu")
+        self.key_press_handled = true
+        return true
+      end
+
+      -- Registered mod hotkeys (ignore key repeats)
+      if not is_repeat then
+        local in_game = (app and app.world ~= nil and not self.map_editor)
+        for i = 1, #registered_hotkeys do
+          local hk = registered_hotkeys[i]
+          if hk.active and hk.key == key and modifiersMatch(hk.mods, mods) then
+            if (not hk.ingame_only) or in_game then
+              local ok, res = xpcall(hk.fn, debug.traceback, self, app)
+              if not ok then
+                recordModError(hk.mod_id, "hotkey:" .. hk.label, res)
+              elseif res ~= false then
+                self.key_press_handled = true
+                return true
+              end
+            end
+          end
+        end
+      end
+
+      -- Generic key_press listeners
+      if emitEvent("key_press", key, mods, self, rawchar, is_repeat) then
+        self.key_press_handled = true
+        return true
+      end
+
+      return orig(self, rawchar, modifiers, is_repeat)
+    end)
+  end
+
+  -- 4. App lifecycle hooks
+  local App = rawget(_G, "App")
+  if App then
+    ModLoader.wrapMethod(App, "_loadLevel", function(orig, self, ...)
+      local results = table.pack(orig(self, ...))
+      if self.world and self.ui then
+        emitEvent("world_created", self.world, self)
+        emitEvent("game_ui_ready", self.ui, self.world, self)
+      end
+      return unpack(results, 1, results.n)
+    end)
+
+    ModLoader.wrapMethod(App, "worldExited", function(orig, self, ...)
+      if self.world then
+        emitEvent("world_exited", self.world, self)
+      end
+      return orig(self, ...)
+    end)
+
+    ModLoader.wrapMethod(App, "onTick", function(orig, self, ...)
+      local res = orig(self, ...)
+      if not (self.moviePlayer and self.moviePlayer.playing) then
+        emitEvent("tick", self, self.world, self.ui)
+      end
+      return res
+    end)
+  end
+
+  -- 5. World tick hook (respects pause & game speed)
+  local World = rawget(_G, "World")
+  if World then
+    ModLoader.wrapMethod(World, "onTick", function(orig, self, ...)
+      local res = orig(self, ...)
+      emitEvent("world_tick", self, rawget(_G, "TheApp"))
+      return res
+    end)
+  end
+
+  -- 6. SaveGame / LoadGame hooks (persistance.lua safety)
+  local orig_save_game = rawget(_G, "SaveGame")
+  if type(orig_save_game) == "function" then
+    _G["SaveGame"] = function(...)
+      local app = rawget(_G, "TheApp")
+      emitEvent("save_pre", app)
+      if app and app.ui then
+        closeTransientModWindows(app.ui)
+      end
+      local ok, res = pcall(orig_save_game, ...)
+      emitEvent("save_post", app, ok)
+      if not ok then
+        error(res, 0)
+      end
+      return res
+    end
+  end
+
+  local orig_load_game = rawget(_G, "LoadGame")
+  if type(orig_load_game) == "function" then
+    _G["LoadGame"] = function(...)
+      local results = table.pack(orig_load_game(...))
+      local app = rawget(_G, "TheApp")
+      if app and app.world and app.ui then
+        emitEvent("world_loaded", app.world, app)
+        emitEvent("game_ui_ready", app.ui, app.world, app)
+      end
+      return unpack(results, 1, results.n)
+    end
+  end
+end
+
+--------------------------------------------------------------------------------
+-- Bootstrap Entrypoint
+--------------------------------------------------------------------------------
+
+function ModLoader._bootstrap(app)
+  if bootstrapped then return end
+  bootstrapped = true
+
+  ModLoader.log(nil, "Bootstrapping CorsixTH+ Mod Loader...")
+  resolveUserDataDir()
+  discoverMods()
+  installCoreHooks()
+  loadEnabledMods()
+  emitEvent("app_init", app or rawget(_G, "TheApp"))
+  ModLoader.log(nil, "Ready. Discovered " .. #discovered_mods .. " mod(s) in " .. mods_dir)
+end
+
+-- Hook into App:init() right after all game classes & dialogs are loaded
+-- (App:saveHotkeys runs at the end of App:init right before callback_after_movie -> loadMainMenu / --load).
+do
+  local App = rawget(_G, "App")
+  if App then
+    local orig_save_hotkeys = App.saveHotkeys
+    App.saveHotkeys = function(self, ...)
+      local results = table.pack(orig_save_hotkeys(self, ...))
+      if not bootstrapped and self.good_install_folder and rawget(_G, "UIMainMenu") then
+        local ok, err = xpcall(ModLoader._bootstrap, debug.traceback, self)
+        if not ok then
+          print("[ModLoader] FATAL bootstrap error: " .. tostring(err))
+        end
+      end
+      return unpack(results, 1, results.n)
+    end
+  end
+end
+
+return ModLoader

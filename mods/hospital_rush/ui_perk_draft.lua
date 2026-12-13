@@ -1,0 +1,156 @@
+-- Hospital Rush: End-of-Year / Starter / Test 3-Choice Perk Draft Dialog
+-- Native CorsixTH UIResizable dialog, safe at ui_scale = 3 on 4K & 640x480@1x.
+-- 100% strict.lua & persistance.lua compliant (no closures on buttons, mod_transient).
+
+local Data = ModLoader.requireModFile("hospital_rush", "data.lua")
+local Engine = ModLoader.requireModFile("hospital_rush", "engine.lua")
+
+class "UIRushPerkDraft" (UIResizable)
+
+---@type UIRushPerkDraft
+local UIRushPerkDraft = _G["UIRushPerkDraft"]
+
+local col_bg = { red = 46, green = 54, blue = 78 }
+local col_header = { red = 70, green = 84, blue = 122 }
+local col_sub = { red = 56, green = 66, blue = 94 }
+local col_card = { red = 60, green = 70, blue = 98 }
+local col_title = { red = 78, green = 92, blue = 128 }
+local col_inset = { red = 40, green = 48, blue = 70 }
+local col_select = { red = 58, green = 138, blue = 84 }
+local col_reroll = { red = 138, green = 112, blue = 52 }
+local col_close = { red = 132, green = 66, blue = 66 }
+
+function UIRushPerkDraft:UIRushPerkDraft(ui, is_test_mode, header_text)
+  self:UIResizable(ui, 560, 330, col_bg)
+
+  self.ui = ui
+  self.mod_transient = true
+  self.modal_class = "hospital_rush_draft"
+  self.esc_closes = true
+  self.resizable = false
+  self.default_button_sound = "selectx.wav"
+
+  self.is_test_mode = is_test_mode == true
+  self.rerolled = false
+  self.choice_ids = {}
+
+  local font = ui.app.gfx:loadFontAndSpriteTable(
+    "QData", "Font01V", nil, nil, { ttf_shadow = true, apply_ui_scale = true }
+  )
+  self.rush_font = font
+
+  -- Header
+  local title = header_text or (self.is_test_mode and "PERK DRAFT (PREVIEW)" or "HOSPITAL RUSH - PERK DRAFT")
+  local header = self:addBevelPanel(12, 10, 536, 24, col_header)
+  header:setLabel(title, font, "center"):setAutoClip(true)
+  header.lowered = true
+
+  -- Subtitle
+  local sub_text = self.is_test_mode
+    and "Previewing 3 random perks. Start a Rush run to draft and stack perks!"
+    or "Choose 1 of 3 stackable perks to strengthen your hospital for the waves ahead:"
+  self.subtitle_panel = self:addBevelPanel(12, 38, 536, 20, col_sub)
+  self.subtitle_panel:setLabel(sub_text, font, "center"):setAutoClip(true)
+  self.subtitle_panel.lowered = true
+
+  -- 3 side-by-side perk cards
+  self.card_badges = {}
+  self.card_titles = {}
+  self.card_effects = {}
+  self.card_flavors = {}
+  self.card_buttons = {}
+
+  for i = 1, 3 do
+    local cx = 12 + (i - 1) * 182
+    local card = self:addBevelPanel(cx, 66, 172, 212, col_card)
+    card.lowered = true
+
+    local badge = self:addBevelPanel(cx + 6, 72, 160, 20, col_header)
+    badge:setLabel("", font, "center"):setAutoClip(true)
+    self.card_badges[i] = badge
+
+    local ptitle = self:addBevelPanel(cx + 6, 96, 160, 24, col_title)
+    ptitle:setLabel("", font, "center"):setAutoClip(true)
+    self.card_titles[i] = ptitle
+
+    local eff = self:addBevelPanel(cx + 6, 124, 160, 62, col_inset)
+    eff:setLabel({""}, font, "left")
+    eff.lowered = true
+    self.card_effects[i] = eff
+
+    local flv = self:addColourPanel(cx + 6, 190, 160, 48, col_card.red, col_card.green, col_card.blue)
+    flv:setLabel({""}, font, "left")
+    self.card_flavors[i] = flv
+
+    local btn_panel = self:addBevelPanel(cx + 12, 244, 148, 26, col_select)
+    btn_panel:setLabel("SELECT PERK", font, "center")
+    local btn = btn_panel:makeButton(0, 0, 148, 26, nil, self.onSelectPerk)
+    btn.perk_index = i
+    btn:setTooltip("Draft this perk and apply its effect immediately.")
+    self.card_buttons[i] = btn
+  end
+
+  -- Bottom footer buttons
+  local reroll_panel = self:addBevelPanel(12, 288, 170, 28, col_reroll)
+  reroll_panel:setLabel("Reroll Choices (1)", font, "center")
+  self.reroll_panel = reroll_panel
+  self.reroll_btn = reroll_panel:makeButton(0, 0, 170, 28, nil, self.onReroll)
+  self.reroll_btn:setTooltip("Draw 3 fresh perk choices (1 free reroll per draft).")
+
+  local close_label = self.is_test_mode and "Close Preview" or "Decide Later (Esc)"
+  local close_panel = self:addBevelPanel(378, 288, 170, 28, col_close)
+  close_panel:setLabel(close_label, font, "center")
+  close_panel:makeButton(0, 0, 170, 28, nil, self.close)
+    :setTooltip("Close this dialog. Any earned draft remains available in the Rush panel.")
+
+  self:setPosition(0.5, 0.5)
+  self:rollChoices()
+end
+
+function UIRushPerkDraft:rollChoices()
+  local drawn = Data.drawRandomPerks(3)
+  local st = Engine.getState()
+  local perks_owned = (st and st.perks) or {}
+
+  self.choice_ids = {}
+  for i = 1, 3 do
+    local perk = drawn[i]
+    if perk then
+      self.choice_ids[i] = perk.id
+      local cur = perks_owned[perk.id] or 0
+      local badge_txt = cur > 0
+        and string.format("(%s) Lv.%d to Lv.%d", perk.category, cur, cur + 1)
+        or string.format("(%s) NEW PERK", perk.category)
+
+      self.card_badges[i]:setColour(perk.accent)
+      self.card_badges[i]:setLabel(badge_txt)
+      self.card_titles[i]:setLabel(perk.name)
+      self.card_effects[i]:setLabel({perk.effect})
+      self.card_flavors[i]:setLabel({perk.flavor})
+      self.card_buttons[i]:setTooltip(perk.name .. ": " .. perk.effect)
+    end
+  end
+end
+
+function UIRushPerkDraft:onSelectPerk(_, btn)
+  if not btn or not btn.perk_index then return end
+  local perk_id = self.choice_ids[btn.perk_index]
+  if not perk_id then return end
+  Engine.selectPerk(perk_id, self.is_test_mode, self.ui)
+  self:close()
+end
+
+function UIRushPerkDraft:onReroll()
+  if self.rerolled then return end
+  self.rerolled = true
+  self:rollChoices()
+  self.reroll_panel:setLabel("Reroll Used (0)")
+  self.reroll_btn:enable(false)
+end
+
+function UIRushPerkDraft:afterLoad(old, new)
+  self:close()
+  UIResizable.afterLoad(self, old, new)
+end
+
+return UIRushPerkDraft

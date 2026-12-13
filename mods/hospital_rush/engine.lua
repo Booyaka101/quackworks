@@ -1,0 +1,916 @@
+-- Hospital Rush: Core State Engine, Persistence & Gameplay Hooks
+-- 100% strict.lua and persistance.lua safe:
+--   - Zero custom fields or closures ever stored on World, Hospital, Entity, or GameUI.
+--   - All runtime state kept in module-local tables and persisted via ModLoader.saveData.
+
+local Data = ModLoader.requireModFile("hospital_rush", "data.lua")
+local TH_ok, TH = pcall(require, "TH")
+
+local MOD_ID = "hospital_rush"
+local SAVE_FILE = "runs.lua"
+
+local function unwrapStr(val)
+  if val == nil then return nil end
+  if type(val) == "string" then return val end
+  if type(val) == "userdata" and TH_ok and TH and TH.stringProxy and TH.stringProxy._unwrap then
+    local ok, unwrapped = pcall(TH.stringProxy._unwrap, val)
+    if ok and type(unwrapped) == "string" then
+      return unwrapped
+    end
+  end
+  return tostring(val)
+end
+
+local M = {}
+
+-- Persistent cross-session store loaded from ModData/hospital_rush/runs.lua
+local store = {
+  best_score = 0,
+  best_wave = 1,
+  show_hud = true,
+  levels = {},
+}
+
+-- Active in-memory run state for the current game world (nil when not in a level)
+local state = nil
+local current_level_key = nil
+local hooks_installed = false
+
+-- UI hooks registered by init.lua so engine can trigger HUD/Panel/Draft updates cleanly
+local ui_callbacks = {
+  onStateChanged = nil,
+  onOpenPerkDraft = nil,
+  onSyncHud = nil,
+}
+
+function M.setUICallbacks(cbs)
+  if type(cbs) == "table" then
+    ui_callbacks.onStateChanged = cbs.onStateChanged
+    ui_callbacks.onOpenPerkDraft = cbs.onOpenPerkDraft
+    ui_callbacks.onSyncHud = cbs.onSyncHud
+  end
+end
+
+local function makeDefaultState()
+  return {
+    active = false,
+    paused = false,
+    wave = 1,
+    quarter = 1,
+    months_in_quarter = 0, -- 0, 1, 2 (at 3 -> advance quarter)
+    total_months = 0,
+    mutator_id = nil,
+    score = 0,
+    perks = {}, -- [perk_id] = stack_count
+    pending_drafts = 0,
+    cured_in_rush = 0,
+    deaths_in_rush = 0,
+    repairs_in_rush = 0,
+    vip_days_until_audit = nil, -- countdown days for VIP Audit Season bonus visit
+    vip_audit_sent = false,
+    starter_perk_granted = false,
+    last_mutator_id = nil,
+  }
+end
+
+local function sanitizeState(raw)
+  local s = makeDefaultState()
+  if type(raw) ~= "table" then return s end
+  s.active = raw.active == true
+  s.paused = raw.paused == true
+  s.wave = math.max(1, math.floor(tonumber(raw.wave) or 1))
+  s.quarter = math.max(1, math.min(4, math.floor(tonumber(raw.quarter) or 1)))
+  s.months_in_quarter = math.max(0, math.min(2, math.floor(tonumber(raw.months_in_quarter) or 0)))
+  s.total_months = math.max(0, math.floor(tonumber(raw.total_months) or 0))
+  if type(raw.mutator_id) == "string" and Data.MUTATOR_BY_ID[raw.mutator_id] then
+    s.mutator_id = raw.mutator_id
+  end
+  if type(raw.last_mutator_id) == "string" and Data.MUTATOR_BY_ID[raw.last_mutator_id] then
+    s.last_mutator_id = raw.last_mutator_id
+  end
+  s.score = math.max(0, math.floor(tonumber(raw.score) or 0))
+  if type(raw.perks) == "table" then
+    for k, v in pairs(raw.perks) do
+      if type(k) == "string" and Data.PERK_BY_ID[k] then
+        local count = math.floor(tonumber(v) or 0)
+        if count > 0 then
+          s.perks[k] = count
+        end
+      end
+    end
+  end
+  s.pending_drafts = math.max(0, math.floor(tonumber(raw.pending_drafts) or 0))
+  s.cured_in_rush = math.max(0, math.floor(tonumber(raw.cured_in_rush) or 0))
+  s.deaths_in_rush = math.max(0, math.floor(tonumber(raw.deaths_in_rush) or 0))
+  s.repairs_in_rush = math.max(0, math.floor(tonumber(raw.repairs_in_rush) or 0))
+  if type(raw.vip_days_until_audit) == "number" then
+    s.vip_days_until_audit = math.max(0, math.floor(raw.vip_days_until_audit))
+  end
+  s.vip_audit_sent = raw.vip_audit_sent == true
+  s.starter_perk_granted = raw.starter_perk_granted == true
+  return s
+end
+
+local function cloneStateForSave(s)
+  local perks_copy = {}
+  for k, v in pairs(s.perks) do
+    perks_copy[k] = v
+  end
+  return {
+    active = s.active,
+    paused = s.paused,
+    wave = s.wave,
+    quarter = s.quarter,
+    months_in_quarter = s.months_in_quarter,
+    total_months = s.total_months,
+    mutator_id = s.mutator_id,
+    last_mutator_id = s.last_mutator_id,
+    score = s.score,
+    perks = perks_copy,
+    pending_drafts = s.pending_drafts,
+    cured_in_rush = s.cured_in_rush,
+    deaths_in_rush = s.deaths_in_rush,
+    repairs_in_rush = s.repairs_in_rush,
+    vip_days_until_audit = s.vip_days_until_audit,
+    vip_audit_sent = s.vip_audit_sent,
+    starter_perk_granted = s.starter_perk_granted,
+  }
+end
+
+local function loadStore()
+  local loaded = ModLoader.loadData(MOD_ID, SAVE_FILE)
+  if type(loaded) == "table" then
+    store.best_score = math.max(0, math.floor(tonumber(loaded.best_score) or 0))
+    store.best_wave = math.max(1, math.floor(tonumber(loaded.best_wave) or 1))
+    if loaded.show_hud ~= nil then
+      store.show_hud = loaded.show_hud == true
+    end
+    store.levels = type(loaded.levels) == "table" and loaded.levels or {}
+  end
+end
+
+function M.saveStore()
+  if state and current_level_key then
+    if state.score > store.best_score then
+      store.best_score = state.score
+    end
+    if state.wave > store.best_wave then
+      store.best_wave = state.wave
+    end
+    if state.active then
+      store.levels[current_level_key] = cloneStateForSave(state)
+    else
+      store.levels[current_level_key] = nil
+    end
+  end
+  local ok, err = ModLoader.saveData(MOD_ID, store, SAVE_FILE)
+  if not ok then
+    ModLoader.log(MOD_ID, "Warning: failed to save runs.lua: " .. tostring(err))
+  end
+end
+
+local function computeLevelKey(world)
+  if not world or not world.map then return nil end
+  local lvl = unwrapStr(world.map.level_number) or "unknown"
+  local name = unwrapStr(world.map.level_name) or ""
+  local hosp = world.hospitals and world.hospitals[1]
+  local hname = (hosp and unwrapStr(hosp.name)) or ""
+  return lvl .. "|" .. name .. "|" .. hname
+end
+
+local function notifyUIChange()
+  if ui_callbacks.onStateChanged then
+    pcall(ui_callbacks.onStateChanged)
+  end
+end
+
+local function syncHud()
+  if ui_callbacks.onSyncHud then
+    pcall(ui_callbacks.onSyncHud)
+  end
+end
+
+-- Query helpers
+function M.getState()
+  if not state then
+    state = makeDefaultState()
+  end
+  return state
+end
+
+function M.getBestScore()
+  local s = state and state.score or 0
+  return math.max(store.best_score, s)
+end
+
+function M.getBestWave()
+  local w = state and state.wave or 1
+  return math.max(store.best_wave, w)
+end
+
+function M.isHudEnabled()
+  return store.show_hud == true
+end
+
+function M.setHudEnabled(enabled)
+  store.show_hud = enabled == true
+  M.saveStore()
+  syncHud()
+  notifyUIChange()
+end
+
+function M.isRunning()
+  return state ~= nil and state.active and not state.paused
+end
+
+function M.getActiveMutator()
+  if not state or not state.active or not state.mutator_id then
+    return nil
+  end
+  return Data.MUTATOR_BY_ID[state.mutator_id]
+end
+
+function M.isMutatorActive(mutator_id)
+  return M.isRunning() and state.mutator_id == mutator_id
+end
+
+function M.getPerkStacks(perk_id)
+  if not M.isRunning() then return 0 end
+  return (state.perks and state.perks[perk_id]) or 0
+end
+
+function M.getTotalPerkCount()
+  if not state or not state.perks then return 0 end
+  local total = 0
+  for _, v in pairs(state.perks) do
+    total = total + v
+  end
+  return total
+end
+
+function M.getDaysRemainingInQuarter(world)
+  if not state or not state.active then return 0 end
+  local w = world or (TheApp and TheApp.world)
+  if not w or not w.game_date then
+    return (3 - state.months_in_quarter) * 30
+  end
+  local d = w.game_date
+  local rem_this_month = math.max(0, d:lastDayOfMonth() - d:dayOfMonth() + 1)
+  local months_after = math.max(0, 2 - state.months_in_quarter)
+  local extra_days = 0
+  local m = d:monthOfYear()
+  for i = 1, months_after do
+    local next_m = ((m + i - 1) % 12) + 1
+    extra_days = extra_days + Date.daysPerMonth(next_m)
+  end
+  return rem_this_month + extra_days
+end
+
+function M.addScore(points)
+  if not M.isRunning() then return end
+  local mult = Data.getWaveScoreMultiplier(state.wave)
+  local delta = math.floor(points * mult + 0.5)
+  state.score = math.max(0, state.score + delta)
+  if state.score > store.best_score then
+    store.best_score = state.score
+  end
+end
+
+local function refreshWorldSpawnDates(world)
+  local w = world or (TheApp and TheApp.world)
+  if w and w.updateSpawnDates then
+    pcall(w.updateSpawnDates, w)
+  end
+end
+
+local function applyMutatorEntryEffects(mutator_id, world, ui)
+  local w = world or (TheApp and TheApp.world)
+  local u = ui or (w and w.ui) or (TheApp and TheApp.ui)
+  local hosp = w and w:getLocalPlayerHospital()
+  local mut = Data.MUTATOR_BY_ID[mutator_id]
+  if not mut then return end
+
+  -- Reset per-quarter VIP audit tracker
+  state.vip_days_until_audit = nil
+  state.vip_audit_sent = false
+
+  if mutator_id == "power_surge" then
+    if hosp and not w.free_build_mode then
+      hosp:receiveMoney(1500, "Power Surge Maintenance Stipend")
+    end
+  elseif mutator_id == "vip_audit" then
+    state.vip_days_until_audit = math.random(5, 10)
+    state.vip_audit_sent = false
+  end
+
+  refreshWorldSpawnDates(w)
+
+  if u then
+    ModLoader.notify(u, mut.adviser_msg)
+  end
+end
+
+function M.rollQuarterMutator(world, ui)
+  if not state then return nil end
+  local candidates = {}
+  for _, mut in ipairs(Data.MUTATORS) do
+    if mut.id ~= state.last_mutator_id then
+      candidates[#candidates + 1] = mut
+    end
+  end
+  if #candidates == 0 then
+    candidates = Data.MUTATORS
+  end
+  local picked = candidates[math.random(1, #candidates)]
+  state.mutator_id = picked.id
+  state.last_mutator_id = picked.id
+  applyMutatorEntryEffects(picked.id, world, ui)
+  return picked
+end
+
+-- Start a fresh Hospital Rush run (or resume if paused)
+function M.startRun(ui)
+  local world = TheApp and TheApp.world
+  if not world or (world.map and world.map.level_number == "MAP EDITOR") then
+    return false
+  end
+  if not current_level_key then
+    current_level_key = computeLevelKey(world)
+  end
+  state = makeDefaultState()
+  state.active = true
+  state.paused = false
+  state.wave = 1
+  state.quarter = 1
+  state.months_in_quarter = 0
+  state.pending_drafts = 1 -- Starter Perk Draft so players feel the fun right away!
+  state.starter_perk_granted = true
+
+  M.rollQuarterMutator(world, ui or world.ui)
+  M.saveStore()
+  syncHud()
+  notifyUIChange()
+
+  if ui_callbacks.onOpenPerkDraft then
+    pcall(ui_callbacks.onOpenPerkDraft, ui or world.ui, false, "Starter Perk Draft")
+  end
+  return true
+end
+
+function M.togglePause(ui)
+  if not state or not state.active then return false end
+  state.paused = not state.paused
+  local world = TheApp and TheApp.world
+  refreshWorldSpawnDates(world)
+  M.saveStore()
+  if ui then
+    if state.paused then
+      ModLoader.notify(ui, "Hospital Rush PAUSED. Mutators and wave scaling are suspended.")
+    else
+      local mut = M.getActiveMutator()
+      ModLoader.notify(ui, "Hospital Rush RESUMED! Active mutator: " .. (mut and mut.name or "None") .. ".")
+    end
+  end
+  syncHud()
+  notifyUIChange()
+  return true
+end
+
+function M.resetRun(ui)
+  local world = TheApp and TheApp.world
+  state = makeDefaultState()
+  refreshWorldSpawnDates(world)
+  M.saveStore()
+  if ui then
+    ModLoader.notify(ui, "Hospital Rush reset. All wave mutators and perks have been cleared.")
+  end
+  syncHud()
+  notifyUIChange()
+  return true
+end
+
+function M.selectPerk(perk_id, is_test_mode, ui)
+  local perk = Data.PERK_BY_ID[perk_id]
+  if not perk then return false end
+  if not state then
+    state = makeDefaultState()
+  end
+
+  if is_test_mode and not state.active then
+    -- Preview/test draft when not active: notify without mutating an inactive run
+    if ui then
+      ModLoader.notify(ui, "Perk Preview: " .. perk.name .. " (" .. perk.effect .. "). Start a Rush run to keep drafted perks!")
+    end
+    notifyUIChange()
+    return true
+  end
+
+  state.perks[perk_id] = (state.perks[perk_id] or 0) + 1
+  if state.pending_drafts > 0 then
+    state.pending_drafts = state.pending_drafts - 1
+  end
+
+  local stacks = state.perks[perk_id]
+  if ui then
+    if ui.playSound then
+      pcall(ui.playSound, ui, "cheer.wav")
+    end
+    ModLoader.notify(ui, string.format("Perk Drafted: %s (x%d)! %s", perk.name, stacks, perk.effect))
+  end
+
+  M.saveStore()
+  syncHud()
+  notifyUIChange()
+  return true
+end
+
+-- World lifecycle hooks called from init.lua
+function M.onWorldCreated(world)
+  loadStore()
+  if world and world.map and world.map.level_number ~= "MAP EDITOR" then
+    current_level_key = computeLevelKey(world)
+  else
+    current_level_key = nil
+  end
+  -- Fresh level starts cleanly inactive so vanilla gameplay is untouched until player starts Rush
+  state = makeDefaultState()
+  notifyUIChange()
+end
+
+function M.onWorldLoaded(world)
+  loadStore()
+  if world and world.map and world.map.level_number ~= "MAP EDITOR" then
+    current_level_key = computeLevelKey(world)
+    local saved = current_level_key and store.levels[current_level_key]
+    if saved and saved.active then
+      state = sanitizeState(saved)
+      refreshWorldSpawnDates(world)
+    else
+      state = makeDefaultState()
+    end
+  else
+    current_level_key = nil
+    state = makeDefaultState()
+  end
+  notifyUIChange()
+end
+
+function M.onWorldExited()
+  M.saveStore()
+  state = nil
+  current_level_key = nil
+end
+
+-- Internal helper: compute treatment income multiplier
+local function computeTreatmentMultiplier(is_cure)
+  if not M.isRunning() then return 1.0 end
+  local mult = 1.0
+  if is_cure and state.mutator_id == "flu_surge" then
+    mult = mult + 0.25
+  end
+  if state.mutator_id == "insurance_boom" then
+    mult = mult + 0.35
+  end
+  local vip_deals = M.getPerkStacks("vip_insurance_deals")
+  if vip_deals > 0 then
+    mult = mult + 0.15 * vip_deals
+  end
+  return mult
+end
+
+-- Internal helper: compute Bulk Medical Supply discount fraction (capped at 45% to prevent sell exploit)
+local function computeBulkSupplyDiscount()
+  local stacks = M.getPerkStacks("bulk_medical_supply")
+  if stacks <= 0 then return 0 end
+  return math.min(0.45, 1.0 - (0.80 ^ stacks))
+end
+
+-- Internal helper: advance quarter/year at end of month
+local function handleRushEndMonth(world)
+  if not M.isRunning() then return end
+  state.total_months = state.total_months + 1
+  state.months_in_quarter = state.months_in_quarter + 1
+
+  -- Small monthly survival score
+  local hosp = world:getLocalPlayerHospital()
+  local rep_bonus = hosp and math.floor((hosp.reputation or 500) / 25) or 0
+  M.addScore(50 + rep_bonus)
+
+  if state.months_in_quarter >= 3 then
+    state.months_in_quarter = 0
+    state.quarter = state.quarter + 1
+    -- Quarter survived bonus
+    M.addScore(150)
+
+    local year_completed = false
+    if state.quarter > 4 then
+      state.quarter = 1
+      local survived_wave = state.wave
+      state.wave = state.wave + 1
+      year_completed = true
+      if state.wave > store.best_wave then
+        store.best_wave = state.wave
+      end
+      -- Year survived big score bonus
+      M.addScore(500 * survived_wave)
+      state.pending_drafts = state.pending_drafts + 1
+    end
+
+    M.rollQuarterMutator(world, world.ui)
+
+    if year_completed and world.ui then
+      if world.ui.playSound then
+        pcall(world.ui.playSound, world.ui, "cheer.wav")
+      end
+      ModLoader.notify(world.ui, string.format(
+        "Hospital Rush Wave %d COMPLETE! Choose 1 of 3 Perks for Wave %d!",
+        state.wave - 1, state.wave
+      ))
+      if ui_callbacks.onOpenPerkDraft then
+        pcall(ui_callbacks.onOpenPerkDraft, world.ui, false,
+          string.format("Wave %d Complete - Perk Draft", state.wave - 1))
+      end
+    end
+  end
+
+  M.saveStore()
+  notifyUIChange()
+end
+
+-- Internal helper: daily tick for VIP Audit Season bonus visit
+local function handleRushEndDay(world)
+  if not M.isRunning() then return end
+  if state.mutator_id == "vip_audit" and not state.vip_audit_sent then
+    if state.vip_days_until_audit == nil then
+      state.vip_days_until_audit = 5
+    elseif state.vip_days_until_audit > 0 then
+      state.vip_days_until_audit = state.vip_days_until_audit - 1
+    end
+    if state.vip_days_until_audit <= 0 then
+      local hosp = world:getLocalPlayerHospital()
+      if hosp and hosp.opened and #world.rooms > 0 and hosp:hasReceptionDesk(true) then
+        state.vip_audit_sent = true
+        hosp:createVip()
+        if world.ui then
+          ModLoader.notify(world.ui, "VIP Audit Season: A bonus VIP inspector is requesting a visit for 2x cash reward!")
+        end
+      end
+    end
+  end
+  notifyUIChange()
+end
+
+-- Install all CorsixTH gameplay hooks via ModLoader.wrapMethod (idempotent)
+function M.installHooks()
+  if hooks_installed then return end
+  hooks_installed = true
+  loadStore()
+
+  -- 1. World:updateSpawnDates -> Escalating wave intensity + Flu Surge (+50% spawns)
+  ModLoader.wrapMethod(World, "updateSpawnDates", function(orig, self, ...)
+    if M.isRunning() and self.spawn_rate then
+      local mult = Data.getWaveSpawnMultiplier(state.wave)
+      if state.mutator_id == "flu_surge" then
+        mult = mult * 1.50
+      end
+      local saved_rate = self.spawn_rate
+      self.spawn_rate = saved_rate * mult
+      local ok, r1, r2, r3 = pcall(orig, self, ...)
+      self.spawn_rate = saved_rate
+      if not ok then error(r1, 0) end
+      return r1, r2, r3
+    end
+    return orig(self, ...)
+  end, MOD_ID)
+
+  -- 2. World:onEndDay -> VIP Audit bonus visit countdown & UI refresh
+  ModLoader.wrapMethod(World, "onEndDay", function(orig, self, ...)
+    local r1, r2 = orig(self, ...)
+    handleRushEndDay(self)
+    return r1, r2
+  end, MOD_ID)
+
+  -- 3. World:onEndMonth -> Quarter / Wave progression, Mutator rolls, Annual Perk Draft
+  ModLoader.wrapMethod(World, "onEndMonth", function(orig, self, ...)
+    local ended = orig(self, ...)
+    if not ended then
+      handleRushEndMonth(self)
+    end
+    return ended
+  end, MOD_ID)
+
+  -- 4. Hospital:receiveMoneyForTreatment -> Flu Surge (+25% cures), Insurance Boom (+35%), VIP Insurance Deals (+15%/stack)
+  ModLoader.wrapMethod(Hospital, "receiveMoneyForTreatment", function(orig, self, patient, ...)
+    if M.isRunning() and self:isPlayerHospital() and patient and not self.world.free_build_mode then
+      local disease_id = patient:getTreatmentDiseaseId()
+      local casebook = disease_id and self.disease_casebook and self.disease_casebook[disease_id]
+      if casebook then
+        local is_cure = not casebook.pseudo
+        local mult = computeTreatmentMultiplier(is_cure)
+        if mult > 1.0 then
+          local base = (patient.pay_amount and patient.pay_amount > 0)
+              and patient.pay_amount or self:getTreatmentPrice(disease_id)
+          patient.pay_amount = math.ceil(base * mult)
+        end
+      end
+    end
+    return orig(self, patient, ...)
+  end, MOD_ID)
+
+  -- 5. Hospital:sellSodaToPatient -> Heatwave (+20% drinks machine revenue)
+  ModLoader.wrapMethod(Hospital, "sellSodaToPatient", function(orig, self, patient, ...)
+    local r1, r2 = orig(self, patient, ...)
+    if M.isMutatorActive("heatwave") and self:isPlayerHospital() and not self.world.free_build_mode then
+      local gbv = self.world and self.world.map and self.world.map.level_config and self.world.map.level_config.gbv
+      local soda_price = (gbv and gbv.SodaPrice) or 20
+      local bonus = math.max(1, math.ceil(soda_price * 0.20))
+      self:receiveMoney(bonus, "Heatwave Drinks Bonus")
+      M.addScore(5)
+    end
+    return r1, r2
+  end, MOD_ID)
+
+  -- 6. Humanoid:tickDay -> Heatwave ambient radiator heat surge
+  ModLoader.wrapMethod(Humanoid, "tickDay", function(orig, self, ...)
+    local proceed = orig(self, ...)
+    if proceed and M.isMutatorActive("heatwave") and self.hospital and self.hospital:isPlayerHospital() then
+      self:changeAttribute("warmth", 0.055)
+    end
+    return proceed
+  end, MOD_ID)
+
+  -- 7. Patient:tickDay -> Heatwave faster thirst buildup
+  ModLoader.wrapMethod(Patient, "tickDay", function(orig, self, ...)
+    local r1, r2 = orig(self, ...)
+    if M.isMutatorActive("heatwave") and self.hospital and self.hospital:isPlayerHospital()
+        and not self.is_emergency and not self.going_home and not self.dead then
+      self:changeAttribute("thirst", 0.025 + 0.015 * math.random())
+    end
+    return r1, r2
+  end, MOD_ID)
+
+  -- 8. Machine:incrementUsageCounts -> Power Surge faster wear (~50% extra wear)
+  ModLoader.wrapMethod(Machine, "incrementUsageCounts", function(orig, self, total_usage_only, is_earthquake, ...)
+    local r1, r2 = orig(self, total_usage_only, is_earthquake, ...)
+    if M.isMutatorActive("power_surge") and not total_usage_only
+        and self.hospital and self.hospital:isPlayerHospital() then
+      if math.random() < 0.50 then
+        self.times_used = self.times_used + 1
+      end
+    end
+    return r1, r2
+  end, MOD_ID)
+
+  -- 9. Machine:createHandymanActions -> Power Surge & Turbo Handymen faster repair frames
+  ModLoader.wrapMethod(Machine, "createHandymanActions", function(orig, self, handyman, ...)
+    local r1, r2 = orig(self, handyman, ...)
+    if M.isRunning() and self.hospital and self.hospital:isPlayerHospital() and handyman and handyman.action_queue then
+      local speed_mult = 1.0
+      if state.mutator_id == "power_surge" then
+        speed_mult = speed_mult + 0.50
+      end
+      local turbo = M.getPerkStacks("turbo_handymen")
+      if turbo > 0 then
+        speed_mult = speed_mult + 0.25 * turbo
+      end
+      if speed_mult > 1.0 then
+        for _, act in ipairs(handyman.action_queue) do
+          if act.name == "use_object" and act.object == self and act.min_length then
+            act.min_length = math.max(4, math.floor(act.min_length / speed_mult))
+          end
+        end
+      end
+    end
+    return r1, r2
+  end, MOD_ID)
+
+  -- 10. Machine:machineRepaired -> Power Surge repair cash & Rush score bonus
+  ModLoader.wrapMethod(Machine, "machineRepaired", function(orig, self, room, strength_reducible, ...)
+    local r1, r2 = orig(self, room, strength_reducible, ...)
+    if M.isRunning() and self.hospital and self.hospital:isPlayerHospital() then
+      state.repairs_in_rush = state.repairs_in_rush + 1
+      M.addScore(15)
+      if state.mutator_id == "power_surge" and not self.world.free_build_mode then
+        self.hospital:receiveMoney(100, "Power Surge Repair Bonus")
+        M.addScore(20)
+      end
+    end
+    return r1, r2
+  end, MOD_ID)
+
+  -- 11. Machine:Machine & Machine:replaceMachine -> Heavy-Duty Machinery (+25% starting strength/stack)
+  local function applyHeavyDutyStrength(machine)
+    if not M.isRunning() then return end
+    local stacks = M.getPerkStacks("heavy_duty_machinery")
+    if stacks > 0 and machine.strength and machine.hospital and machine.hospital:isPlayerHospital() then
+      local boosted = math.ceil(machine.strength * (1.0 + 0.25 * stacks))
+      machine.strength = math.min(50, boosted)
+    end
+  end
+
+  ModLoader.wrapMethod(Machine, "Machine", function(orig, self, ...)
+    orig(self, ...)
+    applyHeavyDutyStrength(self)
+  end, MOD_ID)
+
+  ModLoader.wrapMethod(Machine, "replaceMachine", function(orig, self, cost, ...)
+    local r1, r2 = orig(self, cost, ...)
+    applyHeavyDutyStrength(self)
+    if self.updateDynamicInfo then
+      self:updateDynamicInfo()
+    end
+    return r1, r2
+  end, MOD_ID)
+
+  -- 12. ResearchDepartment:addResearchPoints -> Research Breakthrough (+60%) + Research Grant (+30%/stack)
+  ModLoader.wrapMethod(ResearchDepartment, "addResearchPoints", function(orig, self, points, ...)
+    if M.isRunning() and points and points > 0 and self.hospital and self.hospital:isPlayerHospital() then
+      local mult = 1.0
+      if state.mutator_id == "research_breakthrough" then
+        mult = mult + 0.60
+      end
+      local grant = M.getPerkStacks("research_grant")
+      if grant > 0 then
+        mult = mult + 0.30 * grant
+      end
+      if mult > 1.0 then
+        points = math.ceil(points * mult)
+      end
+    end
+    return orig(self, points, ...)
+  end, MOD_ID)
+
+  -- 13. Vip:setVIPRating -> VIP Audit Season 2x cash reward & Rush score bonus
+  ModLoader.wrapMethod(Vip, "setVIPRating", function(orig, self, ...)
+    local r1, r2 = orig(self, ...)
+    if M.isRunning() and self.hospital and self.hospital:isPlayerHospital() then
+      if state.mutator_id == "vip_audit" and self.vip_rating and self.vip_rating <= 7
+          and self.cash_reward and self.cash_reward > 0 then
+        self.cash_reward = self.cash_reward * 2
+        M.addScore(250)
+      elseif self.vip_rating and self.vip_rating <= 7 then
+        M.addScore(100)
+      end
+    end
+    return r1, r2
+  end, MOD_ID)
+
+  -- 14. Staff:tire -> Ergonomic Chairs (-25% fatigue/stack, capped at -75%)
+  ModLoader.wrapMethod(Staff, "tire", function(orig, self, amount, ...)
+    if M.isRunning() and amount and amount > 0 and self.hospital and self.hospital:isPlayerHospital() then
+      local stacks = M.getPerkStacks("ergonomic_chairs")
+      if stacks > 0 then
+        local factor = math.max(0.25, 0.75 ^ stacks)
+        amount = amount * factor
+      end
+    end
+    return orig(self, amount, ...)
+  end, MOD_ID)
+
+  -- 15. Staff:updateSpeed & Entity:setTimer & Plant:restoreToFullHealth -> Turbo Handymen
+  ModLoader.wrapMethod(Staff, "updateSpeed", function(orig, self, ...)
+    local r1, r2 = orig(self, ...)
+    if M.isRunning() and class.is(self, Handyman) and self.hospital and self.hospital:isPlayerHospital() then
+      if M.getPerkStacks("turbo_handymen") > 0 and not self:isCrackUpTired() then
+        self.speed = "fast"
+        self.slow_animation = false
+      end
+    end
+    return r1, r2
+  end, MOD_ID)
+
+  ModLoader.wrapMethod(Entity, "setTimer", function(orig, self, tick_count, f, ...)
+    if tick_count and tick_count > 2 and M.isRunning()
+        and class.is(self, Handyman) and self.hospital and self.hospital:isPlayerHospital() then
+      local stacks = M.getPerkStacks("turbo_handymen")
+      if stacks > 0 and self.action_queue and self.action_queue[1] then
+        local aname = self.action_queue[1].name
+        if aname == "sweep_floor" or aname == "use_object" then
+          tick_count = math.max(1, math.floor(tick_count / (1.0 + 0.25 * stacks)))
+        end
+      end
+    end
+    return orig(self, tick_count, f, ...)
+  end, MOD_ID)
+
+  local PlantClass = rawget(_G, "Plant")
+  if PlantClass then
+    ModLoader.wrapMethod(PlantClass, "restoreToFullHealth", function(orig, self, ...)
+      local r1, r2 = orig(self, ...)
+      if M.isRunning() and self.timer_time and self.timer_time > 2
+          and self.hospital and self.hospital:isPlayerHospital() then
+        local stacks = M.getPerkStacks("turbo_handymen")
+        if stacks > 0 then
+          self.timer_time = math.max(1, math.floor(self.timer_time / (1.0 + 0.25 * stacks)))
+        end
+      end
+      return r1, r2
+    end, MOD_ID)
+  end
+
+  -- 16. Doctor:updateSkill -> Fast-Track Residency (+35% doctor training speed/stack)
+  ModLoader.wrapMethod(Doctor, "updateSkill", function(orig, self, trait, amount, ...)
+    if M.isRunning() and amount and amount > 0 and self.hospital and self.hospital:isPlayerHospital() then
+      local stacks = M.getPerkStacks("fast_track_residency")
+      if stacks > 0 then
+        amount = amount * (1.0 + 0.35 * stacks)
+      end
+    end
+    return orig(self, trait, amount, ...)
+  end, MOD_ID)
+
+  -- 17. Hospital:changeReputation -> Insurance Boom stricter death penalty + Hospital Prestige cushion & cure bonus
+  local vanilla_rep_table = {
+    cured = 1,
+    death = -4,
+    kicked = -3,
+    emergency_success = 15,
+    emergency_failed = -20,
+    over_priced = -2,
+    under_priced = 1,
+    room_crash = -50,
+  }
+
+  ModLoader.wrapMethod(Hospital, "changeReputation", function(orig, self, reason, disease, valueChange, ...)
+    if M.isRunning() and self:isPlayerHospital() then
+      local prestige = M.getPerkStacks("hospital_prestige")
+      local insurance_boom = state.mutator_id == "insurance_boom"
+      if prestige > 0 or (insurance_boom and reason == "death") then
+        local amount = valueChange
+        if amount == nil then
+          if reason == "autopsy_discovered" then
+            local rep_hit_perc = self.world.map.level_config.gbv.AutopsyRepHitPercent
+            amount = rep_hit_perc and math.floor(-self.reputation * rep_hit_perc / 100) or -70
+          else
+            amount = vanilla_rep_table[reason]
+          end
+        end
+        if type(amount) == "number" then
+          if insurance_boom and reason == "death" then
+            amount = amount - 3
+          end
+          if prestige > 0 then
+            if reason == "cured" then
+              amount = amount + prestige
+            elseif amount < 0 then
+              local mult = math.max(0.25, 0.75 ^ prestige)
+              amount = math.min(-1, math.ceil(amount * mult))
+            end
+          end
+          valueChange = amount
+        end
+      end
+    end
+    return orig(self, reason, disease, valueChange, ...)
+  end, MOD_ID)
+
+  -- 18. Hospital:updateCuredCounts & Hospital:humanoidDeath -> Live Rush Score tracking
+  ModLoader.wrapMethod(Hospital, "updateCuredCounts", function(orig, self, patient, ...)
+    local r1, r2 = orig(self, patient, ...)
+    if M.isRunning() and self:isPlayerHospital() and patient and not patient.is_debug then
+      state.cured_in_rush = state.cured_in_rush + 1
+      M.addScore(25)
+    end
+    return r1, r2
+  end, MOD_ID)
+
+  ModLoader.wrapMethod(Hospital, "humanoidDeath", function(orig, self, patient, ...)
+    local r1, r2 = orig(self, patient, ...)
+    if M.isRunning() and self:isPlayerHospital() and patient and not patient.is_debug then
+      state.deaths_in_rush = state.deaths_in_rush + 1
+      state.score = math.max(0, state.score - 40)
+    end
+    return r1, r2
+  end, MOD_ID)
+
+  -- 19. Hospital:spendMoney -> Bulk Medical Supply (-20% staff hire, room build & equipment cost, capped at -45%)
+  ModLoader.wrapMethod(Hospital, "spendMoney", function(orig, self, amount, reason, changeValue, ...)
+    if M.isRunning() and amount and amount > 0 and reason ~= nil
+        and self:isPlayerHospital() and not self.world.free_build_mode then
+      local discount = computeBulkSupplyDiscount()
+      if discount > 0 then
+        local reason_str = unwrapStr(reason)
+        local tx = _S and _S.transactions
+        local eligible = false
+        if reason_str and tx then
+          local s_hire = unwrapStr(tx.hire_staff)
+          local s_build = unwrapStr(tx.build_room)
+          local s_buy = unwrapStr(tx.buy_object)
+          if s_hire and reason_str:sub(1, #s_hire) == s_hire then
+            eligible = true
+          elseif s_build and reason_str:sub(1, #s_build) == s_build then
+            eligible = true
+          elseif s_buy and reason_str:sub(1, #s_buy) == s_buy then
+            eligible = true
+          end
+        end
+        if eligible then
+          amount = math.max(0, math.floor(amount * (1.0 - discount)))
+        end
+      end
+    end
+    return orig(self, amount, reason, changeValue, ...)
+  end, MOD_ID)
+end
+
+return M
