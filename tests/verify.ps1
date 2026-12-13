@@ -296,6 +296,11 @@ if ($E2E -and $script:Failures.Count -eq 0) {
             $origCfg = Join-Path $AppDataDir "config.txt"
             $enabledPath = Join-Path $AppDataDir "mods_enabled.lua"
             $enabledBackup = if (Test-Path $enabledPath) { Get-Content -Path $enabledPath -Raw } else { $null }
+            $clipFilePath = Join-Path $AppDataDir "clipboard.txt"
+            $clipFileExisted = Test-Path $clipFilePath
+            $clipFileBackup = if ($clipFileExisted) { Get-Content -Path $clipFilePath -Raw } else { $null }
+            $clipboardBackup = $null
+            try { $clipboardBackup = Get-Clipboard -Raw -ErrorAction SilentlyContinue } catch {}
             $modDataDir = Join-Path $AppDataDir "ModData"
             $modDataBackup = Join-Path $env:TEMP "corsixth_plus_moddata_backup"
             if (Test-Path $modDataBackup) { Remove-Item $modDataBackup -Recurse -Force -ErrorAction SilentlyContinue }
@@ -329,6 +334,7 @@ return {
                 if (Test-Path $origCfg) {
                     $cfgTxt = Get-Content -Path $origCfg -Raw
                     $cfgTxt = [regex]::Replace($cfgTxt, "(?m)^play_intro\s*=\s*true", "play_intro = false")
+                    $cfgTxt = [regex]::Replace($cfgTxt, "(?m)^fullscreen\s*=\s*true", "fullscreen = false")
                     [System.IO.File]::WriteAllText($tmpE2eCfg, $cfgTxt, (New-Object System.Text.UTF8Encoding($false)))
                     $e2eArgs = @("--config-file=$tmpE2eCfg", "--load=$SaveFile")
                 }
@@ -352,6 +358,14 @@ return {
                 if (Test-Path $tmpE2eCfg) { Remove-Item $tmpE2eCfg -Force -ErrorAction SilentlyContinue }
                 if ($null -ne $enabledBackup) {
                     [System.IO.File]::WriteAllText($enabledPath, $enabledBackup, (New-Object System.Text.UTF8Encoding($false)))
+                }
+                if ($clipFileExisted) {
+                    [System.IO.File]::WriteAllText($clipFilePath, $clipFileBackup, (New-Object System.Text.UTF8Encoding($false)))
+                } elseif (Test-Path $clipFilePath) {
+                    Remove-Item $clipFilePath -Force -ErrorAction SilentlyContinue
+                }
+                if ($null -ne $clipboardBackup) {
+                    try { Set-Clipboard -Value $clipboardBackup -ErrorAction SilentlyContinue } catch {}
                 }
                 if (Test-Path $modDataBackup) {
                     if (Test-Path $modDataDir) { Remove-Item $modDataDir -Recurse -Force -ErrorAction SilentlyContinue }

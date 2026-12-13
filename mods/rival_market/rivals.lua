@@ -116,21 +116,33 @@ function M.unwrapStr(val, fallback)
   return tostring(val)
 end
 
--- Sanitize strings for Font01V (strip | / [ ] < > which are missing in Font01V)
+-- Sanitize strings for Font01V (strip | / [ ] \ < > ~ # and non-ASCII which are missing/blank in Font01V)
 function M.safeFontText(str)
-  if type(str) ~= "string" then
-    str = tostring(str or "")
+  if ModLoader and type(ModLoader.sanitizeFont01V) == "function" then
+    str = ModLoader.sanitizeFont01V(str)
+  else
+    if type(str) ~= "string" then
+      str = tostring(str or "")
+    end
+    str = str:gsub("|", "-")
+    str = str:gsub("/", " ")
+    str = str:gsub("\\", " ")
+    str = str:gsub("%[", "(")
+    str = str:gsub("%]", ")")
+    str = str:gsub("<", "(")
+    str = str:gsub(">", ")")
+    str = str:gsub("~", "-")
+    str = str:gsub("[^\32-\126]", "")
   end
-  str = str:gsub("|", "-")
-  str = str:gsub("/", " ")
-  str = str:gsub("%[", "(")
-  str = str:gsub("%]", ")")
-  str = str:gsub("<", "(")
-  str = str:gsub(">", ")")
+  -- '#' renders as an empty gap in Font01V; remove cleanly
+  str = str:gsub("#", "")
   return str
 end
 
 function M.formatCash(amount)
+  if ModLoader and type(ModLoader.formatMoney) == "function" then
+    return ModLoader.formatMoney(amount)
+  end
   local n = math.floor(tonumber(amount) or 0)
   local sign = ""
   if n < 0 then
@@ -624,7 +636,8 @@ function M.refreshHeadhuntPool(world)
   end
 end
 
--- Find a safe walkable corridor tile owned by the player's hospital for spawning headhunted staff
+-- Find a safe walkable corridor tile owned by the player's hospital for spawning headhunted staff.
+-- Prefers uncrowded corridor tiles near a reception desk, falling back safely if reception is crowded.
 local function findHospitalCorridorTile(world, hospital)
   if not world or not world.map or not world.map.th then
     return nil, nil
@@ -632,13 +645,37 @@ local function findHospitalCorridorTile(world, hospital)
   local map_th = world.map.th
   local owner_idx = hospital.getPlayerIndex and hospital:getPlayerIndex() or 1
   local flags = {}
+  local map_w, map_h = world.map.width or 0, world.map.height or 0
 
   local function isGoodTile(x, y)
-    if x < 1 or y < 1 or x > world.map.width or y > world.map.height then
+    if x < 1 or y < 1 or x > map_w or y > map_h then
       return false
     end
     map_th:getCellFlags(x, y, flags)
     return flags.hospital and flags.passable and flags.owner == owner_idx and (flags.roomId or 0) == 0
+  end
+
+  local function isUncrowded(x, y)
+    local em = world.entity_map
+    if not em or type(em.getHumanoidsAtCoordinate) ~= "function" then
+      return true
+    end
+    local ok, list = pcall(em.getHumanoidsAtCoordinate, em, x, y)
+    return (not ok) or type(list) ~= "table" or #list == 0
+  end
+
+  local fallback_x, fallback_y = nil, nil
+
+  local function checkTile(x, y)
+    if isGoodTile(x, y) then
+      if isUncrowded(x, y) then
+        return true
+      end
+      if not fallback_x then
+        fallback_x, fallback_y = x, y
+      end
+    end
+    return false
   end
 
   -- 1. Try near a reception desk first (best player visibility!)
@@ -647,11 +684,13 @@ local function findHospitalCorridorTile(world, hospital)
     if ok and type(desks) == "table" then
       for _, desk in ipairs(desks) do
         if desk and desk.tile_x and desk.tile_y then
-          for r = 1, 5 do
+          for r = 1, 6 do
             for dx = -r, r do
               for dy = -r, r do
-                if isGoodTile(desk.tile_x + dx, desk.tile_y + dy) then
-                  return desk.tile_x + dx, desk.tile_y + dy
+                if math.abs(dx) == r or math.abs(dy) == r then
+                  if checkTile(desk.tile_x + dx, desk.tile_y + dy) then
+                    return desk.tile_x + dx, desk.tile_y + dy
+                  end
                 end
               end
             end
@@ -665,10 +704,10 @@ local function findHospitalCorridorTile(world, hospital)
   if hospital.staff then
     for _, s in ipairs(hospital.staff) do
       if s and s.tile_x and s.tile_y and not s.fired and not s.dead then
-        for r = 0, 4 do
+        for r = 0, 5 do
           for dx = -r, r do
             for dy = -r, r do
-              if isGoodTile(s.tile_x + dx, s.tile_y + dy) then
+              if checkTile(s.tile_x + dx, s.tile_y + dy) then
                 return s.tile_x + dx, s.tile_y + dy
               end
             end
@@ -678,16 +717,15 @@ local function findHospitalCorridorTile(world, hospital)
     end
   end
 
-  -- 3. Fallback scan over map
-  local w, h = world.map.width or 0, world.map.height or 0
-  for y = 2, h - 1 do
-    for x = 2, w - 1 do
-      if isGoodTile(x, y) then
+  -- 3. Fallback scan over map for any uncrowded corridor tile
+  for y = 2, map_h - 1 do
+    for x = 2, map_w - 1 do
+      if checkTile(x, y) then
         return x, y
       end
     end
   end
-  return nil, nil
+  return fallback_x, fallback_y
 end
 
 local function buildStaffProfile(world, cand)
@@ -712,10 +750,26 @@ local function buildStaffProfile(world, cand)
   else
     profile:init(cand.skill)
   end
-  -- Apply candidate's scouted name so the recruited specialist matches the brochure
+  -- Apply candidate's scouted name and deterministic positive seed for seamless living_staff trait hashing
   profile.initial = cand.initial or profile.initial or "A"
   profile.name = cand.surname or profile.name or "Specialist"
+  if not profile.name_seed or profile.name_seed <= 0 then
+    profile.name_seed = ((cand.id or 1) * 97) % 1009 + 1
+  end
+  if not profile.desc or profile.desc == "" then
+    profile.desc = "Recruited specialist from " .. (cand.rival_name or "a rival hospital") .. "."
+  end
   return profile
+end
+
+function M.estimateCandidateWage(cand, world)
+  if world and world.free_build_mode then
+    return 0
+  end
+  local skill = tonumber(cand and cand.skill) or 0.80
+  local base = (cand and cand.role == "Doctor") and 175 or 110
+  local quals = ((cand and cand.is_surgeon) or 0) + ((cand and cand.is_psychiatrist) or 0) + ((cand and cand.is_researcher) or 0)
+  return math.floor(base + skill * 140 + quals * 35)
 end
 
 function M.hireHeadhuntCandidate(cand_id, ui, world)
@@ -1032,19 +1086,43 @@ end
 
 local function findTopConsultant(hospital)
   if not hospital or not hospital.staff then return nil end
+  local doctor_count = 0
   local best = nil
   local best_skill = -1
   for _, s in ipairs(hospital.staff) do
     if s and not s.fired and not s.dead and not s.going_home and s.profile
-        and s.profile.humanoid_class == "Doctor" and s.profile.is_consultant then
-      local sk = tonumber(s.profile.skill) or 0
-      if sk > best_skill then
-        best_skill = sk
-        best = s
+        and s.profile.humanoid_class == "Doctor" then
+      doctor_count = doctor_count + 1
+      if s.profile.is_consultant then
+        local sk = tonumber(s.profile.skill) or 0
+        if sk > best_skill then
+          best_skill = sk
+          best = s
+        end
       end
     end
   end
+  -- Never poach from a small hospital with only 0-1 doctors (prevents soft-locking GP/treatment!)
+  if doctor_count < 2 then
+    return nil
+  end
   return best
+end
+
+-- Validate active poaching bid; clears cleanly if targeted doctor was fired, died, or quit
+function M.validatePoachingBid(hospital, world)
+  local w = world or (hospital and hospital.world) or (rawget(_G, "TheApp") and TheApp.world)
+  local h = hospital or (w and w.getLocalPlayerHospital and w:getLocalPlayerHospital())
+  if not state or not state.poach_bid then return nil end
+  local staff = findConsultantByBid(h, state.poach_bid)
+  if not staff then
+    local old_name = state.poach_bid.staff_name
+    state.poach_bid = nil
+    poach_target_weak.staff = nil
+    M.addLog("POACH", "Poaching bid cancelled - " .. old_name .. " already left.", w)
+    return nil
+  end
+  return state.poach_bid
 end
 
 function M.triggerPoachingBid(world, force)
@@ -1264,13 +1342,10 @@ function M.onEndDay(world)
 
   if state.poach_bid then
     local hosp = w.getLocalPlayerHospital and w:getLocalPlayerHospital()
-    local staff = findConsultantByBid(hosp, state.poach_bid)
-    if not staff then
-      state.poach_bid = nil
-      poach_target_weak.staff = nil
-    else
-      state.poach_bid.days_left = state.poach_bid.days_left - 1
-      if state.poach_bid.days_left <= 0 then
+    local valid_bid = M.validatePoachingBid(hosp, w)
+    if valid_bid then
+      valid_bid.days_left = valid_bid.days_left - 1
+      if valid_bid.days_left <= 0 then
         M.resolvePoachingBid(false, w.ui, w)
       end
     end

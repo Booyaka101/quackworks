@@ -195,33 +195,40 @@ function UIStaffTraitCard:syncPosition()
   local host = self.host_window
   local sw, sh = getLogicalScreenSize(self.ui)
   local margin = 12
+  local top_margin = 24
+  local bottom_margin = 54
   local gap = 14
   local x, y
 
   if host and type(host.x) == "number" and type(host.y) == "number" then
     local hw = host.width or 220
+    local left_x = host.x - self.width - gap
+    local right_x = host.x + hw + gap
+    local left_fits = (left_x >= margin)
+    local right_fits = (right_x + self.width <= sw - margin)
+
     if self.mode == "staff" then
-      -- UIStaff opens on the right side by default: prefer docking to its LEFT
-      local left_x = host.x - self.width - gap
-      local right_x = host.x + hw + gap
-      if left_x >= margin then
+      -- UIStaff opens on the right side by default: prefer LEFT, auto-flip to RIGHT near left edge
+      if left_fits then
         x = left_x
-      elseif right_x + self.width <= sw - margin then
+      elseif right_fits then
         x = right_x
       else
-        x = margin
+        local space_left = host.x - margin
+        local space_right = (sw - margin) - (host.x + hw)
+        x = (space_right >= space_left) and (sw - self.width - margin) or margin
       end
       y = host.y + 4
     else
-      -- UIHireStaff opens on the left: prefer docking to its RIGHT
-      local right_x = host.x + hw + gap
-      local left_x = host.x - self.width - gap
-      if right_x + self.width <= sw - margin then
+      -- UIHireStaff opens on the left: prefer RIGHT, auto-flip to LEFT near right edge
+      if right_fits then
         x = right_x
-      elseif left_x >= margin then
+      elseif left_fits then
         x = left_x
       else
-        x = sw - self.width - margin
+        local space_left = host.x - margin
+        local space_right = (sw - margin) - (host.x + hw)
+        x = (space_right >= space_left) and (sw - self.width - margin) or margin
       end
       y = host.y + 6
     end
@@ -234,8 +241,10 @@ function UIStaffTraitCard:syncPosition()
 
   if x < margin then x = margin end
   if x + self.width > sw - margin then x = math.max(margin, sw - self.width - margin) end
-  if y < 24 then y = 24 end
-  if y + self.height > sh - margin then y = math.max(24, sh - self.height - margin) end
+  if y < top_margin then y = top_margin end
+  if y + self.height > sh - bottom_margin then
+    y = math.max(top_margin, sh - self.height - bottom_margin)
+  end
 
   self:setPosition(x, y)
 end
@@ -262,12 +271,22 @@ function UIStaffTraitCard:refreshContent()
   if self.mode == "hire" then
     local profile = getHireCandidateProfile(self.host_window)
     if not profile then
-      self.last_profile_key = nil
-      self.candidate_panel:setLabel("Select a staff category")
-      applyTraitSlot(self.trait1_title, self.trait1_desc, nil, "No Candidate Selected", "Pick Doctor, Nurse, Handyman,", "or Receptionist on the left.")
-      applyTraitSlot(self.trait2_title, self.trait2_desc, nil, "1 to 2 Traits Each", "Traits apply real bonuses", "and persist across saves.")
-      setPanelColor(self.footer_panel, col_sub)
-      self.footer_panel:setLabel({ "Browse candidates to inspect", "personality traits & bonuses" })
+      local cat = self.host_window and self.host_window.category
+      self.last_profile_key = cat and ("__empty_" .. tostring(cat)) or nil
+      if cat then
+        local cat_label = (cat == "Handyman") and "Handymen" or (tostring(cat) .. "s")
+        self.candidate_panel:setLabel("No " .. cat_label .. " Available")
+        applyTraitSlot(self.trait1_title, self.trait1_desc, nil, "Pool Currently Empty", "All applicants in this group", "have been hired this month.")
+        applyTraitSlot(self.trait2_title, self.trait2_desc, nil, "New Applicants Next Month", "Check other staff categories", "or wait for monthly refresh.")
+        setPanelColor(self.footer_panel, col_sub)
+        self.footer_panel:setLabel({ "Switch category on the left", "to inspect other candidates" })
+      else
+        self.candidate_panel:setLabel("Select a staff category")
+        applyTraitSlot(self.trait1_title, self.trait1_desc, nil, "No Candidate Selected", "Pick Doctor, Nurse, Handyman,", "or Receptionist on the left.")
+        applyTraitSlot(self.trait2_title, self.trait2_desc, nil, "1 to 2 Traits Each", "Traits apply real bonuses", "and persist across saves.")
+        setPanelColor(self.footer_panel, col_sub)
+        self.footer_panel:setLabel({ "Browse candidates to inspect", "personality traits & bonuses" })
+      end
       return
     end
 
@@ -379,7 +398,12 @@ function UIStaffTraitCard:onTick()
 
   if self.mode == "hire" then
     local profile = getHireCandidateProfile(host)
-    local key = profile and Traits.getProfileKey(profile) or nil
+    local key
+    if profile then
+      key = Traits.getProfileKey(profile)
+    else
+      key = host.category and ("__empty_" .. tostring(host.category)) or nil
+    end
     if key ~= self.last_profile_key then
       self:refreshContent()
     end

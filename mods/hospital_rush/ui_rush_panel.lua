@@ -161,7 +161,7 @@ function UIRushPanel:refresh()
 
   self.tile_score:setLabel({
     "Score: " .. Data.formatNumber(st.score),
-    string.format("Best: %s (W%d)", Data.formatNumber(Engine.getBestScore()), Engine.getBestWave()),
+    string.format("Best: %s W%d", Data.formatNumber(Engine.getBestScore()), Engine.getBestWave()),
   })
 
   -- Mutator card
@@ -312,6 +312,11 @@ end
 
 function UIRushHud:refresh()
   if self.closed then return end
+  if not self.ui or self.ui.map_editor or not TheApp or not TheApp.world
+      or (TheApp.world.map and TheApp.world.map.level_number == "MAP EDITOR") then
+    self:close()
+    return
+  end
   local st = Engine.getState()
   local mut = Engine.getActiveMutator()
   local world = TheApp and TheApp.world

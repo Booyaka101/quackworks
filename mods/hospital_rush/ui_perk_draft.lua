@@ -53,10 +53,10 @@ function UIRushPerkDraft:UIRushPerkDraft(ui, is_test_mode, header_text, reopen_p
   local sub_text
   if self.is_test_mode then
     sub_text = (st and st.active)
-      and "Preview only - active Rush run perks and high score are not modified."
-      or "Previewing 3 random perks. Start a Rush run to draft and stack perks!"
+      and "Preview only - active run perks and score are unchanged."
+      or "Preview mode - Start a Rush run to draft and keep perks!"
   else
-    sub_text = "Choose 1 of 3 stackable perks to strengthen your hospital for the waves ahead:"
+    sub_text = "Choose 1 of 3 stackable perks for your hospital:"
   end
   self.subtitle_panel = self:addBevelPanel(12, 38, 536, 20, col_sub)
   self.subtitle_panel:setLabel(sub_text, font, "center"):setAutoClip(true)

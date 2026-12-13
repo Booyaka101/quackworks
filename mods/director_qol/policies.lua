@@ -204,11 +204,11 @@ function M.runAutoTraining(hospital)
     return 0
   end
 
-  -- Collect active training rooms belonging to this hospital
+  -- Collect active, built, non-editing training rooms belonging to this hospital
   local training_rooms = {}
   for _, room in pairs(world.rooms) do
-    if room.hospital == hospital and room.is_active and not room.crashed
-        and room.room_info and room.room_info.id == "training" then
+    if room.hospital == hospital and room.is_active and room.built and not room.crashed
+        and not room.is_editing and room.room_info and room.room_info.id == "training" then
       training_rooms[#training_rooms + 1] = room
     end
   end
@@ -232,7 +232,8 @@ function M.runAutoTraining(hospital)
   for _, staff in ipairs(hospital.staff) do
     local act = staff.getCurrentAction and staff:getCurrentAction() or nil
     local busy_action = act and (act.name == "seek_staffroom" or act.name == "pickup"
-        or act.name == "use_object" or act.is_entering)
+        or act.name == "use_object" or act.name == "use_screen" or act.name == "answer_call"
+        or act.name == "queue" or act.is_entering or act.is_leaving)
     if class.is(staff, Doctor)
         and staff:isIdle()
         and not staff:getRoom()
@@ -331,10 +332,10 @@ function M.getTrainingSummary(hospital)
     end
   end
   if rooms == 0 then
-    return "No active Training Room built"
+    return "No Training Room"
   end
-  return string.format("%s, %s, %d of %d trainees",
-    state.plural(rooms, "room"), state.plural(teachers, "teacher"), trainees, seats)
+  return string.format("%s, %d tch, %d of %d",
+    state.plural(rooms, "rm"), teachers, trainees, seats)
 end
 
 -- Cycle the Auto-Grant Wage Raise cap %
@@ -366,10 +367,13 @@ function M.installHooks()
   local Staff = rawget(_G, "Staff")
   local Vip = rawget(_G, "Vip")
 
-  -- Auto-Grant Wage Raises (#2649)
+  -- Auto-Grant Wage Raises (#2649) - composes cleanly with living_staff Penny Pincher
   if PlayerHospital then
     ModLoader.wrapMethod(PlayerHospital, "makeRaiseRequest", function(orig, self, amount, staff)
-      if state.data.policies.auto_raise and staff and staff.profile and amount and amount > 0 then
+      if staff and auto_granted_staff[staff] then
+        return
+      end
+      if state.data.policies.auto_raise and staff and staff.profile and type(amount) == "number" and amount > 0 then
         local free_build = self.world and self.world.free_build_mode
         local min_cash_floor = math.max(1000, amount * 3)
         local cash_ok = free_build or ((self.balance or 0) >= min_cash_floor)

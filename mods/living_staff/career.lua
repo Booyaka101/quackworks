@@ -8,6 +8,7 @@ local Traits = ModLoader.requireModFile("living_staff", "traits.lua")
 local MOD_ID = Traits.MOD_ID
 local SAVE_FILE = "staff_data.lua"
 local MAX_LEVELS_SAVED = 24
+local MAX_SNAPSHOTS_SAVED = 40
 local MAX_RECORDS_PER_LEVEL = 250
 local MAX_TRAIT_CACHE_PER_LEVEL = 300
 
@@ -69,20 +70,50 @@ local CURE_MILESTONES = {
 --------------------------------------------------------------------------------
 
 local store = {
-  version = 1,
+  version = 2,
   seq = 0,
-  levels = {}, -- [level_key] = { seq, records = { [profile_key] = rec }, trait_cache = { [profile_key] = ids } }
+  levels = {},    -- [level_key] = { seq, last_day_stamp, records = ..., trait_cache = ... }
+  snapshots = {}, -- [level_key .. "@" .. date_stamp] = { seq, last_day_stamp, records = ..., trait_cache = ... }
 }
 local store_loaded = false
 
 local current_level_key = nil
 local current_records = {}     -- [profile_key] -> career record table
 local current_trait_cache = {} -- [profile_key] -> { id1 [, id2] }
+local last_day_stamp = 0       -- guards against double-counting days_served on same game day
 local dirty = false
 
 --------------------------------------------------------------------------------
 -- Helpers & Scoring
 --------------------------------------------------------------------------------
+
+local function getWorldDateStamp(world)
+  if not world then
+    return 0
+  end
+  local d = nil
+  if type(world.date) == "function" then
+    local ok, res = pcall(world.date, world)
+    if ok and type(res) == "table" then
+      d = res
+    end
+  elseif type(world.date) == "table" then
+    d = world.date
+  end
+  if not d then
+    return 0
+  end
+  local y = (type(d.year) == "function" and d:year()) or d._year or 0
+  local m = (type(d.monthOfYear) == "function" and d:monthOfYear()) or d._month or 0
+  local day = (type(d.dayOfMonth) == "function" and d:dayOfMonth()) or d._day or 0
+  y = math.max(0, math.floor(tonumber(y) or 0))
+  m = math.max(0, math.floor(tonumber(m) or 0))
+  day = math.max(0, math.floor(tonumber(day) or 0))
+  if y == 0 and m == 0 and day == 0 then
+    return 0
+  end
+  return y * 10000 + m * 100 + day
+end
 
 local function computeLevelKey(world)
   if not world or not world.map then
@@ -268,31 +299,36 @@ function M.loadStoreFromDisk()
   store_loaded = true
   local loaded = ModLoader and ModLoader.loadData and ModLoader.loadData(MOD_ID, SAVE_FILE)
   if type(loaded) == "table" then
-    store.version = tonumber(loaded.version) or 1
+    store.version = tonumber(loaded.version) or 2
     store.seq = math.max(0, math.floor(tonumber(loaded.seq) or 0))
     if type(loaded.levels) == "table" then
       store.levels = loaded.levels
     else
       store.levels = {}
     end
+    if type(loaded.snapshots) == "table" then
+      store.snapshots = loaded.snapshots
+    else
+      store.snapshots = {}
+    end
   end
   return store
 end
 
-local function pruneStoreLevels()
+local function pruneMapBySeq(map, max_entries)
   local keys = {}
-  for k, v in pairs(store.levels) do
+  for k, v in pairs(map) do
     if type(v) == "table" then
       keys[#keys + 1] = { key = k, seq = tonumber(v.seq) or 0 }
     end
   end
-  if #keys <= MAX_LEVELS_SAVED then
+  if #keys <= max_entries then
     return
   end
   table.sort(keys, function(a, b) return a.seq < b.seq end)
-  local to_drop = #keys - MAX_LEVELS_SAVED
+  local to_drop = #keys - max_entries
   for i = 1, to_drop do
-    store.levels[keys[i].key] = nil
+    map[keys[i].key] = nil
   end
 end
 
@@ -351,12 +387,24 @@ function M.saveToDisk(world)
   end
 
   store.seq = (store.seq or 0) + 1
-  store.levels[current_level_key] = {
+  local snapshot = {
     seq = store.seq,
+    last_day_stamp = last_day_stamp,
     records = saved_records,
     trait_cache = saved_traits,
   }
-  pruneStoreLevels()
+  store.levels[current_level_key] = snapshot
+  local date_stamp = getWorldDateStamp(world)
+  if date_stamp > 0 then
+    store.snapshots[current_level_key .. "@" .. tostring(date_stamp)] = {
+      seq = store.seq,
+      last_day_stamp = last_day_stamp,
+      records = saved_records,
+      trait_cache = saved_traits,
+    }
+    pruneMapBySeq(store.snapshots, MAX_SNAPSHOTS_SAVED)
+  end
+  pruneMapBySeq(store.levels, MAX_LEVELS_SAVED)
 
   dirty = false
   if ModLoader and ModLoader.saveData then
@@ -520,6 +568,27 @@ function M.recordDayServed(staff)
   checkMedalPromotion(rec, staff)
 end
 
+--! Increments days_served once per distinct game day for all active staff in a hospital.
+function M.recordHospitalDayServed(hospital)
+  if not hospital or type(hospital.staff) ~= "table" then
+    return false
+  end
+  local stamp = getWorldDateStamp(hospital.world)
+  if stamp > 0 then
+    if stamp == last_day_stamp then
+      return false
+    end
+    last_day_stamp = stamp
+  end
+  for i = 1, #hospital.staff do
+    local s = hospital.staff[i]
+    if s and not s.fired and not s.dead then
+      M.recordDayServed(s)
+    end
+  end
+  return true
+end
+
 function M.markFired(staff)
   if not staff then return end
   local rec = M.getOrCreateRecord(staff)
@@ -572,6 +641,7 @@ function M.onWorldCreated(world)
   current_level_key = computeLevelKey(world)
   current_records = {}
   current_trait_cache = {}
+  last_day_stamp = 0
   dirty = false
   if current_level_key then
     M.syncWorldStaff(world, false)
@@ -587,10 +657,21 @@ function M.onWorldLoaded(world)
   current_level_key = computeLevelKey(world)
   current_records = {}
   current_trait_cache = {}
+  last_day_stamp = 0
   dirty = false
 
-  local lvl_data = current_level_key and store.levels and store.levels[current_level_key]
+  -- Prefer exact level+date snapshot so loading earlier saves restores exact stats/tenure
+  local date_stamp = getWorldDateStamp(world)
+  local lvl_data = nil
+  if current_level_key and date_stamp > 0 and type(store.snapshots) == "table" then
+    lvl_data = store.snapshots[current_level_key .. "@" .. tostring(date_stamp)]
+  end
+  if not lvl_data and current_level_key and type(store.levels) == "table" then
+    lvl_data = store.levels[current_level_key]
+  end
+
   if type(lvl_data) == "table" then
+    last_day_stamp = math.max(0, math.floor(tonumber(lvl_data.last_day_stamp) or 0))
     if type(lvl_data.trait_cache) == "table" then
       for k, ids in pairs(lvl_data.trait_cache) do
         if type(k) == "string" and type(ids) == "table" then
@@ -626,6 +707,7 @@ function M.onWorldExited(world)
   current_level_key = nil
   current_records = {}
   current_trait_cache = {}
+  last_day_stamp = 0
   dirty = false
   Traits.clearRuntimeCaches()
 end
@@ -703,6 +785,7 @@ local function buildEntry(key, rec, staff, is_active)
     trait_names = #t_names > 0 and table.concat(t_names, ", ") or "None",
     trait_short = #t_short > 0 and table.concat(t_short, ", ") or "None",
     trait_effects = #t_effects > 0 and table.concat(t_effects, " - ") or "No traits",
+    compact_effects = Traits.formatCompactEffects(trait_defs),
     medal = medal,
     score = score,
     years_str = years_str,

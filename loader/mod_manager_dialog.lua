@@ -147,26 +147,31 @@ function UIModManager:UIModManager(ui, mode)
   local btn_y = 330
   local btn_h = 44
 
-  self.btn_enable_all = self:addBevelPanel(15, btn_y, 122, btn_h, COL.button)
+  self.btn_enable_all = self:addBevelPanel(15, btn_y, 96, btn_h, COL.button)
     :setLabel("Enable All")
-    :makeButton(0, 0, 122, btn_h, nil, self.onEnableAll)
+    :makeButton(0, 0, 96, btn_h, nil, self.onEnableAll)
     :setTooltip("Enable all discovered mods")
 
-  self.btn_disable_all = self:addBevelPanel(145, btn_y, 122, btn_h, COL.button)
+  self.btn_disable_all = self:addBevelPanel(117, btn_y, 96, btn_h, COL.button)
     :setLabel("Disable All")
-    :makeButton(0, 0, 122, btn_h, nil, self.onDisableAll)
+    :makeButton(0, 0, 96, btn_h, nil, self.onDisableAll)
     :setTooltip("Disable all discovered mods")
 
-  self.restart_panel = self:addBevelPanel(275, btn_y, 152, btn_h, COL.button)
+  self.btn_defaults = self:addBevelPanel(219, btn_y, 92, btn_h, COL.button)
+    :setLabel("Defaults")
+    :makeButton(0, 0, 92, btn_h, nil, self.onResetDefaults)
+    :setTooltip("Reset all mods to manifest defaults")
+
+  self.restart_panel = self:addBevelPanel(317, btn_y, 136, btn_h, COL.button)
   self.restart_panel:setLabel("Restart Game")
   self.btn_restart = self.restart_panel
-    :makeButton(0, 0, 152, btn_h, nil, self.onRestartApp)
+    :makeButton(0, 0, 136, btn_h, nil, self.onRestartApp)
     :setTooltip("Restart CorsixTH to apply mod changes")
 
-  self.btn_close = self:addBevelPanel(435, btn_y, 130, btn_h, COL.button)
+  self.btn_close = self:addBevelPanel(459, btn_y, 106, btn_h, COL.button)
     :setLabel("Close")
-    :makeButton(0, 0, 130, btn_h, nil, self.onClose)
-    :setTooltip("Close Mod Manager (Esc or F9)")
+    :makeButton(0, 0, 106, btn_h, nil, self.onClose)
+    :setTooltip("Close Mod Manager (Esc, Q, or F9)")
 
   self:refreshAll()
 end
@@ -211,6 +216,13 @@ end
 function UIModManager:onDisableAll()
   for _, mod in ipairs(self.mods) do
     ModLoader.setModEnabled(mod.id, false)
+  end
+  self:refreshAll()
+end
+
+function UIModManager:onResetDefaults()
+  for _, mod in ipairs(self.mods) do
+    ModLoader.setModEnabled(mod.id, mod.default_enabled ~= false)
   end
   self:refreshAll()
 end
@@ -302,8 +314,9 @@ function UIModManager:refreshList()
         tag = "OFF"
       end
 
+      local safe_name = ModLoader.sanitizeFont01V(mod.name)
       name_btn:enable(true)
-      name_panel:setLabel(" " .. tag .. " - " .. mod.name, nil, "left")
+      name_panel:setLabel(" " .. tag .. " - " .. safe_name, nil, "left")
       if mod.error and not is_selected then
         name_panel:setColour(COL.row_error)
       elseif is_selected then
@@ -311,7 +324,7 @@ function UIModManager:refreshList()
       else
         name_panel:setColour(COL.row_normal)
       end
-      name_btn:setTooltip(mod.name .. " v" .. mod.version .. " (" .. mod.id .. ")")
+      name_btn:setTooltip(safe_name .. " v" .. ModLoader.sanitizeFont01V(mod.version) .. " (" .. ModLoader.sanitizeFont01V(mod.id) .. ")")
     else
       chk_btn:enable(false)
       chk_panel:setLabel("")
@@ -341,9 +354,13 @@ function UIModManager:refreshDetails()
     return
   end
 
-  self.detail_title:setLabel(mod.name)
-  self.detail_meta:setLabel("v" .. mod.version .. " - by " .. mod.author, nil, "left")
-  self.detail_meta:setTooltip("Mod ID: " .. mod.id)
+  local safe_name = ModLoader.sanitizeFont01V(mod.name)
+  local safe_ver = ModLoader.sanitizeFont01V(mod.version)
+  local safe_author = ModLoader.sanitizeFont01V(mod.author)
+  local safe_id = ModLoader.sanitizeFont01V(mod.id)
+  self.detail_title:setLabel(safe_name)
+  self.detail_meta:setLabel("v" .. safe_ver .. " - by " .. safe_author, nil, "left")
+  self.detail_meta:setTooltip("Mod ID: " .. safe_id)
 
   local status_text, status_col
   if mod.enabled ~= mod.initial_enabled then
@@ -363,7 +380,8 @@ function UIModManager:refreshDetails()
   self.detail_status:setColour(status_col)
 
   local lines = {}
-  local desc_lines = splitLines(mod.description ~= "" and mod.description or "No description provided.")
+  local raw_desc = mod.description ~= "" and mod.description or "No description provided."
+  local desc_lines = splitLines(ModLoader.sanitizeFont01V(raw_desc))
   for _, l in ipairs(desc_lines) do
     lines[#lines + 1] = l
   end
@@ -374,18 +392,18 @@ function UIModManager:refreshDetails()
     lines[#lines + 1] = ""
     lines[#lines + 1] = "Hotkeys:"
     for _, hk in ipairs(hotkeys) do
-      lines[#lines + 1] = "  " .. formatHotkey(hk) .. " - " .. hk.label
+      lines[#lines + 1] = "  " .. formatHotkey(hk) .. " - " .. ModLoader.sanitizeFont01V(hk.label)
     end
   end
 
   lines[#lines + 1] = ""
-  lines[#lines + 1] = "ID: " .. mod.id
+  lines[#lines + 1] = "ID: " .. safe_id
 
   -- Show error details if load or runtime error occurred
   if mod.error then
     lines[#lines + 1] = ""
     lines[#lines + 1] = "ERROR:"
-    local err_short = tostring(mod.error)
+    local err_short = ModLoader.sanitizeFont01V(tostring(mod.error))
     if #err_short > 220 then
       err_short = err_short:sub(1, 217) .. "..."
     end

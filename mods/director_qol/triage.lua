@@ -23,11 +23,15 @@ local NON_CLINIC_ROOMS = {
 local rebalance_cooldown = setmetatable({}, { __mode = "k" })
 local triaged_in_queue = setmetatable({}, { __mode = "k" })
 local internal_tick = 0
+local room_buckets = {}
 
 function M.reset()
   rebalance_cooldown = setmetatable({}, { __mode = "k" })
   triaged_in_queue = setmetatable({}, { __mode = "k" })
   internal_tick = 0
+  for k in pairs(room_buckets) do
+    room_buckets[k] = nil
+  end
 end
 
 local function isPatientSafeToRebalance(patient, queue, now_tick)
@@ -78,7 +82,7 @@ local function isPatientSafeToRebalance(patient, queue, now_tick)
 end
 
 local function isRoomOpenAndStaffed(room)
-  if not room or not room.is_active or not room.built or room.crashed or room.manual_repair then
+  if not room or not room.is_active or not room.built or room.crashed or room.manual_repair or room.is_editing then
     return false
   end
   if not room.door or not room.door.queue then
@@ -102,24 +106,28 @@ function M.runQueueRebalancing(hospital, now_tick)
     return 0
   end
   local world = hospital.world
-  local by_type = {}
+  -- Reuse room_buckets to minimize per-pass table allocations on large hospitals
+  for k, list in pairs(room_buckets) do
+    for i = #list, 1, -1 do list[i] = nil end
+  end
 
   for _, room in pairs(world.rooms) do
     if room.hospital == hospital and room.is_active and room.built and not room.crashed
+        and not room.is_editing and not room.manual_repair
         and room.room_info and room.room_info.id and not NON_CLINIC_ROOMS[room.room_info.id]
         and room.door and room.door.queue then
       local rid = room.room_info.id
-      local list = by_type[rid]
+      local list = room_buckets[rid]
       if not list then
         list = {}
-        by_type[rid] = list
+        room_buckets[rid] = list
       end
       list[#list + 1] = room
     end
   end
 
   local moved = 0
-  for _, rooms in pairs(by_type) do
+  for _, rooms in pairs(room_buckets) do
     if #rooms >= 2 then
       for _, src in ipairs(rooms) do
         local sq = src.door.queue
@@ -130,7 +138,7 @@ function M.runQueueRebalancing(hospital, now_tick)
           local candidate = nil
           for idx = sq:size(), math.max(first_pat_idx + 1, 2), -1 do
             local p = sq[idx]
-            if p and isPatientSafeToRebalance(p, sq, now_tick) then
+            if p and src.door.reserved_for ~= p and isPatientSafeToRebalance(p, sq, now_tick) then
               candidate = p
               break
             end
@@ -214,7 +222,8 @@ function M.runEmergencyTriage(hospital)
   local triaged = 0
 
   for _, room in pairs(world.rooms) do
-    if room.hospital == hospital and room.is_active and not room.crashed
+    if room.hospital == hospital and room.is_active and room.built and not room.crashed
+        and not room.is_editing and not room.manual_repair
         and room.door and room.door.queue then
       local q = room.door.queue
       local rep_size = q:reportedSize()
@@ -224,7 +233,13 @@ function M.runEmergencyTriage(hospital)
         -- Scan patient slice [first_pat_idx .. total_size]
         for idx = first_pat_idx, total_size do
           local hum = q[idx]
-          local crit, prio = isCriticalPatient(hum)
+          local hum_cb = hum and q.callbacks and q.callbacks[hum] or nil
+          local can_move_hum = hum and hum_cb and hum_cb.is_in_queue and not hum_cb.is_leaving
+              and room.door.reserved_for ~= hum
+          local crit, prio = false, 0
+          if can_move_hum then
+            crit, prio = isCriticalPatient(hum)
+          end
           if crit then
             -- Find first slot in patient slice with strictly lower priority (preserves FIFO among equals)
             local target_idx = first_pat_idx

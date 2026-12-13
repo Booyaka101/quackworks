@@ -333,11 +333,17 @@ function UIRoomBlueprints:renderBlueprintDetails(sel, is_starter)
     string.format("Size: %dx%d - Door: %s", sel.width, sel.height, door_str),
     string.format("Windows: %d - Items: %d", win_count, obj_count),
     cost_line,
-    avail_ok and (is_starter and "Pro Starter - Ready to stamp!" or "Status: Ready to stamp")
-        or ("Unavailable: " .. tostring(avail_err)),
-    "Contents:",
   }
-  local summary_lines = wrapTextLines(Core.summarizeObjects(sel), 36, 4)
+  if avail_ok then
+    lines[#lines + 1] = is_starter and "Pro Starter - Ready to stamp!" or "Status: Ready to stamp"
+  else
+    local err_lines = wrapTextLines("Locked: " .. tostring(avail_err), 34, 2)
+    for _, el in ipairs(err_lines) do
+      lines[#lines + 1] = el
+    end
+  end
+  lines[#lines + 1] = "Contents:"
+  local summary_lines = wrapTextLines(Core.summarizeObjects(sel), 33, 3)
   for _, sl in ipairs(summary_lines) do
     lines[#lines + 1] = "  " .. sl
   end

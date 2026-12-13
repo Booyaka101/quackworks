@@ -13,14 +13,50 @@ local tick_counter = 0
 local last_pause_tick = {}
 local paused_machines = setmetatable({}, { __mode = "k" })
 
--- Audio/Focus tracking so we strictly restore the exact prior state and never override manual user pauses
-local music_paused_by_game = false
-local music_paused_by_focus = false
+-- Canonical Audio/Focus state machine so #3140 and #2370 compose cleanly in every order
+-- without ever overriding a user who manually paused music in Jukebox or disabled music in config.
+local music_paused_by_mod = false
+local is_window_focused = true
 local focus_muted_active = false
 local saved_play_sounds = nil
 local saved_play_announcements = nil
 local focus_paused_active = false
 local saved_game_speed = nil
+
+-- Single source of truth for background music pause state across #3140 (game pause) & #2370 (focus mute).
+local function reconcileMusicState(app, world)
+  app = app or TheApp
+  local audio = app and app.audio
+  if not audio or not audio.pauseBackgroundTrack then
+    return
+  end
+  -- Never touch music if user disabled music in config or no track is loaded
+  if (app.config and app.config.play_music == false) or not audio.background_music then
+    music_paused_by_mod = false
+    return
+  end
+
+  local want_pause_for_focus = (not is_window_focused) and state.data.policies.focus_loss_mute
+  local want_pause_for_game = state.data.policies.pause_music_on_pause
+      and world and world.isPaused and world:isPaused()
+  local want_paused = want_pause_for_focus or want_pause_for_game
+
+  if want_paused then
+    if not audio.background_paused then
+      pcall(audio.pauseBackgroundTrack, audio)
+      if audio.background_paused then
+        music_paused_by_mod = true
+      end
+    end
+  else
+    if music_paused_by_mod then
+      music_paused_by_mod = false
+      if audio.background_paused then
+        pcall(audio.pauseBackgroundTrack, audio)
+      end
+    end
+  end
+end
 
 function M.resetWorldState()
   tick_counter = 0
@@ -29,14 +65,8 @@ function M.resetWorldState()
   focus_paused_active = false
   saved_game_speed = nil
 
-  -- If music was paused solely because the previous game world was paused, resume cleanly
-  if music_paused_by_game then
-    music_paused_by_game = false
-    local audio = TheApp and TheApp.audio
-    if audio and audio.background_music and audio.background_paused and not music_paused_by_focus then
-      pcall(audio.pauseBackgroundTrack, audio)
-    end
-  end
+  -- Reconcile music with no active world (resumes if focused; stays paused if unfocused & focus_loss_mute)
+  reconcileMusicState(TheApp, nil)
 end
 
 function M.onWorldTick()
@@ -73,26 +103,7 @@ end
 
 -- #3140: Sync background music pause state with game pause state.
 function M.syncMusicWithPause(world)
-  local audio = TheApp and TheApp.audio
-  if not audio or not audio.pauseBackgroundTrack then
-    return
-  end
-  local want_pause = state.data.policies.pause_music_on_pause and world and world.isPaused and world:isPaused()
-  if want_pause then
-    if audio.background_music and not audio.background_paused and not music_paused_by_focus then
-      pcall(audio.pauseBackgroundTrack, audio)
-      if audio.background_paused then
-        music_paused_by_game = true
-      end
-    end
-  else
-    if music_paused_by_game then
-      music_paused_by_game = false
-      if audio.background_music and audio.background_paused and not music_paused_by_focus then
-        pcall(audio.pauseBackgroundTrack, audio)
-      end
-    end
-  end
+  reconcileMusicState(TheApp, world)
 end
 
 -- #2370: Handle SDL window focus gain/loss cleanly without touching mouse capture.
@@ -101,12 +112,13 @@ function M.handleWindowFocus(focused, app, ui)
   if not app then
     return
   end
+  is_window_focused = not not focused
   local audio = app.audio
   local world = app.world
   local is_editor = (ModLoader and ModLoader.isMapEditor and ModLoader.isMapEditor(ui)) or false
 
-  if not focused then
-    -- Focus LOST: optional auto-mute
+  if not is_window_focused then
+    -- Focus LOST: optional auto-mute (SFX + announcements; music handled by reconcileMusicState)
     if state.data.policies.focus_loss_mute and not focus_muted_active and audio then
       saved_play_sounds = app.config and app.config.play_sounds
       saved_play_announcements = app.config and app.config.play_announcements
@@ -117,12 +129,6 @@ function M.handleWindowFocus(focused, app, ui)
       end
       if saved_play_sounds and audio.playSoundEffects then
         pcall(audio.playSoundEffects, audio, false)
-      end
-      if audio.background_music and not audio.background_paused then
-        pcall(audio.pauseBackgroundTrack, audio)
-        if audio.background_paused then
-          music_paused_by_focus = true
-        end
       end
     end
 
@@ -136,8 +142,10 @@ function M.handleWindowFocus(focused, app, ui)
         world:setSpeed("Pause")
       end
     end
+
+    reconcileMusicState(app, world)
   else
-    -- Focus REGAINED: restore exact audio state
+    -- Focus REGAINED: restore exact SFX & announcements state
     if focus_muted_active and audio then
       focus_muted_active = false
       if app.config and saved_play_announcements ~= nil then
@@ -148,13 +156,6 @@ function M.handleWindowFocus(focused, app, ui)
       end
       saved_play_sounds = nil
       saved_play_announcements = nil
-
-      if music_paused_by_focus then
-        music_paused_by_focus = false
-        if audio.background_music and audio.background_paused and not music_paused_by_game then
-          pcall(audio.pauseBackgroundTrack, audio)
-        end
-      end
     end
 
     -- Focus REGAINED: restore exact game speed (unless mustPause window opened)
@@ -168,6 +169,9 @@ function M.handleWindowFocus(focused, app, ui)
         world:setSpeed(restore_speed)
       end
     end
+
+    -- Reconcile music AFTER speed restore so music stays paused if game is still paused under #3140
+    reconcileMusicState(app, world)
   end
 end
 

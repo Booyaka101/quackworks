@@ -229,9 +229,17 @@ if (-not (Test-Path -LiteralPath $DataDestDir -PathType Container)) {
 }
 
 # 6. Copy all mods from mods\* into AppData\CorsixTH\Mods\<id>\
+# Track CorsixTH+-managed mod folders so removed official mods are cleaned up
+# without ever deleting third-party user mods.
+$ManagedFile = Join-Path $AppDataDir ".corsixth_plus_managed.txt"
+$prevManaged = @()
+if (Test-Path -LiteralPath $ManagedFile -PathType Leaf) {
+  $prevManaged = @(Get-Content -LiteralPath $ManagedFile | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
+}
+
 $installedMods = @()
 if (Test-Path -LiteralPath $ModsSrcDir -PathType Container) {
-  $modDirs = Get-ChildItem -LiteralPath $ModsSrcDir -Directory
+  $modDirs = Get-ChildItem -LiteralPath $ModsSrcDir -Directory | Sort-Object Name
   foreach ($dir in $modDirs) {
     $manifest = Join-Path $dir.FullName "mod.lua"
     if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) {
@@ -249,6 +257,17 @@ if (Test-Path -LiteralPath $ModsSrcDir -PathType Container) {
 } else {
   Write-Host "[INFO] No mods\ directory found yet at '$ModsSrcDir' (loader installed)." -ForegroundColor Yellow
 }
+
+foreach ($oldMod in $prevManaged) {
+  if ($installedMods -notcontains $oldMod) {
+    $staleDir = Join-Path $ModsDestDir $oldMod
+    if (Test-Path -LiteralPath $staleDir -PathType Container) {
+      Remove-Item -LiteralPath $staleDir -Recurse -Force
+      Write-Host "[OK] Removed stale CorsixTH+ mod: $oldMod" -ForegroundColor Yellow
+    }
+  }
+}
+Write-Utf8NoBom -Path $ManagedFile -Content (($installedMods -join "`r`n") + "`r`n")
 
 Write-Host ""
 Write-Host "Installation complete!" -ForegroundColor Cyan

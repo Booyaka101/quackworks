@@ -19,6 +19,7 @@ M.TRAITS = {
     short_tag = "Steady",
     classes = { Doctor = true, Nurse = true },
     short_effect = "+15% cure success in treatment rooms",
+    compact_effect = "+15% cure",
     detail = "+15% cure success bonus when treating patients.",
     accent = { red = 48, green = 148, blue = 98 },
     drawback = false,
@@ -29,6 +30,7 @@ M.TRAITS = {
     short_tag = "Bedside",
     classes = { Doctor = true, Nurse = true, Receptionist = true },
     short_effect = "+Patient happiness & slower impatience",
+    compact_effect = "+happy, calm",
     detail = "Boosts patient happiness and slows waiting impatience.",
     accent = { red = 62, green = 136, blue = 178 },
     drawback = false,
@@ -39,6 +41,7 @@ M.TRAITS = {
     short_tag = "Speed",
     classes = { Doctor = true, Nurse = true, Handyman = true, Receptionist = true },
     short_effect = "+20% movement speed across hospital",
+    compact_effect = "+20% speed",
     detail = "Moves faster between rooms, corridors, and tasks.",
     accent = { red = 68, green = 122, blue = 196 },
     drawback = false,
@@ -49,6 +52,7 @@ M.TRAITS = {
     short_tag = "Mentor",
     classes = { Doctor = true },
     short_effect = "+35% teaching speed in Training Room",
+    compact_effect = "+35% teach",
     detail = "Trains junior doctors 35% faster as a Consultant.",
     accent = { red = 138, green = 98, blue = 186 },
     drawback = false,
@@ -59,6 +63,7 @@ M.TRAITS = {
     short_tag = "Caffeine",
     classes = { Doctor = true, Nurse = true, Handyman = true, Receptionist = true },
     short_effect = "-25% fatigue accumulation",
+    compact_effect = "-25% fatigue",
     detail = "Tires 25% slower while working shifts.",
     accent = { red = 178, green = 122, blue = 44 },
     drawback = false,
@@ -66,9 +71,10 @@ M.TRAITS = {
   {
     id = "penny_pincher",
     name = "Penny Pincher",
-    short_tag = "Frugal",
+    short_tag = "Thrifty",
     classes = { Doctor = true, Nurse = true, Handyman = true, Receptionist = true },
     short_effect = "-35% pay-rise chance & smaller asks",
+    compact_effect = "-35% raises",
     detail = "35% fewer raise demands and asks for 35% smaller raises.",
     accent = { red = 58, green = 146, blue = 128 },
     drawback = false,
@@ -79,6 +85,7 @@ M.TRAITS = {
     short_tag = "Clean",
     classes = { Handyman = true },
     short_effect = "+25% litter, plant & repair speed",
+    compact_effect = "+25% chores",
     detail = "Sweeps litter, waters plants, and repairs 25% faster.",
     accent = { red = 64, green = 152, blue = 112 },
     drawback = false,
@@ -89,6 +96,7 @@ M.TRAITS = {
     short_tag = "Careful",
     classes = { Doctor = true, Nurse = true },
     short_effect = "-25% machine wear chance",
+    compact_effect = "-25% wear",
     detail = "25% chance to avoid wear when using room machines.",
     accent = { red = 78, green = 132, blue = 168 },
     drawback = false,
@@ -99,6 +107,7 @@ M.TRAITS = {
     short_tag = "Clumsy",
     classes = { Doctor = true, Nurse = true, Handyman = true },
     short_effect = "+20% machine wear, -15% hire wage",
+    compact_effect = "+20% wear, -15% wage",
     detail = "15% lower starting wage, but 20% extra machine wear.",
     accent = { red = 176, green = 78, blue = 68 },
     drawback = true,
@@ -465,6 +474,21 @@ function M.formatShortTraitTags(staff_or_profile)
     parts[i] = defs[i].short_tag or defs[i].name
   end
   return table.concat(parts, ", ")
+end
+
+--! Returns a concise Font01V-safe trait summary guaranteed to fit on one detail line.
+function M.formatCompactEffects(trait_defs)
+  if type(trait_defs) ~= "table" or #trait_defs == 0 then
+    return "No traits assigned"
+  end
+  local parts = {}
+  for i = 1, #trait_defs do
+    local d = trait_defs[i]
+    if d then
+      parts[#parts + 1] = d.name .. " (" .. (d.compact_effect or d.short_effect or "") .. ")"
+    end
+  end
+  return table.concat(parts, " - ")
 end
 
 --! Returns all currently serving staff members in a Room (handles both single & multi-staff rooms).

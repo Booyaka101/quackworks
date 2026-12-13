@@ -150,21 +150,21 @@ function UIBlueprintShareDialog:refreshMode()
   else
     self.mode = "import"
     self.title_panel:setLabel("Import Blueprint Code (CTHBP1)", self.font, "center")
-    self.info_panel:setLabel(" Click Paste Clipboard or type a CTHBP1 code below:", self.font, "left")
+    self.info_panel:setLabel(" Click Paste & Import, or type a CTHBP1 code below:", self.font, "left")
     self.code_box:setText(self.share_code or "")
     self:refreshPreview(self.share_code or "")
 
-    self.btn_left_panel:setLabel("Paste Clipboard", self.font, "center")
-    self.btn_left_panel:setColour(COL_BLUE)
+    self.btn_left_panel:setLabel("Paste & Import", self.font, "center")
+    self.btn_left_panel:setColour(COL_GREEN)
     self.btn_left:enable(true)
-    self.btn_left:setTooltip("Read a CTHBP1 blueprint code from your system clipboard")
+    self.btn_left:setTooltip("Read a CTHBP1 code from clipboard and import it in one click")
 
-    self.btn_mid_panel:setLabel("Import Code", self.font, "center")
-    self.btn_mid_panel:setColour(COL_GREEN)
+    self.btn_mid_panel:setLabel("Import Box", self.font, "center")
+    self.btn_mid_panel:setColour(COL_BLUE)
     self.btn_mid:enable(true)
-    self.btn_mid:setTooltip("Validate and save this blueprint to your library")
+    self.btn_mid:setTooltip("Validate and import the CTHBP1 code shown in the textbox")
 
-    self:setStatus("Paste a CTHBP1 share code and click Import Code.")
+    self:setStatus("Copy a CTHBP1 code and click Paste & Import.")
   end
 end
 
@@ -175,6 +175,26 @@ function UIBlueprintShareDialog:setCodeText(str)
   end
   self.code_box:setText(self.share_code)
   self:refreshPreview(self.share_code)
+end
+
+function UIBlueprintShareDialog:runImport(raw_str)
+  local cleaned = tostring(raw_str or ""):gsub("%s+", "")
+  self:setCodeText(cleaned)
+
+  local ok, res_or_err = self.controller.importShareCode(self.ui, cleaned)
+  if ok then
+    self.ui:playSound("YesX.wav")
+    local ui = self.ui
+    local ctrl = self.controller
+    self.reopen_library_on_close = false
+    self:close()
+    ctrl.openLibrary(ui, "blueprints", res_or_err)
+    return true
+  else
+    self.ui:playSound("wrong2.wav")
+    self:setStatus(tostring(res_or_err or "Invalid blueprint code"))
+    return false
+  end
 end
 
 function UIBlueprintShareDialog:onClickLeft()
@@ -202,13 +222,10 @@ function UIBlueprintShareDialog:onClickLeft()
       text = ModLoader.getClipboardText()
     end
     if type(text) == "string" and #text > 0 then
-      local cleaned = text:gsub("[%r%n]+", ""):match("^%s*(.-)%s*$")
-      self:setCodeText(cleaned)
-      self.ui:playSound("YesX.wav")
-      self:setStatus(string.format("Pasted %d chars - click Import Code to save.", #cleaned))
+      self:runImport(text)
     else
       self.ui:playSound("wrong2.wav")
-      self:setStatus("Clipboard is empty or unavailable.")
+      self:setStatus("Clipboard empty - type code and click Import Box.")
     end
   end
 end
@@ -225,20 +242,7 @@ function UIBlueprintShareDialog:onClickMiddle()
     self.code_box:setActive(false)
   end
   local raw = tostring(self.code_box.text or self.share_code or "")
-  self:refreshPreview(raw)
-
-  local ok, res_or_err = self.controller.importShareCode(self.ui, raw)
-  if ok then
-    self.ui:playSound("YesX.wav")
-    local ui = self.ui
-    local ctrl = self.controller
-    self.reopen_library_on_close = false
-    self:close()
-    ctrl.openLibrary(ui, "blueprints", res_or_err)
-  else
-    self.ui:playSound("wrong2.wav")
-    self:setStatus(tostring(res_or_err or "Invalid blueprint code"))
-  end
+  self:runImport(raw)
 end
 
 function UIBlueprintShareDialog:onClickBack()

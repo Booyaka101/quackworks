@@ -193,10 +193,10 @@ function UIDirectorCasebookBar:refreshSummary()
   local count, avg_pct, over_count = M.getCasebookPriceStats(self.hospital)
   self.summary_panel:setLabel(string.format("%s - Avg: %d%%", state.plural(count, "entry", "entries"), avg_pct))
   if over_count > 0 then
-    self.warn_panel:setLabel(string.format("Warning: %d may hurt rep", over_count))
+    self.warn_panel:setLabel(string.format("Warn: %d may hurt rep", over_count))
     self.warn_panel:setColour(col_btn_warn)
   else
-    self.warn_panel:setLabel("All prices reputation-safe")
+    self.warn_panel:setLabel("All prices rep-safe")
     self.warn_panel:setColour(col_btn_good)
   end
 end

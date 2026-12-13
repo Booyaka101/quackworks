@@ -230,19 +230,21 @@ function M.planPlot(world, hospital, parcel_id)
   if world.rooms then
     for _, room in pairs(world.rooms) do
       if room and room.hospital == hospital then
+        local is_swing = (room.door2 ~= nil) or (room.room_info and room.room_info.swing_doors)
+        local door_radius = is_swing and 2 or 1
         local doors = { room.door, room.door2 }
         for _, d in ipairs(doors) do
           if d then
             if d.tile_x and d.tile_y then
-              markProtectedRadius(d.tile_x, d.tile_y, 1)
+              markProtectedRadius(d.tile_x, d.tile_y, door_radius)
               door_points[#door_points + 1] = { x = d.tile_x, y = d.tile_y }
             end
             if d.slave and d.slave.tile_x and d.slave.tile_y then
-              markProtectedRadius(d.slave.tile_x, d.slave.tile_y, 1)
+              markProtectedRadius(d.slave.tile_x, d.slave.tile_y, door_radius)
             end
             if d.getWalkableTiles then
               for _, wt in ipairs(d:getWalkableTiles()) do
-                markProtectedRadius(wt[1], wt[2], 1)
+                markProtectedRadius(wt[1], wt[2], door_radius)
               end
             end
           end
@@ -308,6 +310,11 @@ function M.planPlot(world, hospital, parcel_id)
               local oid = o and o.object_type and o.object_type.id
               if oid == "reception_desk" then
                 markProtectedRadius(x, y, 2)
+                if o.getWalkableTiles then
+                  for _, wt in ipairs(o:getWalkableTiles()) do
+                    markProtectedRadius(wt[1], wt[2], 2)
+                  end
+                end
               elseif oid and existing_by_id[oid] then
                 existing_by_id[oid][#existing_by_id[oid] + 1] = { x = x, y = y }
               end
@@ -436,6 +443,21 @@ function M.planPlot(world, hospital, parcel_id)
     return nil
   end
 
+  local function countOpenCorridorNeighbors(cx, cy, exclude_key)
+    local open_n = 0
+    local cf = map:getCellFlags(cx, cy)
+    for _, dir in ipairs(CARDINALS) do
+      if cf[dir.flag] then
+        local nx, ny = cx + dir.dx, cy + dir.dy
+        local nk = tileKey(nx, ny)
+        if nk ~= exclude_key and passable_set[nk] and not blocked_solid[nk] then
+          open_n = open_n + 1
+        end
+      end
+    end
+    return open_n
+  end
+
   local function canPlaceSolidWithFront(cand)
     if not cand.buildable or used_tile[cand.k] or blocked_solid[cand.k] or reserved_front[cand.k] then
       return nil
@@ -448,11 +470,11 @@ function M.planPlot(world, hospital, parcel_id)
       local off = FACING_FRONT_OFFSET[facing]
       local fx, fy = cand.x + off[1], cand.y + off[2]
       local fk = tileKey(fx, fy)
-      -- Front tile must be an open corridor tile not occupied by a solid object
-      if passable_set[fk] and not blocked_solid[fk] then
+      -- Front tile must be open, non-protected, and retain >= 2 open neighbors (never pinches a 2-tile hall!)
+      if passable_set[fk] and not blocked_solid[fk] and not protected[fk] then
         local cflags = map:getCellFlags(cand.x, cand.y)
         local front_travel = WALL_TRAVEL_FLAG[facing]
-        if cflags[front_travel] then
+        if cflags[front_travel] and countOpenCorridorNeighbors(fx, fy, cand.k) >= 2 then
           return facing, fx, fy, fk
         end
       end
@@ -541,34 +563,7 @@ function M.planPlot(world, hospital, parcel_id)
     end
   end
 
-  -- 3. Drinks Machines: 1 per ~85 corridor tiles (min 1 if plot has space), well-spaced
-  if isObjectAvailable("drinks_machine", hospital, world) then
-    local target = math.max(1, math.min(4, math.floor(n_corr / 85) + 1))
-    local min_d2 = 10 * 10
-    while #placed_by_id.drinks_machine < target do
-      local best_cand, best_dir, best_fk, best_score = nil, nil, nil, -999999
-      for _, cand in ipairs(wall_candidates) do
-        local dir, _, _, fk = canPlaceSolidWithFront(cand)
-        if dir then
-          local d2 = minDistToList(cand.x, cand.y, placed_by_id.drinks_machine)
-          if d2 >= min_d2 then
-            local door_bonus = (cand.min_door_dist <= 8) and (20 - cand.min_door_dist) or 0
-            local score = door_bonus + math.min(25, math.sqrt(d2))
-            if score > best_score then
-              best_score = score
-              best_cand = cand
-              best_dir = dir
-              best_fk = fk
-            end
-          end
-        end
-      end
-      if not best_cand then break end
-      commitItem("drinks_machine", best_cand.x, best_cand.y, best_dir, true, best_fk)
-    end
-  end
-
-  -- 4. Bins: spaced along North/West walls near doors & drinks machines
+  -- 3. Bins: spaced along North/West walls near doors (essential hygiene, low cost)
   if isObjectAvailable("bin", hospital, world) then
     local target = math.max(2, math.min(10, math.floor(n_corr / 34) + 1))
     local min_d2 = 6 * 6
@@ -594,7 +589,7 @@ function M.planPlot(world, hospital, parcel_id)
     end
   end
 
-  -- 5. Plants: decorative corners & walls for attractiveness
+  -- 4. Plants: decorative corners & walls for attractiveness
   if isObjectAvailable("plant", hospital, world) then
     local target = math.max(2, math.min(10, math.floor(n_corr / 38) + 1))
     local min_d2 = 7 * 7
@@ -604,7 +599,6 @@ function M.planPlot(world, hospital, parcel_id)
         if canPlacePlant(cand) then
           local d2 = minDistToList(cand.x, cand.y, placed_by_id.plant)
           if d2 >= min_d2 then
-            -- Prefer corner tiles (2+ adjacent walls) so plants tuck neatly out of traffic
             local corner_bonus = (#cand.walls >= 2) and 25 or 0
             local score = corner_bonus + math.min(25, math.sqrt(d2))
             if score > best_score then
@@ -616,6 +610,33 @@ function M.planPlot(world, hospital, parcel_id)
       end
       if not best_cand then break end
       commitItem("plant", best_cand.x, best_cand.y, "north", true, nil)
+    end
+  end
+
+  -- 5. Drinks Machines: highest-cost luxury, placed last so partial budgets buy essentials first
+  if isObjectAvailable("drinks_machine", hospital, world) then
+    local target = math.max(1, math.min(4, math.floor(n_corr / 85) + 1))
+    local min_d2 = 10 * 10
+    while #placed_by_id.drinks_machine < target do
+      local best_cand, best_dir, best_fk, best_score = nil, nil, nil, -999999
+      for _, cand in ipairs(wall_candidates) do
+        local dir, _, _, fk = canPlaceSolidWithFront(cand)
+        if dir then
+          local d2 = minDistToList(cand.x, cand.y, placed_by_id.drinks_machine)
+          if d2 >= min_d2 then
+            local door_bonus = (cand.min_door_dist <= 8) and (20 - cand.min_door_dist) or 0
+            local score = door_bonus + math.min(25, math.sqrt(d2))
+            if score > best_score then
+              best_score = score
+              best_cand = cand
+              best_dir = dir
+              best_fk = fk
+            end
+          end
+        end
+      end
+      if not best_cand then break end
+      commitItem("drinks_machine", best_cand.x, best_cand.y, best_dir, true, best_fk)
     end
   end
 
@@ -734,14 +755,6 @@ function M.getWarmthSnapshot(hospital)
     for _, p in ipairs(hospital.patients) do
       if p and not p.dead and not p.going_home and p.tile_x and p.attributes and p.attributes.warmth then
         sum = sum + p.attributes.warmth
-        count = count + 1
-      end
-    end
-  end
-  if count == 0 and hospital.staff then
-    for _, s in ipairs(hospital.staff) do
-      if s and s.tile_x and s.attributes and s.attributes.warmth then
-        sum = sum + s.attributes.warmth
         count = count + 1
       end
     end

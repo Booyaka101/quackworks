@@ -8,6 +8,9 @@ local UIVisualJuice = ModLoader.requireModFile("visual_juice", "ui_visual_juice.
 local MOD_ID = "visual_juice"
 local hooks_installed = false
 
+-- Weak-keyed guard so CURED! never duplicates for the same patient instance
+local cured_popped = setmetatable({}, { __mode = "k" })
+
 local function isGameplayUI(ui)
   if ui == nil or not TheApp or TheApp.world == nil then return false end
   if ModLoader and ModLoader.isMapEditor and ModLoader.isMapEditor(ui) then return false end
@@ -42,22 +45,36 @@ local function installHooks()
   end, MOD_ID)
 
   -- 2. Cash payouts (Hospital:receiveMoneyForTreatment)
+  -- Measures actual casebook.money_earned delta so Rush bonuses (Insurance Boom,
+  -- Flu Surge, VIP Insurance Deals) are reflected accurately regardless of wrap order!
   ModLoader.wrapMethod(Hospital, "receiveMoneyForTreatment", function(orig, self, patient, ...)
-    local amount = 0
+    local casebook = nil
+    local earned_before = nil
+    local pre_amount = 0
     local is_cure = false
     if self:isPlayerHospital() and patient and not self.world.free_build_mode then
       local disease_id = patient:getTreatmentDiseaseId()
-      local casebook = disease_id and self.disease_casebook and self.disease_casebook[disease_id]
+      casebook = disease_id and self.disease_casebook and self.disease_casebook[disease_id]
       if casebook then
         is_cure = not casebook.pseudo
-        amount = (patient.pay_amount and patient.pay_amount > 0)
+        if type(casebook.money_earned) == "number" then
+          earned_before = casebook.money_earned
+        end
+        pre_amount = (patient.pay_amount and patient.pay_amount > 0)
             and patient.pay_amount or self:getTreatmentPrice(disease_id)
       end
     end
     local r1, r2 = orig(self, patient, ...)
-    if amount and amount > 0 then
+    local final_amount = 0
+    if casebook and earned_before ~= nil then
+      final_amount = (casebook.money_earned or earned_before) - earned_before
+    end
+    if final_amount <= 0 and pre_amount > 0 and (not casebook or earned_before == nil) then
+      final_amount = pre_amount
+    end
+    if final_amount and final_amount > 0 then
       Popups.spawn({
-        text = "+$" .. Popups.formatNumber(amount),
+        text = "+$" .. Popups.formatNumber(final_amount),
         color = is_cure and "green" or "mint",
         entity = patient,
         category = "cash",
@@ -66,11 +83,13 @@ local function installHooks()
     return r1, r2
   end, MOD_ID)
 
-  -- 3. Successful patient cure (Patient:cure)
+  -- 3. Successful patient cure (Patient:cure) - guarded once per patient instance
   ModLoader.wrapMethod(Patient, "cure", function(orig, self, ...)
     local was_cured = self.cured == true
     local r1, r2 = orig(self, ...)
-    if not was_cured and self.cured and self.hospital and self.hospital:isPlayerHospital() then
+    if not was_cured and self.cured and not cured_popped[self]
+        and self.hospital and self.hospital:isPlayerHospital() then
+      cured_popped[self] = true
       Popups.spawn({
         text = "CURED!",
         color = "green",

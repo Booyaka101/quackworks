@@ -111,10 +111,10 @@ function UIStaffHallOfFame:UIStaffHallOfFame(ui, initial_tab)
     p:setLabel(text, font, "center"):setAutoClip(true)
     p.lowered = true
   end
-  addColHeader(10, 74, "Medal")
-  addColHeader(88, 138, "Name (Class)")
-  addColHeader(230, 148, "Traits")
-  addColHeader(382, 104, "Career Stats")
+  addColHeader(10, 72, "Medal")
+  addColHeader(86, 138, "Name (Class)")
+  addColHeader(228, 158, "Traits")
+  addColHeader(390, 96, "Career Stats")
   addColHeader(490, 54, "Map")
 
   -- Scrollable List Rows (y = 112 .. 344)
@@ -123,21 +123,21 @@ function UIStaffHallOfFame:UIStaffHallOfFame(ui, initial_tab)
     local ry = 112 + (i - 1) * ROW_STEP
     local base_col = (i % 2 == 1) and col_row or col_row_alt
 
-    local medal_panel = self:addBevelPanel(10, ry, 74, ROW_HEIGHT, col_btn_dim)
+    local medal_panel = self:addBevelPanel(10, ry, 72, ROW_HEIGHT, col_btn_dim)
     medal_panel:setLabel("", font, "center"):setAutoClip(true)
     medal_panel.lowered = true
 
-    local name_panel = self:addBevelPanel(88, ry, 138, ROW_HEIGHT, base_col)
+    local name_panel = self:addBevelPanel(86, ry, 138, ROW_HEIGHT, base_col)
     name_panel:setLabel("", font, "left"):setAutoClip(true)
     local name_btn = name_panel:makeButton(0, 0, 138, ROW_HEIGHT, nil, self.onRowSelectClick)
     name_btn.row_index = i
 
-    local traits_panel = self:addBevelPanel(230, ry, 148, ROW_HEIGHT, base_col)
+    local traits_panel = self:addBevelPanel(228, ry, 158, ROW_HEIGHT, base_col)
     traits_panel:setLabel("", font, "left"):setAutoClip(true)
-    local traits_btn = traits_panel:makeButton(0, 0, 148, ROW_HEIGHT, nil, self.onRowSelectClick)
+    local traits_btn = traits_panel:makeButton(0, 0, 158, ROW_HEIGHT, nil, self.onRowSelectClick)
     traits_btn.row_index = i
 
-    local stats_panel = self:addBevelPanel(382, ry, 104, ROW_HEIGHT, base_col)
+    local stats_panel = self:addBevelPanel(390, ry, 96, ROW_HEIGHT, base_col)
     stats_panel:setLabel("", font, "center"):setAutoClip(true)
     stats_panel.lowered = true
 
@@ -175,7 +175,7 @@ function UIStaffHallOfFame:UIStaffHallOfFame(ui, initial_tab)
 
   -- Bottom Action Bar (y = 386, h = 24)
   self.status_panel = self:addBevelPanel(10, 386, 304, 24, col_header)
-  self.status_panel:setLabel("Click Name or Go To to jump camera (Ctrl+Shift+T)", font, "center"):setAutoClip(true)
+  self.status_panel:setLabel("Click row or Go To (Ctrl+Shift+T)", font, "center"):setAutoClip(true)
   self.status_panel.lowered = true
 
   self.inspect_panel = self:addBevelPanel(320, 386, 118, 24, col_btn_dim)
@@ -310,7 +310,7 @@ function UIStaffHallOfFame:renderRows()
 
       local medal_label = entry.medal.short
       if is_hof and entry.rank then
-        medal_label = "#" .. tostring(entry.rank) .. " " .. entry.medal.short
+        medal_label = tostring(entry.rank) .. ". " .. entry.medal.short
       end
       setPanelColor(row.medal_panel, entry.medal.accent)
       row.medal_panel:setLabel(medal_label)
@@ -365,15 +365,11 @@ function UIStaffHallOfFame:renderDetailStrip()
     return
   end
 
-  local rec = entry.record
   local line1 = string.format(
     "%s (%s) - %s (Score %d) - Service: %s",
     entry.name, entry.class_name, entry.medal.name, entry.score, entry.years_str
   )
-  local line2 = entry.trait_effects
-  if #line2 > 76 then
-    line2 = line2:sub(1, 73) .. "..."
-  end
+  local line2 = entry.compact_effects or Traits.formatCompactEffects(entry.traits)
   self.detail_panel:setLabel({ line1, line2 })
 
   local alive = entry.is_active and Career.isStaffAliveOnMap(entry.staff, self.hospital)

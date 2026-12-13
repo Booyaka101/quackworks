@@ -489,8 +489,48 @@ function ModLoader.isMapEditor(ui)
   return false
 end
 
+--! Sanitizes a string (or TH.stringProxy userdata) so every character renders
+--! cleanly in CorsixTH's bitmap Font01V (no |, /, [, ], \, <, >, ~, or non-ASCII).
+function ModLoader.sanitizeFont01V(str)
+  local s = ModLoader.unwrapString(str, "")
+  if s == "" then return "" end
+  s = s:gsub("%-%>", " to ")
+  s = s:gsub("<=", "max ")
+  s = s:gsub(">=", "min ")
+  s = s:gsub("<", "under ")
+  s = s:gsub(">", "over ")
+  s = s:gsub(" / ", " - ")
+  s = s:gsub("/", "-")
+  s = s:gsub("|", "-")
+  s = s:gsub("\\", "-")
+  s = s:gsub("%[", "(")
+  s = s:gsub("%]", ")")
+  s = s:gsub("~", "about ")
+  -- Strip control chars (preserve \n) and non-ASCII bytes
+  s = s:gsub("[\0-\9\11-\31\127-\255]", "")
+  return s
+end
+
+--! Formats a numeric cash amount cleanly as "$1,234" or "-$1,234".
+function ModLoader.formatMoney(amount)
+  local n = tonumber(amount)
+  if not n or not isFiniteNumber(n) then
+    return "$0"
+  end
+  local neg = n < 0
+  if neg then n = -n end
+  local rounded = math.floor(n + 0.5)
+  local formatted = tostring(rounded)
+  while true do
+    local updated, k = formatted:gsub("^(%d+)(%d%d%d)", "%1,%2")
+    formatted = updated
+    if k == 0 then break end
+  end
+  return (neg and "-$" or "$") .. formatted
+end
+
 --------------------------------------------------------------------------------
--- Clipboard Helpers (call only on explicit user Copy/Paste actions, not onTick)
+-- Clipboard Helpers (100% pure-Lua & GUI-safe: zero os.execute / io.popen!)
 --------------------------------------------------------------------------------
 
 local function getSdlClipboardFns()
@@ -504,8 +544,13 @@ local function getSdlClipboardFns()
          (type(set_fn) == "function" and set_fn or nil)
 end
 
---! Copies plain text to the OS clipboard (if available) and caches it in-memory.
---! Returns true on OS clipboard success, or false + reason if only cached in-memory.
+--! Returns the path to the pure-Lua clipboard mirror file (%APPDATA%\CorsixTH\clipboard.txt).
+function ModLoader.getClipboardPath()
+  return resolveUserDataDir() .. "clipboard.txt"
+end
+
+--! Copies plain text to native SDL clipboard (if present) and mirrors it safely
+--! to session memory + %APPDATA%\CorsixTH\clipboard.txt (never spawns processes).
 function ModLoader.setClipboardText(str)
   if type(str) ~= "string" then
     return false, "expected string"
@@ -521,28 +566,20 @@ function ModLoader.setClipboardText(str)
   if sdl_set then
     local ok, res = pcall(sdl_set, str)
     if ok and res ~= false then
+      pcall(writeFileRaw, ModLoader.getClipboardPath(), str)
       return true
     end
   end
 
-  if pathsep == "\\" and type(io.popen) == "function" then
-    local ok, success = pcall(function()
-      local p = io.popen("clip", "w")
-      if not p then return false end
-      p:write(str)
-      local closed = p:close()
-      return closed == true or closed == 0
-    end)
-    if ok and success then
-      return true
-    end
+  local ok_w, err_w = writeFileRaw(ModLoader.getClipboardPath(), str)
+  if ok_w then
+    return true
   end
-
-  return false, "OS clipboard unavailable (cached in session)"
+  return false, "clipboard file write failed (cached in session): " .. tostring(err_w)
 end
 
---! Reads plain text from the OS clipboard (if available), falling back to session cache.
---! Returns string or nil if empty/unavailable.
+--! Reads plain text from native SDL clipboard (if present), or %APPDATA%\CorsixTH\clipboard.txt,
+--! falling back to session memory. Never spawns external processes.
 function ModLoader.getClipboardText()
   local sdl_get = getSdlClipboardFns()
   if sdl_get then
@@ -555,18 +592,19 @@ function ModLoader.getClipboardText()
     end
   end
 
-  if pathsep == "\\" and type(io.popen) == "function" then
-    local ok, text = pcall(function()
-      local p = io.popen('powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command "Get-Clipboard -Raw"', "r")
-      if not p then return nil end
-      local out = p:read(MAX_CLIPBOARD_BYTES)
-      p:close()
-      return out
-    end)
-    if ok and type(text) == "string" and text ~= "" then
-      -- Trim single trailing CRLF/LF appended by PowerShell output
+  local clip_path = ModLoader.getClipboardPath()
+  local f = io.open(clip_path, "rb")
+  if f then
+    local text = f:read(MAX_CLIPBOARD_BYTES)
+    f:close()
+    if type(text) == "string" and text ~= "" then
+      -- Strip UTF-8 BOM (if edited in Notepad) and trailing newline
+      if text:sub(1, 3) == "\239\187\191" then
+        text = text:sub(4)
+      end
       text = text:gsub("\r?\n$", "")
       if text ~= "" then
+        fallback_clipboard = text
         return text
       end
     end
@@ -632,16 +670,20 @@ function ModLoader.on(event, fn, modId)
   end
 end
 
-local function emitEvent(event, ...)
+local function emitEvent(event, a, b, c, d, e)
   local list = event_listeners[event]
-  if not list or #list == 0 then
+  if not list then
+    return false
+  end
+  local n = #list
+  if n == 0 then
     return false
   end
   local consumed = false
-  for i = 1, #list do
+  for i = 1, n do
     local entry = list[i]
     if entry.active then
-      local ok, res = xpcall(entry.fn, debug.traceback, ...)
+      local ok, res = xpcall(entry.fn, debug.traceback, a, b, c, d, e)
       if not ok then
         recordModError(entry.mod_id, "event:" .. event, res)
       elseif res == true then
@@ -657,7 +699,23 @@ function ModLoader.emit(event, ...)
   if type(event) ~= "string" or event == "" then
     return false
   end
-  return emitEvent(event, ...)
+  local list = event_listeners[event]
+  if not list then return false end
+  local n = #list
+  if n == 0 then return false end
+  local consumed = false
+  for i = 1, n do
+    local entry = list[i]
+    if entry.active then
+      local ok, res = xpcall(entry.fn, debug.traceback, ...)
+      if not ok then
+        recordModError(entry.mod_id, "event:" .. event, res)
+      elseif res == true then
+        consumed = true
+      end
+    end
+  end
+  return consumed
 end
 
 --------------------------------------------------------------------------------
@@ -692,28 +750,29 @@ function ModLoader.wrapMethod(cls, methodName, wrapperFn, modId)
     if not active then
       return orig(self, ...)
     end
-    local args = table.pack(...)
-    local orig_called = false
+    local orig_entered = false
     local orig_results = nil
 
     local function origProxy(...)
-      orig_called = true
+      orig_entered = true
       orig_results = table.pack(orig(...))
       return unpack(orig_results, 1, orig_results.n)
     end
 
-    local results = table.pack(xpcall(function()
-      return wrapperFn(origProxy, self, unpack(args, 1, args.n))
-    end, debug.traceback))
+    local results = table.pack(xpcall(wrapperFn, debug.traceback, origProxy, self, ...))
+    if results[1] then
+      return unpack(results, 2, results.n)
+    end
 
-    if not results[1] then
-      recordModError(owner_mod, "wrap:" .. tostring(methodName), results[2])
-      if orig_called and orig_results then
+    recordModError(owner_mod, "wrap:" .. tostring(methodName), results[2])
+    if orig_entered then
+      if orig_results then
         return unpack(orig_results, 1, orig_results.n)
       end
-      return orig(self, unpack(args, 1, args.n))
+      -- orig was already entered and threw mid-call; do not double-invoke side effects
+      return nil
     end
-    return unpack(results, 2, results.n)
+    return orig(self, ...)
   end
 
   cls[methodName] = wrapped
@@ -1295,6 +1354,20 @@ local function installCoreHooks()
         return true
       end
 
+      -- Clean Escape / Q close when Mod Manager is top-most (prevents popping top menu bar underneath)
+      if not is_repeat and (key == "escape" or key == "q") and next(mods) == nil then
+        local UIModManager = rawget(_G, "UIModManager")
+        local UIConfirmDialog = rawget(_G, "UIConfirmDialog")
+        if UIModManager then
+          local mm_dlg = self:getWindow(UIModManager)
+          if mm_dlg and not (UIConfirmDialog and self:getWindow(UIConfirmDialog)) then
+            mm_dlg:close()
+            self.key_press_handled = true
+            return true
+          end
+        end
+      end
+
       -- Registered mod hotkeys (ignore key repeats)
       if not is_repeat then
         local in_game = (app and app.world ~= nil and not self.map_editor)
@@ -1363,8 +1436,9 @@ local function installCoreHooks()
     end
 
     ModLoader.wrapMethod(App, "_loadLevel", function(orig, self, ...)
+      local prev_world = self.world
       local results = table.pack(orig(self, ...))
-      if self.world and self.ui then
+      if self.world and self.ui and self.world ~= prev_world then
         last_exited_world = nil
         if ModLoader.isMapEditor(self.ui) then
           emitEvent("map_editor_ready", self.ui, self.world, self)
@@ -1383,29 +1457,35 @@ local function installCoreHooks()
       return orig(self, ...)
     end)
 
-    ModLoader.wrapMethod(App, "onTick", function(orig, self, ...)
-      local res = orig(self, ...)
+    -- Hot-path zero-allocation tick wrapper
+    local orig_app_tick = App.onTick
+    local function hooked_app_tick(self, ...)
+      local res = orig_app_tick(self, ...)
       if not (self.moviePlayer and self.moviePlayer.playing) then
         emitEvent("tick", self, self.world, self.ui)
       end
       return res
-    end)
+    end
+    App.onTick = hooked_app_tick
+    syncAppEventHandlers(orig_app_tick, hooked_app_tick)
   end
 
-  -- 5. World tick hook (respects pause & game speed; skipped in Map Editor)
+  -- 5. World tick hook (hot-path zero-allocation; respects pause & game speed; skipped in Map Editor)
   local World = rawget(_G, "World")
   if World then
-    ModLoader.wrapMethod(World, "onTick", function(orig, self, ...)
-      local res = orig(self, ...)
+    local orig_world_tick = World.onTick
+    World.onTick = function(self, ...)
+      local res = orig_world_tick(self, ...)
       local app = rawget(_G, "TheApp")
-      if not ModLoader.isMapEditor(app and app.ui) then
+      local ui = app and app.ui
+      if not (ui and ui.map_editor) then
         emitEvent("world_tick", self, app)
       end
       return res
-    end)
+    end
   end
 
-  -- 6. SaveGame / LoadGame hooks (persistance.lua safety)
+  -- 6. SaveGame / LoadGame hooks (covers Save, QuickSave, Autosave, Load, QuickLoad)
   local orig_save_game = rawget(_G, "SaveGame")
   if type(orig_save_game) == "function" then
     _G["SaveGame"] = function(...)
@@ -1427,12 +1507,13 @@ local function installCoreHooks()
   if type(orig_load_game) == "function" then
     _G["LoadGame"] = function(...)
       local app = rawget(_G, "TheApp")
-      if app and app.world then
-        emitWorldExitedOnce(app.world, app)
+      local prev_world = app and app.world
+      if prev_world then
+        emitWorldExitedOnce(prev_world, app)
       end
       local results = table.pack(orig_load_game(...))
       app = rawget(_G, "TheApp")
-      if app and app.world and app.ui then
+      if app and app.world and app.ui and app.world ~= prev_world then
         last_exited_world = nil
         if ModLoader.isMapEditor(app.ui) then
           emitEvent("map_editor_ready", app.ui, app.world, app)

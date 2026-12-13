@@ -127,13 +127,15 @@ function UICorridorFurnisher:refreshThermostatBar()
   local on = self.controller.isAutoThermostatEnabled()
   local avg, count, heat = Furnisher.getWarmthSnapshot(self.hospital)
   local heat_pct = heat and math.floor(heat * 100 + 0.5) or 50
-  local warmth_str = (avg and count > 0) and string.format("%.2f", avg) or "n-a"
+  local warmth_str = (avg and count > 0) and string.format("%.2f", avg) or "none"
   local broken = self.hospital and self.hospital.heating and self.hospital.heating.heating_broke
   local info
   if broken then
-    info = string.format(" Heat: %d%% (Boiler Broken) - Warmth: %s", heat_pct, warmth_str)
+    info = string.format(" Heat: %d%% (Broken) - Warmth: %s", heat_pct, warmth_str)
+  elseif not avg or count == 0 then
+    info = string.format(" Heat: %d%% - Warmth: waiting (0.24-0.34)", heat_pct)
   else
-    info = string.format(" Heat: %d%% - Avg Warmth: %s (Band 0.24-0.34)", heat_pct, warmth_str)
+    info = string.format(" Heat: %d%% - Warmth: %s (0.24-0.34)", heat_pct, warmth_str)
   end
   self.thermo_info_panel:setLabel(info, self.font, "left")
   self.thermo_btn_panel:setLabel(on and "Thermostat: ON" or "Thermostat: OFF", self.font, "center")
@@ -193,11 +195,11 @@ function UICorridorFurnisher:refreshPlan()
   end
 
   local lines = {
-    string.format("  Radiators: +%d (existing: %d)  - Even wall heating", c.radiator, e.radiator),
-    string.format("  Benches: +%d (existing: %d)  - Near room doors", c.bench, e.bench),
-    string.format("  Drinks Machines: +%d (existing: %d)  - Well spaced", c.drinks_machine, e.drinks_machine),
-    string.format("  Bins: +%d (existing: %d)  - Plants: +%d (existing: %d)", c.bin, e.bin, c.plant, e.plant),
-    "  Doorways, hospital entrances, and narrow halls stay clear.",
+    string.format("  Radiators: +%d (have %d) - Even wall heat", c.radiator, e.radiator),
+    string.format("  Benches: +%d (have %d) - Near room doors", c.bench, e.bench),
+    string.format("  Bins: +%d (have %d) - Plants: +%d (have %d)", c.bin, e.bin, c.plant, e.plant),
+    string.format("  Drinks Machines: +%d (have %d) - Well spaced", c.drinks_machine, e.drinks_machine),
+    "  Doors, entrances, reception, and halls stay clear.",
     "  " .. cost_line,
   }
   if total_n == 0 then

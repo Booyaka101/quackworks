@@ -219,18 +219,18 @@ function UIDirectorDashboard:buildPolicyItems(hosp)
     "auto_train_now", "Assign Now",
     "Immediately check Training Rooms and dispatch idle Consultant and trainees")
 
-  local raise_suffix = string.format("%d granted", rt.auto_raise_count or 0)
+  local raise_tip = "Auto-grants pay raises within cap when balance is over $1000"
   if rt.auto_raise_last then
-    raise_suffix = raise_suffix .. " (" .. rt.auto_raise_last .. ")"
+    raise_tip = raise_tip .. " - Last: " .. rt.auto_raise_last
   end
   items[#items + 1] = makePolicyRow(pol, "auto_raise",
-    "Auto-Grant Raises (#2649) - " .. raise_suffix,
-    "Auto-grants pay raises within cap when hospital balance is over $1000",
+    string.format("Auto-Grant Raises (#2649) - %d granted", rt.auto_raise_count or 0),
+    raise_tip,
     "cycle_raise_cap", policies.getRaiseCapLabel(),
     "Click to cycle maximum % raise auto-granted (larger requests still prompt)")
 
   items[#items + 1] = makePolicyRow(pol, "urgent_repair_priority",
-    "Urgent Machine Repair (under 30% Strength)",
+    "Urgent Machine Repair (under 30%)",
     "Handymen fix smoking or worn machines before watering plants or sweeping")
 
   items[#items + 1] = makePolicyRow(pol, "parcel_zoning_enabled",
@@ -244,19 +244,19 @@ function UIDirectorDashboard:buildPolicyItems(hosp)
     "Open Drug Casebook now to adjust all disease prices")
 
   items[#items + 1] = makePolicyRow(pol, "autopause_emergency",
-    "Auto-Pause Alert: Emergency Arrival",
+    "Auto-Pause: Emergency Arrival",
     "Automatically pause the game once when a new emergency arrives")
 
   items[#items + 1] = makePolicyRow(pol, "autopause_epidemic",
-    "Auto-Pause Alert: Epidemic Outbreak",
+    "Auto-Pause: Epidemic Outbreak",
     "Automatically pause the game once when an epidemic breaks out")
 
   items[#items + 1] = makePolicyRow(pol, "autopause_vip",
-    "Auto-Pause Alert: VIP Arrival",
+    "Auto-Pause: VIP Arrival",
     "Automatically pause the game once when a VIP visitor arrives")
 
   items[#items + 1] = makePolicyRow(pol, "autopause_smoking_machine",
-    "Auto-Pause Alert: Machine Smoking",
+    "Auto-Pause: Machine Smoking",
     "Automatically pause once when a machine drops under 4 uses and starts smoking")
 
   items[#items + 1] = makePolicyRow(pol, "pause_music_on_pause",
@@ -336,7 +336,7 @@ function UIDirectorDashboard:refreshData()
     end
 
     if #unbuilt == 0 then
-      self.summary_panel:setLabel("All discovered & active diseases have required cure rooms & staff!")
+      self.summary_panel:setLabel("All discovered diseases have cure rooms and staff!")
       self.summary_panel:setColour(col_ok)
     else
       self.summary_panel:setLabel(string.format("%s uncurable - %s affected",
@@ -402,8 +402,8 @@ function UIDirectorDashboard:refreshData()
     end
 
     local tier = audit.est_rating <= 7 and "Award Tier (1-7)" or "Below Award (8-15)"
-    local visit_txt = audit.active_vip and (", VIP ON SITE: " .. unwrapStr(audit.active_vip.name, "VIP")) or ""
-    self.summary_panel:setLabel(string.format("Est. VIP Rating: %d of 15 (1 Best) - %s%s", audit.est_rating, tier, visit_txt))
+    local visit_txt = audit.active_vip and (", VIP: " .. unwrapStr(audit.active_vip.name, "VIP")) or ""
+    self.summary_panel:setLabel(string.format("Est. VIP: %d of 15 (1 Best) - %s%s", audit.est_rating, tier, visit_txt))
     self.summary_panel:setColour(audit.est_rating <= 7 and col_ok or (audit.est_rating <= 10 and col_warn or col_crit))
 
     local last = audit.last_report
@@ -567,7 +567,7 @@ function UIDirectorDashboard:togglePolicyKey(key)
   end
   state.data.policies[key] = not state.data.policies[key]
   state.save()
-  if key == "pause_music_on_pause" and self.hospital and self.hospital.world then
+  if (key == "pause_music_on_pause" or key == "focus_loss_mute") and self.hospital and self.hospital.world then
     alerts_audio.syncMusicWithPause(self.hospital.world)
   end
   self:refreshData()

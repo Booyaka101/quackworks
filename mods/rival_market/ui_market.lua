@@ -283,21 +283,21 @@ function UIRivalMarket:buildContractsView(font)
     local ry = 88 + (i - 1) * LIST_ROW_STEP
     local base_col = (i % 2 == 1) and col_row or col_row_alt
 
-    local badge_p = self:addBevelPanel(10, ry, 76, LIST_ROW_H, col_neutral)
+    local badge_p = self:addBevelPanel(10, ry, 68, LIST_ROW_H, col_neutral)
     badge_p:setLabel("", font, "center"):setAutoClip(true)
     badge_p.lowered = true
 
-    local main_p = self:addBevelPanel(90, ry, 316, LIST_ROW_H, base_col)
+    local main_p = self:addBevelPanel(82, ry, 338, LIST_ROW_H, base_col)
     main_p:setLabel("", font, "left"):setAutoClip(true)
 
-    local btn1_p = self:addBevelPanel(410, ry, 68, LIST_ROW_H, col_ok)
+    local btn1_p = self:addBevelPanel(424, ry, 60, LIST_ROW_H, col_ok)
     btn1_p:setLabel("", font, "center"):setAutoClip(true)
-    local btn1 = btn1_p:makeButton(0, 0, 68, LIST_ROW_H, nil, self.onContractBtn1)
+    local btn1 = btn1_p:makeButton(0, 0, 60, LIST_ROW_H, nil, self.onContractBtn1)
     btn1.row_index = i
 
-    local btn2_p = self:addBevelPanel(482, ry, 64, LIST_ROW_H, col_crit)
+    local btn2_p = self:addBevelPanel(488, ry, 58, LIST_ROW_H, col_crit)
     btn2_p:setLabel("", font, "center"):setAutoClip(true)
-    local btn2 = btn2_p:makeButton(0, 0, 64, LIST_ROW_H, nil, self.onContractBtn2)
+    local btn2 = btn2_p:makeButton(0, 0, 58, LIST_ROW_H, nil, self.onContractBtn2)
     btn2.row_index = i
 
     self.contract_rows[i] = {
@@ -466,15 +466,14 @@ function UIRivalMarket:refresh()
   self.tab_panels["contracts"]:setLabel(string.format("Contracts (%d)", offer_n))
   self.tab_panels["log"]:setLabel(string.format("Market Log (%d)", #st.market_log))
 
-  -- Bottom status bar
+  -- Bottom status bar (compact so Cash + Rep + Patents + Royalties never clip at 4K)
   local royalties = Rivals.getTotalMonthlyRoyalties()
   self.status_panel:setLabel(string.format(
-    "Cash: %s - Rep: %d - Royalties: +%s per mo - Patents: %d of %d",
+    "Cash: %s - Rep: %d - Patents: %d (+%s per mo)",
     Rivals.formatCash(hosp.balance or 0),
     math.floor(hosp.reputation or 0),
-    Rivals.formatCash(royalties),
     #st.patents,
-    Rivals.MAX_ACTIVE_PATENTS
+    Rivals.formatCash(royalties)
   ))
 
   if self.active_tab == "rivals" then
@@ -490,7 +489,7 @@ function UIRivalMarket:renderRivalsTab(world, hosp, st)
   local rank, total_h = Rivals.getPlayerRank(world)
   local royalties = Rivals.getTotalMonthlyRoyalties()
   self.summary_panel:setLabel(string.format(
-    "Regional Rank: #%d of %d - Passive Patent Income: +%s per mo - Earned: %s",
+    "Rank %d of %d - Royalties: +%s per mo - Earned: %s",
     rank, total_h, Rivals.formatCash(royalties), Rivals.formatCash(st.total_royalties_earned)
   ))
   self.summary_action_panel:setVisible(true)
@@ -513,7 +512,7 @@ function UIRivalMarket:renderRivalsTab(world, hosp, st)
       setPanelColor(ui_row.cured, rcol)
       setPanelColor(ui_row.patents, rcol)
 
-      ui_row.rank:setLabel("#" .. tostring(data.rank))
+      ui_row.rank:setLabel(tostring(data.rank))
       ui_row.name:setLabel(data.name)
       ui_row.rep:setLabel(tostring(data.reputation))
       ui_row.cash:setLabel(Rivals.formatCash(data.cash))
@@ -532,7 +531,7 @@ function UIRivalMarket:renderRivalsTab(world, hosp, st)
   local candidates = Rivals.getLicensableCures(hosp)
   if #st.patents >= Rivals.MAX_ACTIVE_PATENTS then
     self.patent_info_panel:setLabel(string.format(
-      "Patent Portfolio FULL (%d of %d active) - +%s per mo",
+      "Patents FULL (%d of %d) - +%s per mo",
       #st.patents, Rivals.MAX_ACTIVE_PATENTS, Rivals.formatCash(royalties)
     ))
     self.btn_patent_next:enable(false)
@@ -540,7 +539,7 @@ function UIRivalMarket:renderRivalsTab(world, hosp, st)
     setPanelColor(self.btn_patent_lic_p, col_neutral)
     self.btn_patent_lic_p:setLabel("Cap Reached")
   elseif #candidates == 0 then
-    self.patent_info_panel:setLabel("Cure Patent: Discover new diseases in GP Office to license patents")
+    self.patent_info_panel:setLabel("Cure Patent: Discover new diseases in GP to license")
     self.btn_patent_next:enable(false)
     self.btn_patent_lic:enable(false)
     setPanelColor(self.btn_patent_lic_p, col_neutral)
@@ -551,7 +550,7 @@ function UIRivalMarket:renderRivalsTab(world, hosp, st)
     end
     local cand = candidates[st.selected_patent_idx]
     self.patent_info_panel:setLabel(string.format(
-      "License Patent (%d of %d): %s (+%s per mo)",
+      "Patent (%d of %d): %s (+%s per mo)",
       st.selected_patent_idx, #candidates, cand.disease_name, Rivals.formatCash(cand.royalty)
     ))
     self.btn_patent_next:enable(#candidates > 1)
@@ -564,19 +563,19 @@ function UIRivalMarket:renderRivalsTab(world, hosp, st)
   local has_rsch = Rivals.hasActiveResearch(hosp)
   local can_afford_boost = world.free_build_mode or ((hosp.balance or 0) >= Rivals.APEX_BOOST_COST)
   if has_rsch then
-    self.boost_info_panel:setLabel("Apex Research Grant: Instant research injection into active categories")
+    self.boost_info_panel:setLabel("Apex Research Grant: Instant boost into active research")
     self.btn_boost:enable(can_afford_boost)
     setPanelColor(self.btn_boost_p, can_afford_boost and col_purple or col_neutral)
     self.btn_boost_p:setLabel(string.format("Buy (%s)", Rivals.formatCash(Rivals.APEX_BOOST_COST)))
   else
-    self.boost_info_panel:setLabel("Apex Research Grant: All level research is already complete")
+    self.boost_info_panel:setLabel("Apex Research Grant: All level research is complete")
     self.btn_boost:enable(false)
     setPanelColor(self.btn_boost_p, col_neutral)
     self.btn_boost_p:setLabel("Maxed Out")
   end
 
-  -- 4. Headhunting & Poaching Alert Section
-  local bid = st.poach_bid
+  -- 4. Headhunting & Poaching Alert Section (auto-clears if targeted consultant left)
+  local bid = Rivals.validatePoachingBid(hosp, world)
   if bid then
     setPanelColor(self.headhunt_hdr, col_crit)
     self.headhunt_hdr:setLabel(string.format(
@@ -585,7 +584,7 @@ function UIRivalMarket:renderRivalsTab(world, hosp, st)
     ))
     setBucketVisible(self.poach_widgets, true)
     self.poach_info_panel:setLabel(string.format(
-      "Keep Consultant %s? Pay %s bonus or Let Go (%dd)",
+      "Keep %s? Pay %s or Let Go (%dd)",
       bid.staff_name, Rivals.formatCash(bid.bonus), bid.days_left
     ))
     self.poach_pay_p:setLabel("Pay " .. Rivals.formatCash(bid.bonus))
@@ -611,18 +610,28 @@ function UIRivalMarket:renderRivalsTab(world, hosp, st)
     end
   end
 
-  -- 5. Active Patents Summary Strip
+  -- 5. Active Patents Summary Strip (never truncates even with 6 active patents)
   if #st.patents == 0 then
-    self.active_patents_panel:setLabel("Active Patents: None yet - license a researched cure above for monthly income!")
+    self.active_patents_panel:setLabel("Active Patents: None yet - license a cure above for monthly income!")
+    self.active_patents_panel:setTooltip("Licensed cures pay automatic royalties every month.")
   else
     local names = {}
     for _, p in ipairs(st.patents) do
       names[#names + 1] = string.format("%s (+$%d)", p.disease_name, p.royalty)
     end
-    self.active_patents_panel:setLabel("Active Patents: " .. table.concat(names, ", "))
+    local full_list = "Active Patents: " .. table.concat(names, ", ")
+    self.active_patents_panel:setTooltip(full_list)
+    if #full_list <= 68 then
+      self.active_patents_panel:setLabel(full_list)
+    else
+      self.active_patents_panel:setLabel(string.format(
+        "Active Patents (%d of %d): +%s per mo - Hover to list all",
+        #st.patents, Rivals.MAX_ACTIVE_PATENTS, Rivals.formatCash(royalties)
+      ))
+    end
   end
 
-  self.footer_panel:setLabel("Rivals evolve monthly. License cures for royalties or headhunt elite rival staff!")
+  self.footer_panel:setLabel("Rivals evolve monthly. License cures for royalties or headhunt staff!")
 end
 
 function UIRivalMarket:renderHeadhuntSlot(slot, cand, world, hosp)
@@ -642,26 +651,28 @@ function UIRivalMarket:renderHeadhuntSlot(slot, cand, world, hosp)
   row.info_panel:setVisible(true)
   row.hire_panel:setVisible(true)
   local pct = math.floor((cand.skill or 0.8) * 100 + 0.5)
+  -- Buyout price is shown right on the Hire button, keeping the row text crisp and never clipped
   row.info_panel:setLabel(string.format(
-    "%s - %s (%d%%) - From %s - Buyout %s",
-    cand.name, cand.quals_label, pct, cand.rival_name, Rivals.formatCash(cand.buyout)
+    "%s - %s (%d%%) - From %s",
+    cand.name, cand.quals_label, pct, cand.rival_name
   ))
   row.info_panel:setTooltip(string.format(
     "Headhunt %s (%s, %d%% skill) from %s. Buyout: %s plus first month salary.",
     cand.name, cand.quals_label, pct, cand.rival_name, Rivals.formatCash(cand.buyout)
   ))
 
-  local can_afford = world.free_build_mode or ((hosp.balance or 0) >= cand.buyout)
+  local est_total = cand.buyout + Rivals.estimateCandidateWage(cand, world)
+  local can_afford = world.free_build_mode or ((hosp.balance or 0) >= est_total)
   row.hire_panel:setLabel("Hire " .. Rivals.formatCash(cand.buyout))
   setPanelColor(row.hire_panel, can_afford and col_cyan or col_neutral)
   row.hire_btn:enable(can_afford)
   row.hire_btn.cand_id = cand.id
-  row.hire_btn:setTooltip("Pay buyout fee and immediately spawn this specialist into your hospital corridor")
+  row.hire_btn:setTooltip("Pay buyout fee plus first salary and spawn specialist into your corridor")
 end
 
 function UIRivalMarket:renderContractsTab(world, hosp, st)
   self.summary_panel:setLabel(string.format(
-    "Active: %d of %d - Offers: %d - Completed: %d - Total Earned: %s",
+    "Active: %d of %d - Offers: %d - Done: %d - Earned: %s",
     #st.active_contracts, Contracts.MAX_ACTIVE_CONTRACTS, #st.offers,
     st.contracts_completed, Rivals.formatCash(st.total_contract_earnings)
   ))
@@ -673,19 +684,18 @@ function UIRivalMarket:renderContractsTab(world, hosp, st)
 
   self.contract_items = {}
 
-  -- Active contracts first
+  -- Active contracts first (compact labels sized for 338px row with zero truncation)
   for _, c in ipairs(st.active_contracts) do
     local status_text, prog_text, tip
     if c.kind == "clinical_trial" then
-      status_text = string.format("ACTIVE: %s (%d of %d cured, %dd left)",
-        c.title, c.cured_so_far or 0, c.target_cures or 0, c.days_left or 0)
+      status_text = string.format("Cure %d of %d %s (%dd left)",
+        c.cured_so_far or 0, c.target_cures or 0, c.disease_name or "", c.days_left or 0)
       prog_text = string.format("%d of %d", c.cured_so_far or 0, c.target_cures or 0)
       tip = string.format("Cure %d %s patients within %d days to win %s plus +10%% cure effectiveness.",
         c.target_cures or 0, c.disease_name or "", c.days_left or 0, Rivals.formatCash(c.payout or 0))
     else
-      status_text = string.format("FILMING: %s (0 deaths required, %dd left)",
-        c.title, c.days_left or 0)
-      prog_text = string.format("%dd left", c.days_left or 0)
+      status_text = string.format("Filming: 0 deaths (%dd left)", c.days_left or 0)
+      prog_text = string.format("%dd", c.days_left or 0)
       tip = string.format("Keep 0 patient deaths for %d more days to win %s and +%d Rep!",
         c.days_left or 0, Rivals.formatCash(c.payout or 0), c.rep_win or 80)
     end
@@ -702,17 +712,22 @@ function UIRivalMarket:renderContractsTab(world, hosp, st)
     }
   end
 
-  -- Available offers next
+  -- Available offers next (compact labels fit 100% cleanly; full sponsor & details in tooltip)
   for _, o in ipairs(st.offers) do
     local main_txt
     if o.kind == "overflow" then
-      main_txt = string.format("%s - +%s upfront (%dd)", o.title, Rivals.formatCash(o.payout), o.expires_days or 30)
+      main_txt = string.format("%d %s (+%s upfront)",
+        o.patient_count or 5, o.disease_name or "patients", Rivals.formatCash(o.payout))
     elseif o.kind == "clinical_trial" then
-      main_txt = string.format("%s - +%s +10%% eff", o.title, Rivals.formatCash(o.payout))
+      main_txt = string.format("Cure %d %s (+%s, +10%%)",
+        o.target_cures or 4, o.disease_name or "", Rivals.formatCash(o.payout))
     elseif o.kind == "tv_crew" then
-      main_txt = string.format("%s - +%s & +%d Rep", o.title, Rivals.formatCash(o.payout), o.rep_win or 80)
+      main_txt = string.format("0 deaths %dd (+%s, +%d Rep)",
+        o.days_total or 45, Rivals.formatCash(o.payout), o.rep_win or 80)
+    elseif o.subtype == "machine_refurb" then
+      main_txt = string.format("+25%% Machine Refurb (%s)", Rivals.formatCash(o.cost))
     else
-      main_txt = string.format("%s (%s)", o.title, o.sponsor_name or "Rival")
+      main_txt = string.format("Bulk Research Surplus (%s)", Rivals.formatCash(o.cost))
     end
     self.contract_items[#self.contract_items + 1] = {
       is_active = false,
@@ -733,7 +748,7 @@ function UIRivalMarket:renderContractsTab(world, hosp, st)
       is_empty = true,
       badge = "EMPTY",
       badge_col = col_neutral,
-      text = "No contracts available right now - click New Offers above!",
+      text = "No contracts available - click New Offers!",
       tooltip = "Click New Offers to generate fresh rival contracts",
     }
   end
@@ -799,7 +814,7 @@ end
 
 function UIRivalMarket:renderLogTab(world, hosp, st)
   self.summary_panel:setLabel(string.format(
-    "Market Log: %d event(s) - Contracts Won: %d - Royalties Earned: %s",
+    "Log: %d events - Won: %d - Royalties: %s",
     #st.market_log, st.contracts_completed, Rivals.formatCash(st.total_royalties_earned)
   ))
   self.summary_action_panel:setVisible(false)
@@ -821,7 +836,7 @@ function UIRivalMarket:renderLogTab(world, hosp, st)
   self.log_sb:setRange(1, max_val, LIST_ROWS, math.min(self.log_sb.value or 1, max_val))
   self:renderLogRows()
 
-  self.footer_panel:setLabel("All rival deals, patent royalties, trials, and poaching events are recorded here.")
+  self.footer_panel:setLabel("All rival deals, royalties, trials, and poaching events are logged here.")
 end
 
 function UIRivalMarket:renderLogRows()

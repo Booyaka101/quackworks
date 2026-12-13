@@ -88,6 +88,10 @@ if ($RemoveMods) {
     Remove-Item -LiteralPath $modsDir -Recurse -Force
     Write-Host "[OK] Removed mods directory: $modsDir" -ForegroundColor Green
   }
+  $managedFile = Join-Path $AppDataDir ".corsixth_plus_managed.txt"
+  if (Test-Path -LiteralPath $managedFile -PathType Leaf) {
+    Remove-Item -LiteralPath $managedFile -Force
+  }
 } else {
   Write-Host "[INFO] Preserved user mods in $(Join-Path $AppDataDir 'Mods') (pass -RemoveMods to delete)." -ForegroundColor DarkGray
 }

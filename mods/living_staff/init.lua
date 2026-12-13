@@ -192,11 +192,11 @@ if Staff then
     end, MOD_ID)
   end
 
-  -- Caffeine Fiend (-25% fatigue accumulation)
+  -- Caffeine Fiend (-25% fatigue accumulation; finite-guarded for safe stacking with Rush Ergonomic Chairs)
   if type(Staff.tire) == "function" then
     ModLoader.wrapMethod(Staff, "tire", function(orig, self, amount, ...)
-      if type(amount) == "number" and amount > 0 and isInGameplay(self)
-          and Traits.hasTrait(self, "caffeine_fiend") then
+      if type(amount) == "number" and amount == amount and amount > 0 and amount < math.huge
+          and isInGameplay(self) and Traits.hasTrait(self, "caffeine_fiend") then
         amount = amount * 0.75
       end
       return orig(self, amount, ...)
@@ -216,12 +216,23 @@ if Staff then
     end, MOD_ID)
   end
 
-  -- Career fired tracking
+  -- Career fired / death tracking
   if type(Staff.fire) == "function" then
     ModLoader.wrapMethod(Staff, "fire", function(orig, self, ...)
       local was_fired = self.fired
       local r1, r2 = orig(self, ...)
       if not was_fired and self.fired and isInGameplay(self) then
+        Career.markFired(self)
+      end
+      return r1, r2
+    end, MOD_ID)
+  end
+
+  if type(Staff.die) == "function" then
+    ModLoader.wrapMethod(Staff, "die", function(orig, self, ...)
+      local was_dead = self.dead
+      local r1, r2 = orig(self, ...)
+      if not was_dead and self.dead and isInGameplay(self) then
         Career.markFired(self)
       end
       return r1, r2
@@ -447,19 +458,25 @@ if Machine then
   -- Careful Operator (-25% wear chance) and Clumsy (+20% wear chance)
   if type(Machine.incrementUsageCounts) == "function" then
     ModLoader.wrapMethod(Machine, "incrementUsageCounts", function(orig, self, total_usage_only, is_earthquake, ...)
-      if not total_usage_only and not is_earthquake and isInGameplay(self) then
+      local cheats = self.hospital and self.hospital.hosp_cheats
+      local invuln = cheats and cheats.isCheatActive and cheats:isCheatActive("invulnerable_machines")
+      if not total_usage_only and not is_earthquake and not invuln and isInGameplay(self) then
         local room = active_machine_room or (self.getRoom and self:getRoom())
-        if room then
+        if room and not room.crashed then
           local careful = Traits.roomHasTrait(room, "careful_operator")
           local clumsy = Traits.roomHasTrait(room, "clumsy")
           if careful and not clumsy then
             if math.random() < 0.25 then
-              return orig(self, true, is_earthquake, ...)
+              local r1, r2 = orig(self, true, is_earthquake, ...)
+              if type(self.times_used) == "number" and self.times_used < 0 then
+                self.times_used = 0
+              end
+              return r1, r2
             end
           elseif clumsy and not careful then
             local r1, r2 = orig(self, total_usage_only, is_earthquake, ...)
             if math.random() < 0.20 then
-              self.times_used = (self.times_used or 0) + 1
+              self.times_used = math.max(0, (self.times_used or 0) + 1)
             end
             return r1, r2
           end
@@ -486,15 +503,19 @@ if Machine then
     end, MOD_ID)
   end
 
-  -- Career repairs tracking + Clumsy Handyman (+20% extra wear after repair)
+  -- Career repairs tracking + Clumsy Handyman (+20% extra wear after repair, never exploding)
   if type(Machine.machineRepaired) == "function" then
     ModLoader.wrapMethod(Machine, "machineRepaired", function(orig, self, room, strength_reducible, ...)
       local repairer = self.repairing
       local r1, r2 = orig(self, room, strength_reducible, ...)
       if repairer and isInGameplay(self) then
         Career.recordRepair(repairer)
-        if Traits.hasTrait(repairer, "clumsy") and math.random() < 0.20 then
-          self.times_used = (self.times_used or 0) + 1
+        local cheats = self.hospital and self.hospital.hosp_cheats
+        local invuln = cheats and cheats.isCheatActive and cheats:isCheatActive("invulnerable_machines")
+        if not invuln and not (room and room.crashed)
+            and Traits.hasTrait(repairer, "clumsy") and math.random() < 0.20 then
+          local max_safe_wear = math.max(0, (self.strength or 2) - 1)
+          self.times_used = math.min(max_safe_wear, math.max(0, (self.times_used or 0) + 1))
           if type(self.updateDynamicInfo) == "function" then
             self:updateDynamicInfo()
           end
@@ -505,12 +526,13 @@ if Machine then
   end
 end
 
--- Clean Freak: +25% sweep_floor & use_object efficiency for Handyman
+-- Clean Freak: +25% sweep_floor & use_object efficiency for Handyman (finite & >=1 clamped for Rush stacking)
 local Entity = rawget(_G, "Entity")
 local Handyman = rawget(_G, "Handyman")
 if Entity and Handyman and type(Entity.setTimer) == "function" then
   ModLoader.wrapMethod(Entity, "setTimer", function(orig, self, tick_count, f, ...)
-    if type(tick_count) == "number" and tick_count > 2
+    if type(tick_count) == "number" and tick_count == tick_count
+        and tick_count > 2 and tick_count < math.huge
         and class.is(self, Handyman) and isInGameplay(self)
         and Traits.hasTrait(self, "clean_freak")
         and type(self.action_queue) == "table" and self.action_queue[1] then
@@ -588,13 +610,8 @@ if Hospital then
   if type(Hospital.onEndDay) == "function" then
     ModLoader.wrapMethod(Hospital, "onEndDay", function(orig, self, ...)
       local r1, r2 = orig(self, ...)
-      if isPlayerHospital(self) and type(self.staff) == "table" then
-        for i = 1, #self.staff do
-          local s = self.staff[i]
-          if s and not s.fired and not s.dead then
-            Career.recordDayServed(s)
-          end
-        end
+      if isPlayerHospital(self) then
+        Career.recordHospitalDayServed(self)
       end
       return r1, r2
     end, MOD_ID)
@@ -679,6 +696,19 @@ if UIHireStaff then
     ModLoader.wrapMethod(UIHireStaff, "moveBy", function(orig, self, n, ...)
       local r1, r2 = orig(self, n, ...)
       TraitCard.refreshForHost(self.ui, self)
+      return r1, r2
+    end, MOD_ID)
+  end
+  if type(UIHireStaff.hire) == "function" then
+    ModLoader.wrapMethod(UIHireStaff, "hire", function(orig, self, ...)
+      local r1, r2 = orig(self, ...)
+      if self.ui then
+        if self.closed then
+          TraitCard.closeForHost(self.ui, self)
+        else
+          TraitCard.refreshForHost(self.ui, self)
+        end
+      end
       return r1, r2
     end, MOD_ID)
   end

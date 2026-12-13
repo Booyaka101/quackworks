@@ -248,6 +248,13 @@ def static_strict_and_safety_lint(path: Path):
                         f"{path}:{lineno}: top-level assignment to possibly undeclared global '{name}'"
                     )
 
+    # Forbid subprocess spawning (os.execute / io.popen): steals focus and corrupts fullscreen D3D11.
+    for lineno, line in enumerate(cleaned.splitlines(), start=1):
+        if re.search(r"\b(?:os\.execute|io\.popen)\b", line):
+            errors.append(
+                f"{path}:{lineno}: forbidden subprocess call (os.execute / io.popen corrupts fullscreen D3D11)"
+            )
+
     # Check if file uses persistable comments while being inside mods/ (only works if loaded via persist.dofile).
     if "mods" in path.parts and "--[[persistable:" in src:
         warnings.append(

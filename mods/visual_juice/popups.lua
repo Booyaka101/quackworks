@@ -54,7 +54,7 @@ local turbo_5x_active = false
 local turbo_restore_after_save = false
 local internal_speed_change = false
 
--- Safe string unwrap + Font01V character sanitizer
+-- Safe string unwrap + Font01V character sanitizer (delegates to ModLoader.sanitizeFont01V if available)
 local function sanitizeText(val)
   local s
   if ModLoader and ModLoader.unwrapString then
@@ -62,8 +62,12 @@ local function sanitizeText(val)
   else
     s = val ~= nil and tostring(val) or ""
   end
-  -- Replace Font01V-unsafe glyphs (|, /, [, ], <, >, ~) cleanly
-  s = s:gsub("|", "-"):gsub("/", " "):gsub("%[", "("):gsub("%]", ")"):gsub("[<>~]", "")
+  if ModLoader and ModLoader.sanitizeFont01V then
+    s = ModLoader.sanitizeFont01V(s)
+  else
+    -- Replace Font01V-unsafe glyphs (|, /, [, ], <, >, ~) cleanly
+    s = s:gsub("|", "-"):gsub("/", " "):gsub("%[", "("):gsub("%]", ")"):gsub("[<>~]", "")
+  end
   s = s:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
   if #s > 48 then
     s = s:sub(1, 45) .. "..."
@@ -164,31 +168,38 @@ local function resolveColor(color)
   return COLORS.white
 end
 
--- Resolve popup anchor (world tile coords or screen-space fallback)
+local function isFiniteCoord(n)
+  return type(n) == "number" and n == n and n > -1e6 and n < 1e6
+end
+
+-- Resolve popup anchor (captures pure numeric world tile coords at spawn time so
+-- even if the entity leaves or is destroyed mid-flight, the popup finishes cleanly)
 local function resolveAnchor(opts)
   if opts.screen == true then
     return nil, nil, true
   end
   local ent = opts.entity
   if type(ent) == "table" then
-    if type(ent.tile_x) == "number" and type(ent.tile_y) == "number" then
+    if isFiniteCoord(ent.tile_x) and isFiniteCoord(ent.tile_y) then
       return ent.tile_x, ent.tile_y, false
     end
     if ent.getRoom then
       local ok, room = pcall(ent.getRoom, ent)
-      if ok and type(room) == "table" and room.x and room.y and room.width and room.height then
+      if ok and type(room) == "table" and isFiniteCoord(room.x) and isFiniteCoord(room.y)
+          and isFiniteCoord(room.width) and isFiniteCoord(room.height) then
         return room.x + room.width * 0.5, room.y + room.height * 0.5, false
       end
     end
   end
   local room = opts.room
-  if type(room) == "table" and room.x and room.y and room.width and room.height then
+  if type(room) == "table" and isFiniteCoord(room.x) and isFiniteCoord(room.y)
+      and isFiniteCoord(room.width) and isFiniteCoord(room.height) then
     return room.x + room.width * 0.5, room.y + room.height * 0.5, false
   end
-  if type(opts.tile_x) == "number" and type(opts.tile_y) == "number" then
+  if isFiniteCoord(opts.tile_x) and isFiniteCoord(opts.tile_y) then
     return opts.tile_x, opts.tile_y, false
   end
-  if type(opts.x) == "number" and type(opts.y) == "number" then
+  if isFiniteCoord(opts.x) and isFiniteCoord(opts.y) then
     return opts.x, opts.y, false
   end
   return nil, nil, true
@@ -351,10 +362,11 @@ function M.draw(ui, canvas)
     local cx, cy
     if not p.is_screen and p.tile_x and p.tile_y and ui.WorldToScreen then
       local sx, sy = ui:WorldToScreen(p.tile_x, p.tile_y)
-      if sx and sy then
-        -- Anchor slightly above the entity's head
+      if isFiniteCoord(sx) and isFiniteCoord(sy) then
+        -- Anchor above the entity/room head, scaling cleanly with both zoom_factor and ui_scale
+        local zoom = (type(ui.zoom_factor) == "number" and ui.zoom_factor > 0.1) and ui.zoom_factor or 1.0
         cx = math.floor(sx)
-        cy = math.floor(sy - 36 * s)
+        cy = math.floor(sy - 34 * zoom - 6 * s)
       end
     end
 
@@ -471,6 +483,7 @@ function M.setSpeedMode(mode, ui)
   internal_speed_change = true
   if mode == "turbo" then
     world:setSpeed("And then some more")
+    world.prev_speed = "And then some more"
     world.hours_per_tick = 2
     world.tick_rate = 1
     turbo_5x_active = true

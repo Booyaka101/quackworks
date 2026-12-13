@@ -117,7 +117,7 @@ function UIVisualJuice:UIVisualJuice(ui)
   btn_turbo:setTooltip("Engage smooth high-speed simulation (2x faster than Max Speed).")
 
   self.spd_note = self:addColourPanel(18, 242, 424, 18, col_box.red, col_box.green, col_box.blue)
-  self.spd_note:setLabel("Popups are 100% transient and auto-clear on save or level exit.", font, "center"):setAutoClip(true)
+  self.spd_note:setLabel("Popups are transient and clear on save or exit.", font, "center"):setAutoClip(true)
 
   -- Section 3: Preview & Footer
   local btn_test_panel = self:addBevelPanel(12, 272, 436, 28, col_accent)

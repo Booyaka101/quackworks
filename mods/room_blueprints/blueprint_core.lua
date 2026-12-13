@@ -671,29 +671,43 @@ function M.checkAvailability(bp, hospital, world, is_move)
     return true, nil
   end
 
+  local rname = unwrapString(room_info.name, bp.room_id)
   local disc = hospital.room_discoveries and hospital.room_discoveries[bp.room_id]
   if not disc then
-    return false, "Room not available on this level"
+    return false, rname .. " not available on this level"
   end
   if not disc.is_discovered then
-    return false, "Room not yet researched"
+    return false, "Needs research: " .. rname
   end
 
   local cfg_objects = world.map and world.map.level_config and world.map.level_config.objects
   local research_prog = hospital.research and hospital.research.research_progress
+  local missing_level = {}
+  local missing_research = {}
+  local seen_missing = {}
   for _, item in ipairs(bp.objects or {}) do
     local obj_def = TheApp.objects[item.id]
     if not obj_def then
       return false, "Unknown object: " .. tostring(item.id)
     end
-    if cfg_objects and obj_def.thob and cfg_objects[obj_def.thob] then
-      if cfg_objects[obj_def.thob].AvailableForLevel == 0 then
-        return false, "Item unavailable: " .. unwrapString(obj_def.name, item.id)
+    if not seen_missing[item.id] then
+      local oname = unwrapString(obj_def.name, item.id)
+      if cfg_objects and obj_def.thob and cfg_objects[obj_def.thob]
+          and cfg_objects[obj_def.thob].AvailableForLevel == 0 then
+        seen_missing[item.id] = true
+        missing_level[#missing_level + 1] = oname
+      elseif research_prog and research_prog[obj_def] and not research_prog[obj_def].discovered then
+        seen_missing[item.id] = true
+        missing_research[#missing_research + 1] = oname
       end
     end
-    if research_prog and research_prog[obj_def] and not research_prog[obj_def].discovered then
-      return false, "Item not researched: " .. unwrapString(obj_def.name, item.id)
-    end
+  end
+
+  if #missing_level > 0 then
+    return false, "Unavailable here: " .. table.concat(missing_level, ", ")
+  end
+  if #missing_research > 0 then
+    return false, "Needs research: " .. table.concat(missing_research, ", ")
   end
 
   return true, nil
@@ -1128,19 +1142,25 @@ function M.findAndNudgeObscuringHumanoids(tx, ty, w, h, world, ignore_room, do_n
   return list
 end
 
--- Count humanoids still inside a room or actively walking through its door.
+-- Count humanoids still inside a room or actively walking through its door(s).
 function M.countRoomOccupants(room)
   if not room then return 0 end
   local count = 0
+  local counted = {}
   if room.humanoids then
-    for _ in pairs(room.humanoids) do
+    for h in pairs(room.humanoids) do
+      counted[h] = true
       count = count + 1
     end
   end
-  if room.door and room.door.user then
-    local cur = room.door.user.getCurrentAction and room.door.user:getCurrentAction()
-    if cur and cur.is_entering then
-      count = count + 1
+  local doors = { room.door, room.door2 }
+  for _, d in ipairs(doors) do
+    if d and d.user and not counted[d.user] then
+      local cur = d.user.getCurrentAction and d.user:getCurrentAction()
+      if cur and cur.is_entering then
+        counted[d.user] = true
+        count = count + 1
+      end
     end
   end
   return count
@@ -1203,12 +1223,68 @@ function M.dropRoomObjectCalls(room, world)
   end
 end
 
+-- Release orphaned object reservations/user locks inside a room (beds, loos, sinks, chairs, machines).
+local function releaseOrphanedObjectLocks(room, release_all)
+  if not room then return end
+  local seen = {}
+  local function cleanObj(obj)
+    if not obj or seen[obj] or obj == room.door or obj == room.door2 then return end
+    seen[obj] = true
+    if obj.reserved_for then
+      local res = obj.reserved_for
+      local still_inside = (not release_all) and room.humanoids and room.humanoids[res]
+      if not still_inside then
+        if obj.removeReservedUser then
+          obj:removeReservedUser(res)
+        else
+          obj.reserved_for = nil
+        end
+      end
+    end
+    if obj.user then
+      local u = obj.user
+      local still_inside = (not release_all) and room.humanoids and room.humanoids[u]
+      if not still_inside then
+        if obj.removeUser then
+          obj:removeUser(u)
+        else
+          obj.user = nil
+        end
+      end
+    end
+  end
+
+  if room.objects then
+    for obj in pairs(room.objects) do
+      cleanObj(obj)
+    end
+  end
+  if room.world and room.world.getObjects then
+    for x = room.x, room.x + room.width - 1 do
+      for y = room.y, room.y + room.height - 1 do
+        local list = room.world:getObjects(x, y)
+        if list then
+          for _, obj in ipairs(list) do
+            cleanObj(obj)
+          end
+        end
+      end
+    end
+  end
+end
+
 -- Deactivate a room and safely ask all patients, staff, and handymen inside to leave,
--- while dropping en-route repair/watering/staff calls so nobody enters during evacuation.
+-- handling multi-occupant rooms (Ward, Operating Theatre, Training Room, Toilets),
+-- dropping en-route calls, and preventing Triage/SeekRoom from routing new patients in.
 function M.evacuateRoom(room)
   if not room then return 0 end
   if room.is_active then
     room:deactivate()
+  else
+    -- Ensure queue is drained even if already marked inactive mid-evacuation
+    if room.door and room.door.queue and room.door.queue.rerouteAllPatients then
+      room.door.queue:rerouteAllPatients(room.room_info.id)
+    end
   end
 
   -- Release en-route handymen & cancel pending repair/watering calls for objects in this room
@@ -1216,24 +1292,46 @@ function M.evacuateRoom(room)
     M.dropRoomObjectCalls(room, room.world)
   end
 
-  -- Clear any door reservation so nobody outside waits forever on this door
-  if room.door and room.door.reserved_for then
-    local res = room.door.reserved_for
-    if res.isLeaving and not res:isLeaving() then
-      if class.is(res, Patient) then
-        res:setNextAction(SeekRoomAction(room.room_info.id))
-      else
-        res:setNextAction(MeanderAction())
+  -- Clear reservations on both single and swing doors so nobody outside waits forever
+  local doors = { room.door, room.door2 }
+  for _, d in ipairs(doors) do
+    if d and d.reserved_for then
+      local res = d.reserved_for
+      if res.isLeaving and not res:isLeaving() then
+        if class.is(res, Patient) then
+          res:setNextAction(SeekRoomAction(room.room_info.id))
+        else
+          res:setNextAction(MeanderAction())
+        end
       end
+      d.reserved_for = nil
     end
-    room.door.reserved_for = nil
   end
 
+  -- Clear orphaned reservations on beds/loos/sinks/chairs/machines from anyone not inside
+  releaseOrphanedObjectLocks(room, false)
+
   local count = 0
-  if room.door and room.door.user then
-    local cur = room.door.user.getCurrentAction and room.door.user:getCurrentAction()
-    if cur and cur.is_entering then
-      count = count + 1
+  local counted = {}
+  for _, d in ipairs(doors) do
+    if d and d.user and not counted[d.user] then
+      local cur = d.user.getCurrentAction and d.user:getCurrentAction()
+      if cur and cur.is_entering then
+        counted[d.user] = true
+        count = count + 1
+      end
+    end
+  end
+
+  local is_op_theatre = room.room_info and room.room_info.id == "operating_theatre"
+  local is_toilets = room.room_info and room.room_info.id == "toilets"
+
+  -- Unblock any Operating Theatre surgeons waiting in operation_standby
+  if is_op_theatre and room.staff_member_set then
+    for staff, state in pairs(room.staff_member_set) do
+      if state ~= "abort" then
+        room.staff_member_set[staff] = "abort"
+      end
     end
   end
 
@@ -1242,8 +1340,24 @@ function M.evacuateRoom(room)
     for humanoid in pairs(room.humanoids) do
       if not humanoid:isLeaving() then
         if class.is(humanoid, Patient) then
-          room:makeHumanoidLeave(humanoid)
-          humanoid:queueAction(SeekRoomAction(room.room_info.id))
+          local is_stripped = type(humanoid.humanoid_class) == "string"
+              and humanoid.humanoid_class:find("Stripped", 1, true) ~= nil
+          if is_stripped and room.makeHumanoidDressIfNecessaryAndThenLeave then
+            room:makeHumanoidDressIfNecessaryAndThenLeave(humanoid)
+          else
+            room:makeHumanoidLeave(humanoid)
+          end
+          if is_toilets then
+            if humanoid.next_room_to_visit and humanoid.next_room_to_visit.room_info then
+              humanoid:queueAction(SeekRoomAction(humanoid.next_room_to_visit.room_info.id))
+            elseif humanoid.attributes and (humanoid.attributes.toilet_need or 0) > 0.5 then
+              humanoid:queueAction(SeekRoomAction("toilets"))
+            else
+              humanoid:queueAction(MeanderAction())
+            end
+          else
+            humanoid:queueAction(SeekRoomAction(room.room_info.id))
+          end
         else
           if humanoid.on_call and humanoid.setCallCompleted then
             humanoid:setCallCompleted()
@@ -1261,7 +1375,10 @@ function M.evacuateRoom(room)
           end
         end
       end
-      count = count + 1
+      if not counted[humanoid] then
+        counted[humanoid] = true
+        count = count + 1
+      end
     end
   end
 
@@ -1329,6 +1446,7 @@ function M.removeRoomClean(room, world, ui)
     room:deactivate()
   end
   M.dropRoomObjectCalls(room, world)
+  releaseOrphanedObjectLocks(room, true)
   room.built = false
   if room.door and room.door.queue then
     room.door.queue:rerouteAllPatients(room.room_info.id)
@@ -1830,7 +1948,10 @@ local function hexDecode(h)
 end
 
 local function sanitizeShareName(name)
-  local s = tostring(name or ""):gsub("[%c|/\\[%]]", " "):gsub("%s+", " "):match("^%s*(.-)%s*$")
+  local raw = (ModLoader and ModLoader.sanitizeFont01V)
+      and ModLoader.sanitizeFont01V(name)
+      or tostring(name or ""):gsub("[%c|/\\[%]]", " ")
+  local s = raw:gsub("%s+", " "):match("^%s*(.-)%s*$")
   if #s > 28 then s = s:sub(1, 28) end
   return s
 end

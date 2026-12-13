@@ -131,6 +131,13 @@ local function cancelPendingOp(restore_room)
   if restore_room and op.kind == "move" and op.source_room and op.world then
     local room = op.source_room
     if op.world.rooms and op.world.rooms[room.id] == room and not room.is_active and not room.crashed then
+      if room.staff_member_set then
+        for staff, state in pairs(room.staff_member_set) do
+          if state == "abort" then
+            room.staff_member_set[staff] = "ready"
+          end
+        end
+      end
       op.world:markRoomAsBuilt(room)
     end
   end
@@ -560,7 +567,7 @@ function Controller.onMoveConfirmed(ui, source_room, bp, tx, ty, rotation_steps)
       ty = ty,
       rotation = rot_n,
       ticks = 0,
-      max_ticks = 600,
+      max_ticks = 900,
     }
     if world:isPaused() then
       ModLoader.notify(ui, "Unpause briefly so staff and patients can exit before moving room.")

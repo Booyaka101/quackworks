@@ -787,7 +787,7 @@ function M.installHooks()
     if M.isMutatorActive("power_surge") and not total_usage_only
         and self.hospital and self.hospital:isPlayerHospital() then
       if math.random() < 0.50 then
-        self.times_used = self.times_used + 1
+        self.times_used = math.max(0, (self.times_used or 0) + 1)
       end
     end
     return r1, r2
@@ -891,7 +891,8 @@ function M.installHooks()
 
   -- 14. Staff:tire -> Ergonomic Chairs (-25% fatigue/stack, capped at -75%)
   ModLoader.wrapMethod(Staff, "tire", function(orig, self, amount, ...)
-    if M.isRunning() and amount and amount > 0 and self.hospital and self.hospital:isPlayerHospital() then
+    if M.isRunning() and amount and amount == amount and amount > 0
+        and self.hospital and self.hospital:isPlayerHospital() then
       local stacks = M.getPerkStacks("ergonomic_chairs")
       if stacks > 0 then
         amount = amount * Data.getFatigueMultiplier(stacks)
@@ -945,7 +946,8 @@ function M.installHooks()
 
   -- 16. Doctor:updateSkill -> Fast-Track Residency (+35% doctor training speed/stack, max +175%)
   ModLoader.wrapMethod(Doctor, "updateSkill", function(orig, self, trait, amount, ...)
-    if M.isRunning() and amount and amount > 0 and self.hospital and self.hospital:isPlayerHospital() then
+    if M.isRunning() and amount and amount == amount and amount > 0
+        and self.hospital and self.hospital:isPlayerHospital() then
       local stacks = M.getPerkStacks("fast_track_residency")
       if stacks > 0 then
         amount = amount * (1.0 + Data.getFastTrackBonus(stacks))

@@ -7,6 +7,7 @@ local M = {}
 
 local MAX_ACTIVE_CONTRACTS = 2
 local MAX_AVAILABLE_OFFERS = 4
+local MAX_OVERFLOW_HOSPITAL_PATIENTS = 120
 local TV_CREW_DAYS = 45
 local TV_CREW_CASH = 3000
 local TV_CREW_REP_WIN = 80
@@ -17,35 +18,59 @@ local LIQUIDATION_RESEARCH_POINTS = 15000
 
 M.MAX_ACTIVE_CONTRACTS = MAX_ACTIVE_CONTRACTS
 M.MAX_AVAILABLE_OFFERS = MAX_AVAILABLE_OFFERS
+M.MAX_OVERFLOW_HOSPITAL_PATIENTS = MAX_OVERFLOW_HOSPITAL_PATIENTS
 
 --------------------------------------------------------------------------------
 -- Disease, Machine & Spawn Helpers
 --------------------------------------------------------------------------------
 
+local function isDiseaseTreatable(hospital, disease)
+  if not disease then return false end
+  if not hospital or type(hospital.room_discoveries) ~= "table" then
+    return true
+  end
+  if type(disease.treatment_rooms) ~= "table" or #disease.treatment_rooms == 0 then
+    return true
+  end
+  for _, rid in ipairs(disease.treatment_rooms) do
+    local disc = hospital.room_discoveries[rid]
+    if disc ~= nil and not disc.is_discovered then
+      return false
+    end
+  end
+  return true
+end
+
 local function getEligibleDiseases(world, hospital, prefer_discovered)
-  local discovered = {}
+  local discovered_treatable = {}
+  local discovered_any = {}
   local fallback = {}
 
   if hospital and type(hospital.disease_casebook) == "table" then
     for disease_id, info in pairs(hospital.disease_casebook) do
       if type(info) == "table" and not info.pseudo and info.disease and not info.disease.only_emergency then
+        local treatable = isDiseaseTreatable(hospital, info.disease)
         local entry = {
           id = disease_id,
           name = Rivals.safeFontText(Rivals.unwrapStr(info.disease.name, disease_id)),
           disease = info.disease,
           casebook = info,
           effectiveness = tonumber(info.cure_effectiveness) or 100,
+          treatable = treatable,
         }
         if info.discovered then
-          discovered[#discovered + 1] = entry
-        else
+          discovered_any[#discovered_any + 1] = entry
+          if treatable then
+            discovered_treatable[#discovered_treatable + 1] = entry
+          end
+        elseif treatable then
           fallback[#fallback + 1] = entry
         end
       end
     end
   end
 
-  if #discovered == 0 and #fallback == 0 and world and type(world.available_diseases) == "table" then
+  if #discovered_any == 0 and #fallback == 0 and world and type(world.available_diseases) == "table" then
     for _, d in ipairs(world.available_diseases) do
       if type(d) == "table" and not d.pseudo and not d.only_emergency and d.id then
         fallback[#fallback + 1] = {
@@ -54,12 +79,24 @@ local function getEligibleDiseases(world, hospital, prefer_discovered)
           disease = d,
           casebook = hospital and hospital.disease_casebook and hospital.disease_casebook[d.id],
           effectiveness = 90,
+          treatable = isDiseaseTreatable(hospital, d),
         }
       end
     end
   end
 
-  local chosen = (prefer_discovered ~= false and #discovered > 0) and discovered or (#discovered > 0 and discovered or fallback)
+  local chosen
+  if prefer_discovered ~= false then
+    if #discovered_treatable > 0 then
+      chosen = discovered_treatable
+    elseif #discovered_any > 0 then
+      chosen = discovered_any
+    else
+      chosen = fallback
+    end
+  else
+    chosen = (#discovered_treatable > 0 and discovered_treatable) or (#discovered_any > 0 and discovered_any) or fallback
+  end
   table.sort(chosen, function(a, b) return a.id < b.id end)
   return chosen
 end
@@ -88,9 +125,11 @@ local function countActiveMachines(world, hospital)
     return list
   end
   for _, room in pairs(world.rooms) do
-    if room and room.hospital == hospital and not room.crashed and room.objects then
+    if room and room.hospital == hospital and not room.crashed
+        and room.is_active ~= false and room.objects then
       for obj, _ in pairs(room.objects) do
-        if obj and obj.strength and obj.times_used ~= nil
+        if obj and not obj.crashed and not obj.waiting_for_finalize
+            and obj.strength and obj.times_used ~= nil
             and obj.object_type and obj.object_type.default_strength then
           list[#list + 1] = { machine = obj, room = room }
         end
@@ -98,6 +137,15 @@ local function countActiveMachines(world, hospital)
     end
   end
   return list
+end
+
+local function hasActiveTrialForDisease(st, disease_id)
+  for _, c in ipairs(st.active_contracts) do
+    if c.kind == "clinical_trial" and c.disease_id == disease_id then
+      return true
+    end
+  end
+  return false
 end
 
 local function hasActiveKind(st, kind)
@@ -126,13 +174,15 @@ local function makeOverflowOffer(world, hospital)
   local payout = math.floor((2000 + (count - 5) * 650 + math.random(0, 550)) / 50 + 0.5) * 50
   payout = math.max(2000, math.min(4500, payout))
   local sponsor = (math.random(1, 3) <= 2) and Rivals.getRival("people_clinic") or Rivals.getRival("st_greed")
+  local warn = (not d.treatable) and " (Cure room not researched yet!)" or ""
 
   return {
     id = Rivals.nextId(),
     kind = "overflow",
     badge = "OVERFLOW",
-    title = string.format("Overflow Transfer: %d %s", count, d.name),
-    summary = string.format("Accept %d %s patients now for %s upfront.", count, d.name, Rivals.formatCash(payout)),
+    title = string.format("%d %s patients", count, d.name),
+    summary = string.format("Accept %d %s patients now for %s upfront.%s",
+      count, d.name, Rivals.formatCash(payout), warn),
     sponsor_id = sponsor.id,
     sponsor_name = sponsor.name,
     disease_id = d.id,
@@ -148,14 +198,23 @@ end
 local function makeClinicalTrialOffer(world, hospital)
   local diseases = getEligibleDiseases(world, hospital, true)
   if #diseases == 0 then return nil end
+  local st = Rivals.getState(world)
+  -- Avoid duplicating an already-active clinical trial for the exact same disease
+  local non_dup = {}
+  for _, d in ipairs(diseases) do
+    if not hasActiveTrialForDisease(st, d.id) then
+      non_dup[#non_dup + 1] = d
+    end
+  end
+  local base_pool = (#non_dup > 0) and non_dup or diseases
   -- Prefer a disease whose cure_effectiveness is below 100% so the +10% boost shines
   local sub100 = {}
-  for _, d in ipairs(diseases) do
+  for _, d in ipairs(base_pool) do
     if d.effectiveness < 100 then
       sub100[#sub100 + 1] = d
     end
   end
-  local pool = (#sub100 > 0) and sub100 or diseases
+  local pool = (#sub100 > 0) and sub100 or base_pool
   local d = pool[math.random(1, #pool)]
   local target_cures = math.random(4, 6)
   local payout = math.floor((3500 + (target_cures - 4) * 900 + math.random(0, 700)) / 50 + 0.5) * 50
@@ -166,7 +225,7 @@ local function makeClinicalTrialOffer(world, hospital)
     id = Rivals.nextId(),
     kind = "clinical_trial",
     badge = "TRIAL",
-    title = string.format("Clinical Trial: Cure %d %s", target_cures, d.name),
+    title = string.format("Cure %d %s", target_cures, d.name),
     summary = string.format("Cure %d %s in %dd for %s + %d%% cure boost.",
       target_cures, d.name, TRIAL_DAYS, Rivals.formatCash(payout), TRIAL_EFFECTIVENESS_BOOST),
     sponsor_id = apex.id,
@@ -187,7 +246,7 @@ local function makeTvCrewOffer()
     id = Rivals.nextId(),
     kind = "tv_crew",
     badge = "TV CREW",
-    title = string.format("TV Documentary Audit (%dd)", TV_CREW_DAYS),
+    title = string.format("TV Audit (%dd, 0 deaths)", TV_CREW_DAYS),
     summary = string.format("0 deaths for %dd: +%s and +%d Rep (death: %d Rep).",
       TV_CREW_DAYS, Rivals.formatCash(TV_CREW_CASH), TV_CREW_REP_WIN, TV_CREW_REP_FAIL),
     sponsor_id = sponsor.id,
@@ -223,7 +282,7 @@ local function makeLiquidationOffer(world, hospital, force_subtype)
       kind = "liquidation",
       subtype = "machine_refurb",
       badge = "AUCTION",
-      title = string.format("Liquidation: +25%% Machine Refurb (%s)", Rivals.formatCash(cost)),
+      title = string.format("+25%% Machine Refurb (%s)", Rivals.formatCash(cost)),
       summary = string.format("Pay %s to refurbish all hospital machines (+25%% strength, 0 wear).", Rivals.formatCash(cost)),
       sponsor_id = sponsor.id,
       sponsor_name = sponsor.name,
@@ -239,7 +298,7 @@ local function makeLiquidationOffer(world, hospital, force_subtype)
       kind = "liquidation",
       subtype = "research_parts",
       badge = "AUCTION",
-      title = string.format("Liquidation: Research Surplus (%s)", Rivals.formatCash(cost)),
+      title = string.format("Research Surplus (%s)", Rivals.formatCash(cost)),
       summary = string.format("Pay %s for bulk discounted rival research data injection.", Rivals.formatCash(cost)),
       sponsor_id = sponsor.id,
       sponsor_name = sponsor.name,
@@ -328,14 +387,45 @@ end
 -- Contract Acceptance & Execution
 --------------------------------------------------------------------------------
 
+local function collectValidSpawnPoints(world)
+  local raw = world.spawn_points
+  if (type(raw) ~= "table" or #raw == 0) and type(world.calculateSpawnTiles) == "function" then
+    local ok, computed = pcall(world.calculateSpawnTiles, world)
+    if ok and type(computed) == "table" then
+      raw = computed
+    end
+  end
+  local valid = {}
+  local map_w = (world.map and world.map.width) or 9999
+  local map_h = (world.map and world.map.height) or 9999
+  if type(raw) == "table" then
+    for _, sp in ipairs(raw) do
+      if type(sp) == "table" and type(sp.x) == "number" and type(sp.y) == "number"
+          and sp.x >= 1 and sp.x <= map_w and sp.y >= 1 and sp.y <= map_h then
+        valid[#valid + 1] = sp
+      end
+    end
+  end
+  return valid
+end
+
 local function executeOverflowTransfer(offer, w, hosp, u)
   if not hosp:hasReceptionDesk(true) then
     local msg = "Build and staff a Reception Desk before accepting Overflow Transfer patients."
     if u then ModLoader.notify(u, msg) end
     return false, msg
   end
-  if not w.spawn_points or #w.spawn_points == 0 then
-    local msg = "No map spawn points available to receive transfer patients."
+  local cur_patients = (hosp.patients and #hosp.patients) or 0
+  if cur_patients >= MAX_OVERFLOW_HOSPITAL_PATIENTS then
+    local msg = string.format("Hospital is at crowd limit (%d+ patients) - clear queues before accepting Overflow Transfers.",
+      MAX_OVERFLOW_HOSPITAL_PATIENTS)
+    if u then ModLoader.notify(u, msg) end
+    return false, msg
+  end
+
+  local spawns = collectValidSpawnPoints(w)
+  if #spawns == 0 then
+    local msg = "No valid map spawn points available to receive transfer patients."
     if u then ModLoader.notify(u, msg) end
     return false, msg
   end
@@ -352,16 +442,21 @@ local function executeOverflowTransfer(offer, w, hosp, u)
     return false, "SpawnAction unavailable."
   end
 
+  local room_left = math.max(1, MAX_OVERFLOW_HOSPITAL_PATIENTS - cur_patients)
+  local to_spawn = math.min(offer.patient_count or 5, room_left)
   local spawned = 0
-  local spawns = w.spawn_points
-  for i = 1, offer.patient_count do
+  for i = 1, to_spawn do
     local sp = spawns[((i - 1) % #spawns) + 1]
-    local patient = w:newEntity("Patient", 2, 1)
-    if patient then
-      patient:setDisease(disease)
-      patient:setNextAction(SpawnActionCls("spawn", sp))
-      patient:setHospital(hosp)
-      spawned = spawned + 1
+    local ok_ent, patient = pcall(w.newEntity, w, "Patient", 2, 1)
+    if ok_ent and patient then
+      local ok_init = pcall(function()
+        patient:setDisease(disease)
+        patient:setNextAction(SpawnActionCls("spawn", sp))
+        patient:setHospital(hosp)
+      end)
+      if ok_init then
+        spawned = spawned + 1
+      end
     end
   end
 
@@ -419,25 +514,33 @@ local function executeLiquidationAuction(offer, w, hosp, u)
     for _, entry in ipairs(machines) do
       local m = entry.machine
       local room = entry.room
-      local cur_str = tonumber(m.strength) or 8
-      local boosted = math.max(cur_str + 2, math.ceil(cur_str * 1.25))
-      m.strength = math.min(math.max(max_strength, cur_str), boosted)
-      m.times_used = 0
-      -- Clear smoke safely without invoking vanilla's strength_reducible bug
-      if m.smokeInfo then
-        pcall(m.smokeInfo.setTile, m.smokeInfo, nil)
-        m.smokeInfo = nil
+      if not room.crashed and not m.crashed then
+        local cur_str = tonumber(m.strength) or 8
+        local boosted = math.max(cur_str + 2, math.ceil(cur_str * 1.25))
+        m.strength = math.min(math.max(max_strength, cur_str), boosted)
+        m.times_used = 0
+        -- Clear smoke safely without invoking vanilla's strength_reducible bug
+        if m.smokeInfo then
+          pcall(m.smokeInfo.setTile, m.smokeInfo, nil)
+          m.smokeInfo = nil
+        end
+        -- Only drop queued repair tasks if no handyman is actively mid-repair (avoids stranding an assigned handyman)
+        if not m.repairing then
+          if m.removeHandymanRepairTask then
+            pcall(m.removeHandymanRepairTask, m)
+          end
+          if w.dispatcher and w.dispatcher.dropFromQueue then
+            pcall(w.dispatcher.dropFromQueue, w.dispatcher, m)
+          end
+          if room and room.manual_repair and m.removeRepairingStatus then
+            pcall(m.removeRepairingStatus, m)
+          end
+        end
+        if m.updateDynamicInfo then
+          pcall(m.updateDynamicInfo, m)
+        end
+        refurbished = refurbished + 1
       end
-      if m.removeHandymanRepairTask then
-        pcall(m.removeHandymanRepairTask, m)
-      end
-      if (m.repairing or (room and room.manual_repair)) and m.removeRepairingStatus then
-        pcall(m.removeRepairingStatus, m)
-      end
-      if m.updateDynamicInfo then
-        pcall(m.updateDynamicInfo, m)
-      end
-      refurbished = refurbished + 1
     end
 
     st.contracts_completed = st.contracts_completed + 1
