@@ -8,8 +8,10 @@ local UIVisualJuice = ModLoader.requireModFile("visual_juice", "ui_visual_juice.
 local MOD_ID = "visual_juice"
 local hooks_installed = false
 
--- Weak-keyed guard so CURED! never duplicates for the same patient instance
+-- Weak-keyed guards (zero fields ever stored on Patient!)
 local cured_popped = setmetatable({}, { __mode = "k" })
+local in_treat_disease = setmetatable({}, { __mode = "k" })
+local pending_cure_payout = setmetatable({}, { __mode = "k" })
 
 local function isGameplayUI(ui)
   if ui == nil or not TheApp or TheApp.world == nil then return false end
@@ -44,15 +46,37 @@ local function installHooks()
     return orig(self, canvas, x, y, ...)
   end, MOD_ID)
 
-  -- 2. Cash payouts (Hospital:receiveMoneyForTreatment)
+  -- 2. Cash payouts (Hospital:receiveMoneyForTreatment) + combined "+$450 CURED!" inside Patient:treatDisease
   -- Measures actual casebook.money_earned delta so Rush bonuses (Insurance Boom,
   -- Flu Surge, VIP Insurance Deals) are reflected accurately regardless of wrap order!
+  if Patient.treatDisease then
+    ModLoader.wrapMethod(Patient, "treatDisease", function(orig, self, ...)
+      in_treat_disease[self] = true
+      pending_cure_payout[self] = nil
+      local ok, r1, r2 = pcall(orig, self, ...)
+      in_treat_disease[self] = nil
+      local leftover = pending_cure_payout[self]
+      pending_cure_payout[self] = nil
+      -- If patient paid but did NOT get cured (e.g. failed treatment), show honest payout without "CURED!"
+      if leftover and leftover > 0 then
+        Popups.spawn({
+          text = "+$" .. Popups.formatNumber(leftover),
+          color = "mint",
+          entity = self,
+          category = "cash",
+        })
+      end
+      if not ok then error(r1, 0) end
+      return r1, r2
+    end, MOD_ID)
+  end
+
   ModLoader.wrapMethod(Hospital, "receiveMoneyForTreatment", function(orig, self, patient, ...)
     local casebook = nil
     local earned_before = nil
     local pre_amount = 0
     local is_cure = false
-    if self:isPlayerHospital() and patient and not self.world.free_build_mode then
+    if self:isPlayerHospital() and patient and not (self.world and self.world.free_build_mode) then
       local disease_id = patient:getTreatmentDiseaseId()
       casebook = disease_id and self.disease_casebook and self.disease_casebook[disease_id]
       if casebook then
@@ -65,6 +89,9 @@ local function installHooks()
       end
     end
     local r1, r2 = orig(self, patient, ...)
+    if self.world and self.world.free_build_mode then
+      return r1, r2
+    end
     local final_amount = 0
     if casebook and earned_before ~= nil then
       final_amount = (casebook.money_earned or earned_before) - earned_before
@@ -73,25 +100,35 @@ local function installHooks()
       final_amount = pre_amount
     end
     if final_amount and final_amount > 0 then
-      Popups.spawn({
-        text = "+$" .. Popups.formatNumber(final_amount),
-        color = is_cure and "green" or "mint",
-        entity = patient,
-        category = "cash",
-      })
+      if is_cure and in_treat_disease[patient] then
+        -- Hold briefly for Patient:cure() inside treatDisease() to combine into "+$450 CURED!"
+        pending_cure_payout[patient] = final_amount
+      else
+        Popups.spawn({
+          text = "+$" .. Popups.formatNumber(final_amount),
+          color = is_cure and "green" or "mint",
+          entity = patient,
+          category = "cash",
+        })
+      end
     end
     return r1, r2
   end, MOD_ID)
 
-  -- 3. Successful patient cure (Patient:cure) - guarded once per patient instance
+  -- 3. Successful patient cure (Patient:cure) - combines payout into "+$450 CURED!" when inside treatDisease
   ModLoader.wrapMethod(Patient, "cure", function(orig, self, ...)
     local was_cured = self.cured == true
     local r1, r2 = orig(self, ...)
     if not was_cured and self.cured and not cured_popped[self]
         and self.hospital and self.hospital:isPlayerHospital() then
       cured_popped[self] = true
+      local paid = pending_cure_payout[self]
+      pending_cure_payout[self] = nil
+      local label = (paid and paid > 0)
+        and ("+$" .. Popups.formatNumber(paid) .. " CURED!")
+        or "CURED!"
       Popups.spawn({
-        text = "CURED!",
+        text = label,
         color = "green",
         entity = self,
         category = "cash",

@@ -1,7 +1,8 @@
--- Living Staff: Career Stats, Service Medals, Hall of Fame & Persistence
+-- Living Staff: Class-Accurate Career Stats, Service Medals, Hall of Fame & Persistence
 -- 100% strict.lua & persistance.lua compliant:
 --   - Zero fields or closures ever attached to Staff, StaffProfile, World, Hospital, or GameUI.
 --   - All career records stored in module-local tables & persisted via ModLoader.saveData.
+--   - Automatic legacy trait migration strips invalid cross-class traits on old saves.
 
 local Traits = ModLoader.requireModFile("living_staff", "traits.lua")
 
@@ -70,7 +71,7 @@ local CURE_MILESTONES = {
 --------------------------------------------------------------------------------
 
 local store = {
-  version = 2,
+  version = 3,
   seq = 0,
   levels = {},    -- [level_key] = { seq, last_day_stamp, records = ..., trait_cache = ... }
   snapshots = {}, -- [level_key .. "@" .. date_stamp] = { seq, last_day_stamp, records = ..., trait_cache = ... }
@@ -142,12 +143,25 @@ function M.computeScore(rec)
   local cured = tonumber(rec.patients_cured) or 0
   local surg = tonumber(rec.surgeries) or 0
   local diag = tonumber(rec.diagnoses) or 0
+  local res_pts = tonumber(rec.research_pts) or 0
+  local taught = tonumber(rec.trainees_taught) or 0
   local rep = tonumber(rec.machines_repaired) or 0
   local clean = tonumber(rec.litter_cleaned) or 0
   local water = tonumber(rec.plants_watered) or 0
   local desk = tonumber(rec.patients_checked_in) or 0
+  local vips = tonumber(rec.vips_greeted) or 0
   local days = tonumber(rec.days_served) or 0
-  return cured * 2 + surg * 3 + diag * 1 + rep * 3 + clean * 1 + water * 1 + desk * 1 + math.floor(days / 30) * 2
+  return cured * 2
+    + surg * 3
+    + diag * 1
+    + math.floor(res_pts / 1000)
+    + taught * 2
+    + rep * 3
+    + clean * 1
+    + water * 1
+    + desk * 1
+    + vips * 5
+    + math.floor(days / 30) * 2
 end
 
 function M.getMedalForScore(score)
@@ -179,29 +193,50 @@ function M.formatYearsServed(days_served)
   end
 end
 
+function M.formatResearchPts(pts)
+  pts = math.max(0, math.floor(tonumber(pts) or 0))
+  if pts >= 10000 then
+    return string.format("%dk", math.floor(pts / 1000))
+  elseif pts >= 1000 then
+    return string.format("%.1fk", pts / 1000)
+  end
+  return tostring(pts)
+end
+
+--! Class-accurate compact stats string for Hall of Fame list column (<= 16 chars)
 function M.formatCompactStats(rec)
   if type(rec) ~= "table" then
     return "0d"
   end
   local cls = Traits.normalizeClass(rec.class_name)
-  local years_str = M.formatYearsServed(rec.days_served)
   if cls == "Doctor" then
-    if (rec.surgeries or 0) > 0 then
-      return string.format("%d cured, %d surg", rec.patients_cured or 0, rec.surgeries or 0)
-    elseif (rec.patients_cured or 0) > 0 then
-      return string.format("%d cured, %s", rec.patients_cured or 0, years_str)
+    local cured = rec.patients_cured or 0
+    local diag = rec.diagnoses or 0
+    local surg = rec.surgeries or 0
+    if surg > 0 then
+      local c_lbl = (cured >= 100 or surg >= 100) and "cur" or "cured"
+      return string.format("%d %s, %d surg", cured, c_lbl, surg)
+    elseif (rec.research_pts or 0) >= 1000 and cured == 0 then
+      return string.format("%s res, %d diag", M.formatResearchPts(rec.research_pts), diag)
     else
-      return string.format("%d diag, %s", rec.diagnoses or 0, years_str)
+      local c_lbl = (cured >= 100 or diag >= 100) and "cur" or "cured"
+      return string.format("%d %s, %d diag", cured, c_lbl, diag)
     end
   elseif cls == "Nurse" then
-    return string.format("%d cured, %s", rec.patients_cured or 0, years_str)
+    local cured = rec.patients_cured or 0
+    local diag = rec.diagnoses or 0
+    local c_lbl = (cured >= 100 or diag >= 100) and "cur" or "cured"
+    return string.format("%d %s, %d diag", cured, c_lbl, diag)
   elseif cls == "Handyman" then
     local chores = (rec.litter_cleaned or 0) + (rec.plants_watered or 0)
     return string.format("%d rep, %d clean", rec.machines_repaired or 0, chores)
   elseif cls == "Receptionist" then
-    return string.format("%d desk, %s", rec.patients_checked_in or 0, years_str)
+    if (rec.vips_greeted or 0) > 0 then
+      return string.format("%d desk, %d VIP", rec.patients_checked_in or 0, rec.vips_greeted or 0)
+    end
+    return string.format("%d check-ins", rec.patients_checked_in or 0)
   end
-  return years_str
+  return M.formatYearsServed(rec.days_served)
 end
 
 local function makeDefaultRecord(key, name, class_name, trait_ids)
@@ -219,10 +254,13 @@ local function makeDefaultRecord(key, name, class_name, trait_ids)
     patients_cured = 0,
     surgeries = 0,
     diagnoses = 0,
+    research_pts = 0,
+    trainees_taught = 0,
     machines_repaired = 0,
     litter_cleaned = 0,
     plants_watered = 0,
     patients_checked_in = 0,
+    vips_greeted = 0,
     days_served = 0,
     medal_tier = 1,
     fired = false,
@@ -234,15 +272,19 @@ local function sanitizeRecord(key, raw)
     return nil
   end
   local cls = Traits.normalizeClass(raw.class_name)
+  -- Strictly sanitize & migrate legacy traits; re-roll deterministically if all legacy traits were invalid for cls
   local clean_traits = Traits.sanitizeTraitIds(raw.traits, cls) or Traits.rollTraitsDeterministic(cls, key)
   local rec = makeDefaultRecord(key, raw.name, cls, clean_traits)
   rec.patients_cured = math.max(0, math.floor(tonumber(raw.patients_cured) or 0))
   rec.surgeries = math.max(0, math.floor(tonumber(raw.surgeries) or 0))
   rec.diagnoses = math.max(0, math.floor(tonumber(raw.diagnoses) or 0))
+  rec.research_pts = math.max(0, math.floor(tonumber(raw.research_pts) or 0))
+  rec.trainees_taught = math.max(0, math.floor(tonumber(raw.trainees_taught) or 0))
   rec.machines_repaired = math.max(0, math.floor(tonumber(raw.machines_repaired) or 0))
   rec.litter_cleaned = math.max(0, math.floor(tonumber(raw.litter_cleaned) or 0))
   rec.plants_watered = math.max(0, math.floor(tonumber(raw.plants_watered) or 0))
   rec.patients_checked_in = math.max(0, math.floor(tonumber(raw.patients_checked_in) or 0))
+  rec.vips_greeted = math.max(0, math.floor(tonumber(raw.vips_greeted) or 0))
   rec.days_served = math.max(0, math.floor(tonumber(raw.days_served) or 0))
   rec.fired = raw.fired == true
   local score = M.computeScore(rec)
@@ -264,10 +306,13 @@ local function cloneRecordForSave(rec)
     patients_cured = rec.patients_cured,
     surgeries = rec.surgeries,
     diagnoses = rec.diagnoses,
+    research_pts = rec.research_pts,
+    trainees_taught = rec.trainees_taught,
     machines_repaired = rec.machines_repaired,
     litter_cleaned = rec.litter_cleaned,
     plants_watered = rec.plants_watered,
     patients_checked_in = rec.patients_checked_in,
+    vips_greeted = rec.vips_greeted,
     days_served = rec.days_served,
     medal_tier = rec.medal_tier,
     fired = rec.fired == true,
@@ -299,7 +344,7 @@ function M.loadStoreFromDisk()
   store_loaded = true
   local loaded = ModLoader and ModLoader.loadData and ModLoader.loadData(MOD_ID, SAVE_FILE)
   if type(loaded) == "table" then
-    store.version = tonumber(loaded.version) or 2
+    store.version = tonumber(loaded.version) or 3
     store.seq = math.max(0, math.floor(tonumber(loaded.seq) or 0))
     if type(loaded.levels) == "table" then
       store.levels = loaded.levels
@@ -344,12 +389,10 @@ function M.saveToDisk(world)
 
   M.loadStoreFromDisk()
 
-  -- Snapshot current active staff & available_staff traits before writing
   if world then
     M.syncWorldStaff(world, false)
   end
 
-  -- Build capped records map (prioritize highest score / active staff)
   local rec_list = {}
   for k, rec in pairs(current_records) do
     rec_list[#rec_list + 1] = { key = k, rec = rec, score = M.computeScore(rec) }
@@ -371,7 +414,6 @@ function M.saveToDisk(world)
     saved_records[entry.key] = cloneRecordForSave(entry.rec)
   end
 
-  -- Build capped trait cache (so even unhired candidates in available_staff persist identically)
   local saved_traits = {}
   local tcount = 0
   for k, ids in pairs(current_trait_cache) do
@@ -386,6 +428,7 @@ function M.saveToDisk(world)
     end
   end
 
+  store.version = 3
   store.seq = (store.seq or 0) + 1
   local snapshot = {
     seq = store.seq,
@@ -450,7 +493,6 @@ function M.getOrCreateRecord(staff_or_profile)
     current_records[key] = rec
     dirty = true
   else
-    -- Keep name & traits in sync
     rec.name = Traits.getFullName(profile)
     rec.class_name = Traits.normalizeClass(profile.humanoid_class)
     if #ids > 0 then
@@ -518,6 +560,26 @@ function M.recordDiagnosis(staff)
   checkMedalPromotion(rec, staff)
 end
 
+function M.recordResearchPoints(staff, pts)
+  if not staff or type(pts) ~= "number" or pts <= 0 then return end
+  local rec = M.getOrCreateRecord(staff)
+  if not rec then return end
+  rec.research_pts = (rec.research_pts or 0) + math.floor(pts + 0.5)
+  rec.fired = false
+  dirty = true
+  checkMedalPromotion(rec, staff)
+end
+
+function M.recordTraineeSession(consultant)
+  if not consultant then return end
+  local rec = M.getOrCreateRecord(consultant)
+  if not rec then return end
+  rec.trainees_taught = (rec.trainees_taught or 0) + 1
+  rec.fired = false
+  dirty = true
+  checkMedalPromotion(rec, consultant)
+end
+
 function M.recordRepair(staff)
   if not staff then return end
   local rec = M.getOrCreateRecord(staff)
@@ -558,6 +620,16 @@ function M.recordCheckIn(staff)
   checkMedalPromotion(rec, staff)
 end
 
+function M.recordVipGreeted(staff)
+  if not staff then return end
+  local rec = M.getOrCreateRecord(staff)
+  if not rec then return end
+  rec.vips_greeted = (rec.vips_greeted or 0) + 1
+  rec.fired = false
+  dirty = true
+  checkMedalPromotion(rec, staff)
+end
+
 function M.recordDayServed(staff)
   if not staff then return end
   local rec = M.getOrCreateRecord(staff)
@@ -568,7 +640,6 @@ function M.recordDayServed(staff)
   checkMedalPromotion(rec, staff)
 end
 
---! Increments days_served once per distinct game day for all active staff in a hospital.
 function M.recordHospitalDayServed(hospital)
   if not hospital or type(hospital.staff) ~= "table" then
     return false
@@ -606,11 +677,11 @@ function M.syncWorldStaff(world, mark_existing_wages)
     for _, staff in ipairs(hosp.staff) do
       if staff and staff.profile then
         if mark_existing_wages then
-          Traits.markClumsyWageApplied(staff.profile)
+          Traits.markWageDiscountApplied(staff.profile)
         end
         local rec = M.getOrCreateRecord(staff)
         if rec then
-          rec.fired = staff.fired == true
+          rec.fired = (staff.fired == true) or (staff.dead == true)
         end
       end
     end
@@ -622,7 +693,7 @@ function M.syncWorldStaff(world, mark_existing_wages)
           if profile then
             M.ensureProfileTraitsCached(profile)
             if mark_existing_wages then
-              Traits.markClumsyWageApplied(profile)
+              Traits.markWageDiscountApplied(profile)
             end
           end
         end
@@ -660,7 +731,6 @@ function M.onWorldLoaded(world)
   last_day_stamp = 0
   dirty = false
 
-  -- Prefer exact level+date snapshot so loading earlier saves restores exact stats/tenure
   local date_stamp = getWorldDateStamp(world)
   local lvl_data = nil
   if current_level_key and date_stamp > 0 and type(store.snapshots) == "table" then
@@ -675,8 +745,13 @@ function M.onWorldLoaded(world)
     if type(lvl_data.trait_cache) == "table" then
       for k, ids in pairs(lvl_data.trait_cache) do
         if type(k) == "string" and type(ids) == "table" then
+          -- setTraitsForKey infers class from profile_key prefix and strips invalid legacy traits!
           Traits.setTraitsForKey(k, ids)
-          current_trait_cache[k] = ids
+          local cls_prefix = k:match("^([A-Za-z]+):")
+          local clean = cls_prefix and Traits.sanitizeTraitIds(ids, cls_prefix) or nil
+          if clean then
+            current_trait_cache[k] = clean
+          end
         end
       end
     end
@@ -695,7 +770,6 @@ function M.onWorldLoaded(world)
   end
 
   if current_level_key then
-    -- Mark existing loaded profiles so Clumsy never double-discounts a loaded save
     M.syncWorldStaff(world, true)
   end
 end
@@ -748,8 +822,10 @@ local function buildEntry(key, rec, staff, is_active)
   if staff and staff.profile then
     trait_defs = Traits.getTraits(staff.profile)
   elseif type(rec.traits) == "table" then
-    for i = 1, #rec.traits do
-      local def = Traits.TRAIT_BY_ID[rec.traits[i]]
+    local cls = Traits.normalizeClass(rec.class_name)
+    local clean_ids = Traits.sanitizeTraitIds(rec.traits, cls) or Traits.rollTraitsDeterministic(cls, key)
+    for i = 1, #clean_ids do
+      local def = Traits.TRAIT_BY_ID[clean_ids[i]]
       if def then
         trait_defs[#trait_defs + 1] = def
       end
@@ -796,10 +872,7 @@ local function buildEntry(key, rec, staff, is_active)
   }
 end
 
---! Builds sorted entries for UIStaffHallOfFame tabs:
---!   tab = "hall_of_fame" | "all" | "Doctor" | "Nurse" | "Handyman" | "Receptionist"
 function M.getRosterEntries(hospital, tab)
-  local active_by_key = {}
   local active_list = {}
   if hospital and type(hospital.staff) == "table" then
     for _, staff in ipairs(hospital.staff) do
@@ -807,7 +880,6 @@ function M.getRosterEntries(hospital, tab)
         local rec = M.getOrCreateRecord(staff)
         if rec then
           rec.fired = false
-          active_by_key[rec.key] = staff
           active_list[#active_list + 1] = { key = rec.key, rec = rec, staff = staff }
         end
       end
@@ -853,7 +925,6 @@ function M.getRosterEntries(hospital, tab)
   return entries
 end
 
---! Summary medal counts for active staff in the hospital
 function M.getSummaryCounts(hospital)
   local counts = {
     total = 0,

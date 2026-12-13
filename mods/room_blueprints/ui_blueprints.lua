@@ -76,7 +76,7 @@ function UIRoomBlueprints:UIRoomBlueprints(ui, controller, initial_tab, status_m
   self.active_tab = initial_tab or "blueprints"
   self.scroll_offset = 0
   self.selected_index = 1
-  self.status_text = status_msg or "Select a blueprint, try Starters, or Auto-Furnish corridors."
+  self.status_text = status_msg or "Pick a blueprint, Starter, or Furnish."
   self.hospital_rooms = {}
   self.starter_blueprints = {}
 
@@ -116,7 +116,7 @@ function UIRoomBlueprints:UIRoomBlueprints(ui, controller, initial_tab, status_m
       :setTooltip("Rooms currently built in your hospital")
 
   self.tab_starters_panel = self:addBevelPanel(188, 38, 86, 22, COL_TAB_OFF)
-      :setLabel("Starters (6)", self.font, "center")
+      :setLabel("Starters (8)", self.font, "center")
   self.tab_starters_btn = self.tab_starters_panel:makeButton(0, 0, 86, 22, nil, self.onClickTabStarters)
       :setTooltip("Built-in Pro Starter Templates ready to stamp on Minute 1")
 
@@ -397,7 +397,7 @@ function UIRoomBlueprints:updateInspector()
         "Your blueprint library is empty.",
         "",
         "Quick ways to get started:",
-        "1. Click 'Starters (6)' to stamp or load",
+        string.format("1. Click 'Starters (%d)' to stamp or load", #self.starter_blueprints),
         "   validated Pro Starter rooms!",
         "2. Click 'Import Code' for CTHBP1 codes,",
         "3. Or click 'Pick Copy' on any room.",
@@ -408,7 +408,8 @@ function UIRoomBlueprints:updateInspector()
       self.primary_left_panel:setLabel("Load Starters", self.font, "center")
       self.primary_left_panel:setColour(COL_GREEN)
       self.primary_left_btn:enable(true)
-      self.primary_left_btn:setTooltip("Add all 6 Pro Starter Templates to your saved library")
+      self.primary_left_btn:setTooltip(
+          string.format("Add all %d Pro Starter Templates to your saved library", #self.starter_blueprints))
 
       self.primary_right_panel:setLabel("Import Code", self.font, "center")
       self.primary_right_panel:setColour(COL_BLUE)
@@ -444,7 +445,7 @@ function UIRoomBlueprints:updateInspector()
       self.primary_right_btn:enable(true)
       self.primary_right_btn:setTooltip("Save this starter template into your editable Saved library")
 
-      self.sec_left_panel:setLabel("Load All (6)", self.font, "center")
+      self.sec_left_panel:setLabel(string.format("Load All (%d)", #self.starter_blueprints), self.font, "center")
       self.sec_left_panel:setColour(COL_BLUE)
       self.sec_left_btn:enable(true)
       self.sec_left_btn:setTooltip("Add all missing Pro Starter templates to your Saved library")
@@ -633,7 +634,7 @@ function UIRoomBlueprints:onClickToggleThermostat()
   local on = self.controller.toggleAutoThermostat()
   self.ui:playSound("selectx.wav")
   self:refreshThermostatButton()
-  self:setStatus(on and "Auto-Thermostat ON (comfort band 0.24-0.34)."
+  self:setStatus(on and "Auto-Thermostat ON (0.24-0.34)."
       or "Auto-Thermostat OFF.")
 end
 
@@ -734,9 +735,9 @@ function UIRoomBlueprints:onClickSecondaryLeft()
     local added = self.controller.loadAllStarters(self.hospital, self.world)
     self.ui:playSound("YesX.wav")
     if added > 0 then
-      self:setStatus(string.format("Added %d Pro Starter templates to Saved!", added))
+      self:setStatus(string.format("Added %d Pro Starters to Saved!", added))
     else
-      self:setStatus("All 6 Pro Starters are already in Saved.")
+      self:setStatus(string.format("All %d Starters already saved.", #self.starter_blueprints))
     end
     self:refreshData()
   else

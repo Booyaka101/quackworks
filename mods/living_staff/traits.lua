@@ -1,116 +1,289 @@
--- Living Staff: Personality Traits Registry, Deterministic Assignment & Helpers
--- 100% strict.lua & persistance.lua compliant:
---   - Zero custom fields or closures ever stored on Staff, StaffProfile, World, Hospital, or GameUI.
---   - All runtime caches live in weak-keyed module-local tables cleared on world_exited.
---   - All visible strings use Font01V-safe ASCII only (no |, /, [, ], <, >).
+-- Living Staff: Class-Authentic Personality Traits, Bullfrog Bios & Helpers
+-- 100% faithful to Theme Hospital / CorsixTH v0.70.3 simulation:
+--   - Receptionists NEVER roll fatigue, walking speed, or machine traits.
+--   - Handymen NEVER roll medical machine-operation traits.
+--   - Nurses NEVER roll Doctor-only machine, surgery, research, or training traits.
+--   - Doctors operate medical machines, diagnose, perform surgery, research, and train.
+-- 100% strict.lua & persistance.lua compliant (zero fields/closures on game objects).
+-- Strictly Font01V-safe ASCII (no |, /, [, ], <, >).
 
 local M = {}
 
 M.MOD_ID = "living_staff"
 
 --------------------------------------------------------------------------------
--- 9 Real Gameplay Traits
+-- Class-Authentic Trait Roster (18 Traits, Zero Cross-Class Nonsense)
 --------------------------------------------------------------------------------
 
 M.TRAITS = {
+  -- === RECEPTIONIST-ONLY ===
+  {
+    id = "fast_typist",
+    name = "Fast Typist",
+    short_tag = "Typist",
+    classes = { Receptionist = true },
+    short_effect = "+35% faster patient check-in",
+    compact_effect = "+35% check-in",
+    card_lines = { "+35% faster patient check-in", "Clears reception queues fast" },
+    detail = "Processes incoming patients 35% faster at Reception Desk.",
+    accent = { red = 62, green = 136, blue = 192 },
+    drawback = false,
+  },
+  {
+    id = "warm_welcome",
+    name = "Warm Welcome",
+    short_tag = "Welcome",
+    classes = { Receptionist = true },
+    short_effect = "+15% patient happiness & calm wait",
+    compact_effect = "+15% happy, calm",
+    card_lines = { "+15% happiness on check-in", "Calms waiting impatience" },
+    detail = "Incoming patients gain +15% happiness and calmer impatience.",
+    accent = { red = 54, green = 148, blue = 142 },
+    drawback = false,
+  },
+  {
+    id = "silver_tongue",
+    name = "Silver Tongue",
+    short_tag = "Charm",
+    classes = { Receptionist = true },
+    short_effect = "+15% GP price tolerance & VIP charm",
+    compact_effect = "+15% GP pay, VIP+",
+    card_lines = { "+15% GP price tolerance", "Smoother VIP desk greeting" },
+    detail = "Patients accept higher GP prices and VIPs rate higher.",
+    accent = { red = 142, green = 104, blue = 186 },
+    drawback = false,
+  },
+  {
+    id = "desk_gossip",
+    name = "Desk Gossip",
+    short_tag = "Gossip",
+    classes = { Receptionist = true },
+    short_effect = "-15% wage, -20% check-in speed",
+    compact_effect = "-15% wage, -20% desk",
+    card_lines = { "-20% slower desk check-in", "15% cheaper starting wage!" },
+    detail = "Chats with patients (-20% check-in speed), 15% cheaper wage.",
+    accent = { red = 176, green = 82, blue = 68 },
+    drawback = true,
+    wage_discount = true,
+    quirk_hint = "Chats at the desk (-20% speed)",
+  },
+
+  -- === HANDYMAN-ONLY ===
+  {
+    id = "master_mechanic",
+    name = "Master Mechanic",
+    short_tag = "Mechanic",
+    classes = { Handyman = true },
+    short_effect = "+30% repair speed & +15% durability",
+    compact_effect = "+30% rep, +str",
+    card_lines = { "+30% faster machine repairs", "Restores +15% bonus strength" },
+    detail = "Repairs machines 30% faster and restores +15% durability.",
+    accent = { red = 58, green = 134, blue = 184 },
+    drawback = false,
+  },
+  {
+    id = "green_thumb",
+    name = "Green Thumb",
+    short_tag = "Botanist",
+    classes = { Handyman = true },
+    short_effect = "+35% plant watering & hydration",
+    compact_effect = "+35% plants",
+    card_lines = { "+35% faster plant watering", "Plants stay hydrated longer" },
+    detail = "Waters plants 35% faster and keeps them healthy longer.",
+    accent = { red = 54, green = 152, blue = 92 },
+    drawback = false,
+  },
+  {
+    id = "spotless_sweeper",
+    name = "Spotless Sweeper",
+    short_tag = "Sweeper",
+    classes = { Handyman = true },
+    short_effect = "+35% litter & vomit sweep speed",
+    compact_effect = "+35% sweeping",
+    card_lines = { "+35% faster floor sweeping", "Clears litter & vomit fast" },
+    detail = "Sweeps corridor litter and vomit 35% faster.",
+    accent = { red = 62, green = 148, blue = 128 },
+    drawback = false,
+  },
+  {
+    id = "tea_breaker",
+    name = "Tea Breaker",
+    short_tag = "TeaBreak",
+    classes = { Handyman = true },
+    short_effect = "-15% wage, tires 20% faster",
+    compact_effect = "-15% wage, +tire",
+    card_lines = { "+20% faster fatigue buildup", "15% cheaper starting wage!" },
+    detail = "Loves the staff room (+20% fatigue), 15% cheaper wage.",
+    accent = { red = 176, green = 82, blue = 68 },
+    drawback = true,
+    wage_discount = true,
+    quirk_hint = "Loves tea breaks (+20% fatigue)",
+  },
+
+  -- === NURSE-ONLY ===
+  {
+    id = "angel_of_mercy",
+    name = "Angel of Mercy",
+    short_tag = "Angel",
+    classes = { Nurse = true },
+    short_effect = "+15% cure rate & extra recovery",
+    compact_effect = "+15% cure, +heal",
+    card_lines = { "+15% cure in Ward & Clinics", "Extra patient health boost" },
+    detail = "+15% cure success in Ward, Pharmacy & Fracture + recovery.",
+    accent = { red = 52, green = 152, blue = 104 },
+    drawback = false,
+  },
+  {
+    id = "swift_dispenser",
+    name = "Swift Dispenser",
+    short_tag = "SwiftRx",
+    classes = { Nurse = true },
+    short_effect = "+25% speed in Ward, Pharmacy & Cast",
+    compact_effect = "+25% care speed",
+    card_lines = { "+25% faster patient care", "Ward, Pharmacy & Fracture" },
+    detail = "Works 25% faster in Pharmacy, Ward, and Fracture Clinic.",
+    accent = { red = 66, green = 132, blue = 192 },
+    drawback = false,
+  },
+  {
+    id = "fussy_care",
+    name = "Fussy Care",
+    short_tag = "Fussy",
+    classes = { Nurse = true },
+    short_effect = "-15% wage, -15% treatment speed",
+    compact_effect = "-15% wage, -15% care",
+    card_lines = { "-15% slower care procedures", "15% cheaper starting wage!" },
+    detail = "Double-checks every bandage (-15% speed), 15% cheaper wage.",
+    accent = { red = 176, green = 82, blue = 68 },
+    drawback = true,
+    wage_discount = true,
+    quirk_hint = "Double-checks bandages (-15% spd)",
+  },
+
+  -- === DOCTOR-ONLY ===
+  {
+    id = "sharp_diagnostician",
+    name = "Sharp Diagnostician",
+    short_tag = "Diag+",
+    classes = { Doctor = true },
+    short_effect = "+20% diagnosis certainty progress",
+    compact_effect = "+20% diag",
+    card_lines = { "+20% diagnosis certainty", "Faster GP & diagnosis rooms" },
+    detail = "Gains +20% diagnosis certainty in GP and diagnosis rooms.",
+    accent = { red = 66, green = 138, blue = 194 },
+    drawback = false,
+  },
   {
     id = "steady_hands",
     name = "Steady Hands",
     short_tag = "Steady",
-    classes = { Doctor = true, Nurse = true },
-    short_effect = "+15% cure success in treatment rooms",
-    compact_effect = "+15% cure",
-    detail = "+15% cure success bonus when treating patients.",
-    accent = { red = 48, green = 148, blue = 98 },
-    drawback = false,
-  },
-  {
-    id = "bedside_manner",
-    name = "Bedside Manner",
-    short_tag = "Bedside",
-    classes = { Doctor = true, Nurse = true, Receptionist = true },
-    short_effect = "+Patient happiness & slower impatience",
-    compact_effect = "+happy, calm",
-    detail = "Boosts patient happiness and slows waiting impatience.",
-    accent = { red = 62, green = 136, blue = 178 },
-    drawback = false,
-  },
-  {
-    id = "speed_walker",
-    name = "Speed Walker",
-    short_tag = "Speed",
-    classes = { Doctor = true, Nurse = true, Handyman = true, Receptionist = true },
-    short_effect = "+20% movement speed across hospital",
-    compact_effect = "+20% speed",
-    detail = "Moves faster between rooms, corridors, and tasks.",
-    accent = { red = 68, green = 122, blue = 196 },
-    drawback = false,
-  },
-  {
-    id = "mentor",
-    name = "Mentor",
-    short_tag = "Mentor",
     classes = { Doctor = true },
-    short_effect = "+35% teaching speed in Training Room",
-    compact_effect = "+35% teach",
-    detail = "Trains junior doctors 35% faster as a Consultant.",
-    accent = { red = 138, green = 98, blue = 186 },
-    drawback = false,
-  },
-  {
-    id = "caffeine_fiend",
-    name = "Caffeine Fiend",
-    short_tag = "Caffeine",
-    classes = { Doctor = true, Nurse = true, Handyman = true, Receptionist = true },
-    short_effect = "-25% fatigue accumulation",
-    compact_effect = "-25% fatigue",
-    detail = "Tires 25% slower while working shifts.",
-    accent = { red = 178, green = 122, blue = 44 },
-    drawback = false,
-  },
-  {
-    id = "penny_pincher",
-    name = "Penny Pincher",
-    short_tag = "Thrifty",
-    classes = { Doctor = true, Nurse = true, Handyman = true, Receptionist = true },
-    short_effect = "-35% pay-rise chance & smaller asks",
-    compact_effect = "-35% raises",
-    detail = "35% fewer raise demands and asks for 35% smaller raises.",
-    accent = { red = 58, green = 146, blue = 128 },
-    drawback = false,
-  },
-  {
-    id = "clean_freak",
-    name = "Clean Freak",
-    short_tag = "Clean",
-    classes = { Handyman = true },
-    short_effect = "+25% litter, plant & repair speed",
-    compact_effect = "+25% chores",
-    detail = "Sweeps litter, waters plants, and repairs 25% faster.",
-    accent = { red = 64, green = 152, blue = 112 },
+    short_effect = "+15% cure success & surgery skill",
+    compact_effect = "+15% cure",
+    card_lines = { "+15% cure success bonus", "Cure rooms & Op. Theatre" },
+    detail = "+15% cure success bonus in treatment rooms and surgery.",
+    accent = { red = 48, green = 148, blue = 98 },
     drawback = false,
   },
   {
     id = "careful_operator",
     name = "Careful Operator",
     short_tag = "Careful",
-    classes = { Doctor = true, Nurse = true },
-    short_effect = "-25% machine wear chance",
-    compact_effect = "-25% wear",
-    detail = "25% chance to avoid wear when using room machines.",
+    classes = { Doctor = true },
+    short_effect = "-30% medical machine wear chance",
+    compact_effect = "-30% wear",
+    card_lines = { "-30% machine wear chance", "Gentler on clinic machines" },
+    detail = "30% chance to avoid wear when operating medical machines.",
     accent = { red = 78, green = 132, blue = 168 },
     drawback = false,
   },
   {
-    id = "clumsy",
-    name = "Clumsy",
-    short_tag = "Clumsy",
-    classes = { Doctor = true, Nurse = true, Handyman = true },
-    short_effect = "+20% machine wear, -15% hire wage",
-    compact_effect = "+20% wear, -15% wage",
-    detail = "15% lower starting wage, but 20% extra machine wear.",
+    id = "born_academic",
+    name = "Born Academic",
+    short_tag = "Academic",
+    classes = { Doctor = true },
+    short_effect = "+25% learn, +35% teach in Training",
+    compact_effect = "+train & teach",
+    card_lines = { "+25% learning as trainee", "+35% teaching as Consultant" },
+    detail = "Learns 25% faster in Training Room, teaches 35% faster.",
+    accent = { red = 138, green = 98, blue = 186 },
+    drawback = false,
+  },
+  {
+    id = "eureka_mind",
+    name = "Eureka Mind",
+    short_tag = "Eureka",
+    classes = { Doctor = true },
+    short_effect = "+25% research points in Research",
+    compact_effect = "+25% research",
+    card_lines = { "+25% research output bonus", "Speeds up Research Dept" },
+    detail = "Generates +25% research points in the Research Department.",
+    accent = { red = 152, green = 104, blue = 178 },
+    drawback = false,
+  },
+  {
+    id = "heavy_handed",
+    name = "Heavy-Handed",
+    short_tag = "Heavy",
+    classes = { Doctor = true },
+    short_effect = "-15% wage, +20% machine wear",
+    compact_effect = "-15% pay, +20% wear",
+    card_lines = { "+20% medical machine wear", "15% cheaper starting wage!" },
+    detail = "15% cheaper starting wage, but +20% medical machine wear.",
     accent = { red = 176, green = 78, blue = 68 },
     drawback = true,
+    wage_discount = true,
+    quirk_hint = "Rough on clinic machines (+20%)",
+  },
+
+  -- === SHARED (STRICTLY CLASS-VALID ONLY) ===
+  {
+    id = "bedside_manner",
+    name = "Bedside Manner",
+    short_tag = "Bedside",
+    classes = { Doctor = true, Nurse = true },
+    short_effect = "+Patient happiness & slower wait",
+    compact_effect = "+happy, calm",
+    card_lines = { "+Patient happiness in room", "Slows waiting impatience" },
+    detail = "Boosts patient happiness and slows waiting impatience.",
+    accent = { red = 62, green = 136, blue = 178 },
+    drawback = false,
+  },
+  {
+    id = "brisk_stride",
+    name = "Brisk Stride",
+    short_tag = "Brisk",
+    classes = { Doctor = true, Nurse = true, Handyman = true },
+    short_effect = "+20% walking speed across hospital",
+    compact_effect = "+20% speed",
+    card_lines = { "+20% walking speed boost", "Faster between rooms & jobs" },
+    detail = "Moves faster between rooms, corridors, and hospital tasks.",
+    accent = { red = 68, green = 122, blue = 196 },
+    drawback = false,
+  },
+  {
+    id = "caffeine_fiend",
+    name = "Caffeine Fiend",
+    short_tag = "Caffeine",
+    classes = { Doctor = true, Nurse = true, Handyman = true },
+    short_effect = "-25% fatigue accumulation",
+    compact_effect = "-25% fatigue",
+    card_lines = { "-25% fatigue accumulation", "Works longer between breaks" },
+    detail = "Tires 25% slower while working shifts.",
+    accent = { red = 178, green = 122, blue = 44 },
+    drawback = false,
+  },
+  {
+    id = "thrifty",
+    name = "Thrifty",
+    short_tag = "Thrifty",
+    classes = { Doctor = true, Nurse = true, Handyman = true, Receptionist = true },
+    short_effect = "-35% pay-rise chance & smaller asks",
+    compact_effect = "-35% raises",
+    card_lines = { "-35% pay-rise demand chance", "Asks for 35% smaller raises" },
+    detail = "35% fewer raise demands and asks for 35% smaller raises.",
+    accent = { red = 58, green = 146, blue = 128 },
+    drawback = false,
   },
 }
 
@@ -121,8 +294,23 @@ end
 
 -- Mutually exclusive trait pairs (never rolled together on one staff member)
 local EXCLUSIVE_PAIRS = {
-  careful_operator = { clumsy = true },
-  clumsy = { careful_operator = true },
+  careful_operator = { heavy_handed = true },
+  heavy_handed = { careful_operator = true },
+  fast_typist = { desk_gossip = true },
+  desk_gossip = { fast_typist = true },
+  caffeine_fiend = { tea_breaker = true },
+  tea_breaker = { caffeine_fiend = true },
+  swift_dispenser = { fussy_care = true },
+  fussy_care = { swift_dispenser = true },
+}
+
+-- Legacy trait ID migration map (applied only if the mapped trait is valid for the staff class!)
+local LEGACY_MIGRATION = {
+  penny_pincher = "thrifty",
+  speed_walker = "brisk_stride",
+  mentor = "born_academic",
+  clean_freak = "spotless_sweeper",
+  clumsy = "heavy_handed",
 }
 
 -- Precomputed eligible trait pools per staff class
@@ -138,21 +326,76 @@ for _, cls in ipairs({ "Doctor", "Nurse", "Handyman", "Receptionist" }) do
 end
 
 --------------------------------------------------------------------------------
+-- Bullfrog-Style Class-Authentic Staff Bios (<= 39 chars, 100% Font01V-safe)
+--------------------------------------------------------------------------------
+
+local CLASS_BIOS = {
+  Doctor = {
+    "Reads X-rays upside down for sport.",
+    "Believes leeches are due a comeback.",
+    "Still owes the medical school library.",
+    "Trained on a very convincing mannequin.",
+    "Never misses an episode of Casualty.",
+    "Insists the stethoscope is just decor.",
+    "Hums during delicate brain surgery.",
+    "Alphabetises tongue depressors daily.",
+    "Passed anatomy with a lucky guess.",
+    "Keeps spare scalpel in the tea mug.",
+  },
+  Nurse = {
+    "Can fold hospital corners blindfolded.",
+    "Knows every ward gossip since 1994.",
+    "Opens stubborn pill caps with a glare.",
+    "Runs the pharmacy like a Swiss watch.",
+    "Has never lost a patient thermometer.",
+    "Brews tea strong enough to cure gout.",
+    "Hides emergency chocolate in bed four.",
+    "Spots a fake limp from three wards off.",
+    "Collects vintage plaster casts at home.",
+    "Treats consultants like overgrown kids.",
+  },
+  Handyman = {
+    "Fixes Inflators with one good thump.",
+    "Talks to the corridor ferns every noon.",
+    "Owns fourteen distinct grades of mop.",
+    "Swears duct tape holds the roof on.",
+    "Knows every squeaky tile by first name.",
+    "Has a personal rivalry with bin day.",
+    "Refuses to read any machine manual.",
+    "Can smell a smoking scanner from afar.",
+    "Keeps spare wrenches in both boots.",
+    "Considers puke an artistic challenge.",
+  },
+  Receptionist = {
+    "Types 95 words a minute with one hand.",
+    "Never blinks at a Bloaty Head arrival.",
+    "Sends queue jumpers back with a smile.",
+    "Collects novelty pens from drug reps.",
+    "Knows every VIP by their shoe polish.",
+    "Can spot an unpaid GP bill from orbit.",
+    "Sorts clipboards by mood and weight.",
+    "Turns grumpy arrivals into calm fans.",
+    "Has memorized every clinic floor plan.",
+    "Keeps mints hidden by the desk bell.",
+  },
+}
+
+--------------------------------------------------------------------------------
 -- Module-Local Runtime Caches (never persisted into CorsixTH saves)
 --------------------------------------------------------------------------------
 
--- Weak-keyed caches keyed by StaffProfile tables
 local profile_key_cache = setmetatable({}, { __mode = "k" })
 local profile_traits_cache = setmetatable({}, { __mode = "k" })
-local clumsy_wage_applied = setmetatable({}, { __mode = "k" })
+local profile_bio_cache = setmetatable({}, { __mode = "k" })
+local wage_discount_applied = setmetatable({}, { __mode = "k" })
 
--- Persisted / loaded trait overrides keyed by deterministic profile_key string
 local saved_traits_by_key = {}
 
 function M.clearRuntimeCaches()
   profile_key_cache = setmetatable({}, { __mode = "k" })
   profile_traits_cache = setmetatable({}, { __mode = "k" })
-  clumsy_wage_applied = setmetatable({}, { __mode = "k" })
+  profile_bio_cache = setmetatable({}, { __mode = "k" })
+  wage_discount_applied = setmetatable({}, { __mode = "k" })
 end
 
 function M.clearSavedTraits()
@@ -233,8 +476,6 @@ function M.getFullName(staff_or_profile)
   return name
 end
 
---! Deterministic identity key for a StaffProfile that matches on Hire Staff,
---! after hiring as a Staff entity, and across save/load cycles.
 function M.getProfileKey(staff_or_profile)
   local profile = M.getProfile(staff_or_profile)
   if not profile then
@@ -242,7 +483,6 @@ function M.getProfileKey(staff_or_profile)
   end
 
   local name_str = M.unwrapStr(profile.name, "")
-  -- Only cache once the profile has been organically named (randomiseOrganical finished)
   local is_initialized = (name_str ~= "" and name_str ~= "Initialised")
   if is_initialized then
     local cached = profile_key_cache[profile]
@@ -267,28 +507,23 @@ function M.getProfileKey(staff_or_profile)
 end
 
 --------------------------------------------------------------------------------
--- Deterministic Hashing & Trait Generation (Pure Lua 5.5)
+-- Deterministic Hashing, Trait Generation & Bio Lookup
 --------------------------------------------------------------------------------
 
--- Pure modular FNV-1a-inspired 32-bit hash (deterministic across all platforms/runs)
 local function hashString32(str)
   local h = 2166136261
   local mod32 = 4294967296
   for i = 1, #str do
     local b = string.byte(str, i)
-    -- Mix byte with prime multiplier in 32-bit unsigned range
     h = ((h + b * 16777619) * 16777619 + i * 31) % mod32
   end
   return h
 end
 
 local function nextRng(state)
-  -- Classic 32-bit LCG (Numerical Recipes constants, exact in IEEE 754 double & Lua 5.5 int)
-  state = (state * 1664525 + 1013904223) % 4294967296
-  return state
+  return (state * 1664525 + 1013904223) % 4294967296
 end
 
---! Deterministically rolls 1 or 2 valid traits for a given class and profile key.
 function M.rollTraitsDeterministic(cls, profile_key)
   cls = M.normalizeClass(cls)
   local pool = CLASS_POOLS[cls] or CLASS_POOLS.Doctor
@@ -296,21 +531,19 @@ function M.rollTraitsDeterministic(cls, profile_key)
     return {}
   end
 
-  local seed = hashString32(tostring(profile_key or cls))
+  local seed = hashString32("v5:" .. tostring(profile_key or cls))
   seed = nextRng(seed)
 
-  -- Pick first trait
   local idx1 = (math.floor(seed / 256) % #pool) + 1
   local t1 = pool[idx1]
 
-  -- Decide whether to grant a 2nd trait (~60% get 2 traits, ~40% get 1 trait)
+  -- ~60% get 2 traits, ~40% get 1 trait
   seed = nextRng(seed)
-  local roll_second = (math.floor(seed / 256) % 100)
+  local roll_second = math.floor(seed / 256) % 100
   if roll_second >= 60 then
     return { t1 }
   end
 
-  -- Build filtered pool for 2nd trait (no duplicates, no mutually exclusive pairs)
   local excl = EXCLUSIVE_PAIRS[t1]
   local pool2 = {}
   for _, tid in ipairs(pool) do
@@ -328,7 +561,35 @@ function M.rollTraitsDeterministic(cls, profile_key)
   return { t1, t2 }
 end
 
---! Validates and sanitizes an array of trait IDs for a given class.
+--! Returns a deterministic, class-authentic 1-line Bullfrog-style bio.
+function M.getBio(staff_or_profile)
+  local profile = M.getProfile(staff_or_profile)
+  if not profile then
+    return "Ready for hospital duty."
+  end
+  local name_str = M.unwrapStr(profile.name, "")
+  local is_initialized = (name_str ~= "" and name_str ~= "Initialised")
+  if is_initialized then
+    local cached = profile_bio_cache[profile]
+    if cached then
+      return cached
+    end
+  end
+
+  local cls = M.normalizeClass(profile.humanoid_class)
+  local bios = CLASS_BIOS[cls] or CLASS_BIOS.Doctor
+  local key = M.getProfileKey(profile) or cls
+  local h = hashString32("bio:" .. key)
+  local idx = (math.floor(h / 256) % #bios) + 1
+  local bio = bios[idx]
+  if is_initialized then
+    profile_bio_cache[profile] = bio
+  end
+  return bio
+end
+
+--! Validates, migrates legacy IDs, and strictly enforces class eligibility.
+--! Strips any trait invalid for `cls` (e.g. caffeine_fiend on Receptionist).
 function M.sanitizeTraitIds(trait_ids, cls)
   if type(trait_ids) ~= "table" then
     return nil
@@ -337,24 +598,36 @@ function M.sanitizeTraitIds(trait_ids, cls)
   local out = {}
   local seen = {}
   for i = 1, #trait_ids do
-    local tid = trait_ids[i]
-    local def = type(tid) == "string" and M.TRAIT_BY_ID[tid]
-    if def and def.classes[cls] and not seen[tid] then
-      local conflict = false
-      local excl = EXCLUSIVE_PAIRS[tid]
-      if excl then
-        for prev in pairs(seen) do
-          if excl[prev] then
-            conflict = true
-            break
+    local raw_tid = trait_ids[i]
+    if type(raw_tid) == "string" then
+      local tid = raw_tid
+      -- Contextual legacy migrations for pre-Round-5 saves
+      if raw_tid == "steady_hands" and cls == "Nurse" then
+        tid = "angel_of_mercy"
+      elseif raw_tid == "bedside_manner" and cls == "Receptionist" then
+        tid = "warm_welcome"
+      elseif LEGACY_MIGRATION[raw_tid] then
+        tid = LEGACY_MIGRATION[raw_tid]
+      end
+
+      local def = M.TRAIT_BY_ID[tid]
+      if def and def.classes[cls] and not seen[tid] then
+        local conflict = false
+        local excl = EXCLUSIVE_PAIRS[tid]
+        if excl then
+          for prev in pairs(seen) do
+            if excl[prev] then
+              conflict = true
+              break
+            end
           end
         end
-      end
-      if not conflict then
-        seen[tid] = true
-        out[#out + 1] = tid
-        if #out >= 2 then
-          break
+        if not conflict then
+          seen[tid] = true
+          out[#out + 1] = tid
+          if #out >= 2 then
+            break
+          end
         end
       end
     end
@@ -365,13 +638,27 @@ function M.sanitizeTraitIds(trait_ids, cls)
   return out
 end
 
---! Registers persisted trait IDs for a profile_key (restored from ModData or tests).
+--! Infers class from profile_key prefix (e.g. "Receptionist:F.BINNTON:...") when cls omitted.
+local function inferClassFromKey(profile_key)
+  if type(profile_key) ~= "string" then
+    return nil
+  end
+  local prefix = profile_key:match("^([A-Za-z]+):")
+  if prefix == "Doctor" or prefix == "Nurse" or prefix == "Handyman" or prefix == "Receptionist" then
+    return prefix
+  end
+  return nil
+end
+
 function M.setTraitsForKey(profile_key, trait_ids, cls)
   if type(profile_key) ~= "string" or profile_key == "" then
     return
   end
-  local clean = cls and M.sanitizeTraitIds(trait_ids, cls) or nil
-  if not clean and type(trait_ids) == "table" then
+  local resolved_cls = cls or inferClassFromKey(profile_key)
+  local clean
+  if resolved_cls then
+    clean = M.sanitizeTraitIds(trait_ids, resolved_cls)
+  elseif type(trait_ids) == "table" then
     clean = {}
     local seen = {}
     for i = 1, #trait_ids do
@@ -386,12 +673,13 @@ function M.setTraitsForKey(profile_key, trait_ids, cls)
   end
   if clean then
     saved_traits_by_key[profile_key] = clean
-    -- Invalidate weak cache so next lookup picks up the updated list
+    profile_traits_cache = setmetatable({}, { __mode = "k" })
+  else
+    saved_traits_by_key[profile_key] = nil
     profile_traits_cache = setmetatable({}, { __mode = "k" })
   end
 end
 
---! Returns array of trait ID strings for a Staff or StaffProfile.
 function M.getTraitIds(staff_or_profile)
   local profile = M.getProfile(staff_or_profile)
   if not profile then
@@ -410,6 +698,13 @@ function M.getTraitIds(staff_or_profile)
   local key = M.getProfileKey(profile)
   local cls = M.normalizeClass(profile.humanoid_class)
   local ids = key and saved_traits_by_key[key]
+  if ids then
+    -- Always enforce strict class validity on lookup too (defensive migration safety)
+    ids = M.sanitizeTraitIds(ids, cls)
+    if key then
+      saved_traits_by_key[key] = ids
+    end
+  end
   if not ids then
     ids = M.rollTraitsDeterministic(cls, key)
     if is_initialized and key then
@@ -423,7 +718,6 @@ function M.getTraitIds(staff_or_profile)
   return ids
 end
 
---! Returns array of trait definition tables for a Staff or StaffProfile.
 function M.getTraits(staff_or_profile)
   local ids = M.getTraitIds(staff_or_profile)
   local defs = {}
@@ -436,7 +730,10 @@ function M.getTraits(staff_or_profile)
   return defs
 end
 
---! Returns true if the given Staff or StaffProfile has the specified trait ID.
+-- Public cross-mod friendly aliases
+M.getTraitsForProfile = M.getTraits
+M.getBioForProfile = M.getBio
+
 function M.hasTrait(staff_or_profile, trait_id)
   if not staff_or_profile or not trait_id then
     return false
@@ -450,7 +747,21 @@ function M.hasTrait(staff_or_profile, trait_id)
   return false
 end
 
---! Returns a compact Font01V-safe string listing trait names (e.g. "Steady Hands, Mentor").
+--! Returns the drawback trait definition if the staff/profile has a -15% starting-wage drawback.
+function M.getWageDiscountTrait(staff_or_profile)
+  local defs = M.getTraits(staff_or_profile)
+  for i = 1, #defs do
+    if defs[i].wage_discount then
+      return defs[i]
+    end
+  end
+  return nil
+end
+
+function M.hasWageDiscountTrait(staff_or_profile)
+  return M.getWageDiscountTrait(staff_or_profile) ~= nil
+end
+
 function M.formatTraitNames(staff_or_profile)
   local defs = M.getTraits(staff_or_profile)
   if #defs == 0 then
@@ -463,7 +774,6 @@ function M.formatTraitNames(staff_or_profile)
   return table.concat(parts, ", ")
 end
 
---! Returns a very compact Font01V-safe tag string for tight list columns.
 function M.formatShortTraitTags(staff_or_profile)
   local defs = M.getTraits(staff_or_profile)
   if #defs == 0 then
@@ -476,7 +786,6 @@ function M.formatShortTraitTags(staff_or_profile)
   return table.concat(parts, ", ")
 end
 
---! Returns a concise Font01V-safe trait summary guaranteed to fit on one detail line.
 function M.formatCompactEffects(trait_defs)
   if type(trait_defs) ~= "table" or #trait_defs == 0 then
     return "No traits assigned"
@@ -491,7 +800,6 @@ function M.formatCompactEffects(trait_defs)
   return table.concat(parts, " - ")
 end
 
---! Returns all currently serving staff members in a Room (handles both single & multi-staff rooms).
 function M.getRoomStaffList(room)
   local list = {}
   if not room then
@@ -511,7 +819,6 @@ function M.getRoomStaffList(room)
   return list
 end
 
---! Returns true if any serving staff member in the room has the specified trait.
 function M.roomHasTrait(room, trait_id)
   local staff_list = M.getRoomStaffList(room)
   for i = 1, #staff_list do
@@ -522,20 +829,20 @@ function M.roomHasTrait(room, trait_id)
   return false
 end
 
---! Applies the Clumsy -15% starting hire wage discount cleanly (once per profile).
-function M.applyClumsyWageDiscount(profile)
+--! Applies the -15% starting hire wage discount for drawback traits (idempotent per profile).
+function M.applyDrawbackWageDiscount(profile)
   if type(profile) ~= "table" then
     return false
   end
-  if clumsy_wage_applied[profile] then
+  if wage_discount_applied[profile] then
     return false
   end
   local name_str = M.unwrapStr(profile.name, "")
   if name_str == "" or name_str == "Initialised" then
     return false
   end
-  if M.hasTrait(profile, "clumsy") then
-    clumsy_wage_applied[profile] = true
+  if M.hasWageDiscountTrait(profile) then
+    wage_discount_applied[profile] = true
     if type(profile.wage) == "number" and profile.wage > 0 then
       profile.wage = math.max(1, math.floor(profile.wage * 0.85))
       return true
@@ -544,10 +851,14 @@ function M.applyClumsyWageDiscount(profile)
   return false
 end
 
-function M.markClumsyWageApplied(profile)
+M.applyClumsyWageDiscount = M.applyDrawbackWageDiscount
+
+function M.markWageDiscountApplied(profile)
   if type(profile) == "table" then
-    clumsy_wage_applied[profile] = true
+    wage_discount_applied[profile] = true
   end
 end
+
+M.markClumsyWageApplied = M.markWageDiscountApplied
 
 return M

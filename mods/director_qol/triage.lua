@@ -148,7 +148,8 @@ function M.runQueueRebalancing(hospital, now_tick)
             local best_dst = nil
             local best_score = 2^30
             for _, dst in ipairs(rooms) do
-              if dst ~= src and isRoomOpenAndStaffed(dst) then
+              if dst ~= src and dst.room_info and src.room_info and dst.room_info.id == src.room_info.id
+                  and isRoomOpenAndStaffed(dst) then
                 local dq = dst.door.queue
                 local dst_load = dq:reportedSize() + dq:expectedSize()
                 if (src_rep - dst_load) >= 2 then

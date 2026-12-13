@@ -81,6 +81,14 @@ local function makeDefaultState()
     starter_perk_granted = false,
     last_mutator_id = nil,
     stipend_paid_quarter_key = nil, -- guards Power Surge $1,500 stipend to once per quarter
+    -- Per-quarter live impact telemetry (reset cleanly on every quarter mutator roll)
+    quarter_bonus_cash = 0,
+    quarter_patients = 0,
+    quarter_sodas = 0,
+    quarter_repairs = 0,
+    quarter_deaths = 0,
+    quarter_research_pts = 0,
+    quarter_vips_pleased = 0,
   }
 end
 
@@ -122,6 +130,13 @@ local function sanitizeState(raw)
   if type(raw.stipend_paid_quarter_key) == "number" then
     s.stipend_paid_quarter_key = math.floor(raw.stipend_paid_quarter_key)
   end
+  s.quarter_bonus_cash = math.max(0, math.floor(tonumber(raw.quarter_bonus_cash) or 0))
+  s.quarter_patients = math.max(0, math.floor(tonumber(raw.quarter_patients) or 0))
+  s.quarter_sodas = math.max(0, math.floor(tonumber(raw.quarter_sodas) or 0))
+  s.quarter_repairs = math.max(0, math.floor(tonumber(raw.quarter_repairs) or 0))
+  s.quarter_deaths = math.max(0, math.floor(tonumber(raw.quarter_deaths) or 0))
+  s.quarter_research_pts = math.max(0, math.floor(tonumber(raw.quarter_research_pts) or 0))
+  s.quarter_vips_pleased = math.max(0, math.floor(tonumber(raw.quarter_vips_pleased) or 0))
   return s
 end
 
@@ -150,6 +165,13 @@ local function cloneStateForSave(s, seq)
     vip_audit_sent = s.vip_audit_sent,
     starter_perk_granted = s.starter_perk_granted,
     stipend_paid_quarter_key = s.stipend_paid_quarter_key,
+    quarter_bonus_cash = s.quarter_bonus_cash,
+    quarter_patients = s.quarter_patients,
+    quarter_sodas = s.quarter_sodas,
+    quarter_repairs = s.quarter_repairs,
+    quarter_deaths = s.quarter_deaths,
+    quarter_research_pts = s.quarter_research_pts,
+    quarter_vips_pleased = s.quarter_vips_pleased,
   }
 end
 
@@ -318,6 +340,46 @@ function M.getTotalPerkCount()
   return total
 end
 
+-- Human-readable live impact summary for the active quarter mutator (Font01V-safe, <= 52 chars)
+function M.getQuarterImpactText()
+  if not state or not state.active or not state.mutator_id then
+    return "Tip: Start Rush for Wave 1 + a Starter Perk!"
+  end
+  local id = state.mutator_id
+  if id == "flu_surge" then
+    local a_lbl = state.quarter_patients == 1 and "1 arrival" or string.format("%d arrivals", state.quarter_patients)
+    return string.format("Quarter Impact: %s - +$%s cure bonus",
+      a_lbl, Data.formatNumber(state.quarter_bonus_cash))
+  elseif id == "heatwave" then
+    local s_lbl = state.quarter_sodas == 1 and "1 drink sold" or string.format("%d drinks sold", state.quarter_sodas)
+    return string.format("Quarter Impact: %s - +$%s bonus",
+      s_lbl, Data.formatNumber(state.quarter_bonus_cash))
+  elseif id == "power_surge" then
+    local r_lbl = state.quarter_repairs == 1 and "1 repair" or string.format("%d repairs", state.quarter_repairs)
+    return string.format("Quarter Impact: %s - +$%s grants",
+      r_lbl, Data.formatNumber(state.quarter_bonus_cash))
+  elseif id == "insurance_boom" then
+    local d_lbl = state.quarter_deaths == 1 and "1 death" or string.format("%d deaths", state.quarter_deaths)
+    return string.format("Quarter Impact: +$%s bonus - %s",
+      Data.formatNumber(state.quarter_bonus_cash), d_lbl)
+  elseif id == "vip_audit" then
+    if state.quarter_vips_pleased > 0 then
+      local v_lbl = state.quarter_vips_pleased == 1 and "1 VIP pleased" or string.format("%d VIPs pleased", state.quarter_vips_pleased)
+      return string.format("Quarter Impact: %s - +$%s bonus",
+        v_lbl, Data.formatNumber(state.quarter_bonus_cash))
+    elseif state.vip_audit_sent then
+      return "Quarter Impact: VIP invited - 2x cash active"
+    else
+      local d = state.vip_days_until_audit or 5
+      return string.format("Quarter Impact: VIP audit in %dd - 2x reward", d)
+    end
+  elseif id == "research_breakthrough" then
+    return string.format("Quarter Impact: +%s bonus research pts",
+      Data.formatNumber(state.quarter_research_pts))
+  end
+  return "Quarter Impact: Active"
+end
+
 function M.getDaysRemainingInQuarter(world)
   if not state or not state.active then return 0 end
   local w = world or (TheApp and TheApp.world)
@@ -399,9 +461,16 @@ local function applyMutatorEntryEffects(mutator_id, world, ui)
   local mut = Data.MUTATOR_BY_ID[mutator_id]
   if not mut then return end
 
-  -- Reset per-quarter VIP audit tracker
+  -- Reset per-quarter VIP audit tracker & live quarter impact telemetry
   state.vip_days_until_audit = nil
   state.vip_audit_sent = false
+  state.quarter_bonus_cash = 0
+  state.quarter_patients = 0
+  state.quarter_sodas = 0
+  state.quarter_repairs = 0
+  state.quarter_deaths = 0
+  state.quarter_research_pts = 0
+  state.quarter_vips_pleased = 0
 
   if mutator_id == "power_surge" then
     local qkey = getQuarterKey()
@@ -409,7 +478,8 @@ local function applyMutatorEntryEffects(mutator_id, world, ui)
       state.stipend_paid_quarter_key = qkey
       if hosp and not w.free_build_mode then
         hosp:receiveMoney(1500, "Power Surge Maintenance Stipend")
-        emitFloating("+$1,500 STIPEND!", "gold")
+        state.quarter_bonus_cash = state.quarter_bonus_cash + 1500
+        emitFloating("+$1,500 STIPEND!", "amber")
       end
     end
   elseif mutator_id == "vip_audit" then
@@ -418,7 +488,7 @@ local function applyMutatorEntryEffects(mutator_id, world, ui)
   end
 
   refreshWorldSpawnDates(w)
-  emitFloating("MUTATOR: " .. mut.short_tag, "purple")
+  emitFloating("MUTATOR: " .. mut.short_tag, "amber")
 
   if u then
     ModLoader.notify(u, mut.adviser_msg)
@@ -733,7 +803,7 @@ function M.installHooks()
 
   -- 4. Hospital:receiveMoneyForTreatment -> Flu Surge (+25% cures), Insurance Boom (+35%), VIP Insurance Deals (+15%/stack, max +75%)
   ModLoader.wrapMethod(Hospital, "receiveMoneyForTreatment", function(orig, self, patient, ...)
-    if M.isRunning() and self:isPlayerHospital() and patient and not self.world.free_build_mode then
+    if M.isRunning() and self:isPlayerHospital() and patient and not (self.world and self.world.free_build_mode) then
       local disease_id = patient:getTreatmentDiseaseId()
       local casebook = disease_id and self.disease_casebook and self.disease_casebook[disease_id]
       if casebook then
@@ -742,21 +812,45 @@ function M.installHooks()
         if mult > 1.0 then
           local base = (patient.pay_amount and patient.pay_amount > 0)
               and patient.pay_amount or self:getTreatmentPrice(disease_id)
-          patient.pay_amount = math.ceil(base * mult)
+          local boosted = math.ceil(base * mult)
+          patient.pay_amount = boosted
+          -- Track live quarter mutator bonus cash (Flu Surge +25% / Insurance Boom +35%)
+          local mut_bonus_rate = 0
+          if is_cure and state.mutator_id == "flu_surge" then
+            mut_bonus_rate = mut_bonus_rate + 0.25
+          elseif state.mutator_id == "insurance_boom" then
+            mut_bonus_rate = mut_bonus_rate + 0.35
+          end
+          if mut_bonus_rate > 0 then
+            state.quarter_bonus_cash = state.quarter_bonus_cash + math.ceil(base * mut_bonus_rate)
+          end
         end
       end
     end
     return orig(self, patient, ...)
   end, MOD_ID)
 
+  -- 4b. Hospital:addPatient -> Track Flu Surge quarter arrivals for live impact display
+  if Hospital.addPatient then
+    ModLoader.wrapMethod(Hospital, "addPatient", function(orig, self, patient, ...)
+      local r1, r2 = orig(self, patient, ...)
+      if M.isRunning() and self:isPlayerHospital() and patient then
+        state.quarter_patients = state.quarter_patients + 1
+      end
+      return r1, r2
+    end, MOD_ID)
+  end
+
   -- 5. Hospital:sellSodaToPatient -> Heatwave (+20% drinks machine revenue)
   ModLoader.wrapMethod(Hospital, "sellSodaToPatient", function(orig, self, patient, ...)
     local r1, r2 = orig(self, patient, ...)
-    if M.isMutatorActive("heatwave") and self:isPlayerHospital() and not self.world.free_build_mode then
+    if M.isMutatorActive("heatwave") and self:isPlayerHospital() and not (self.world and self.world.free_build_mode) then
       local gbv = self.world and self.world.map and self.world.map.level_config and self.world.map.level_config.gbv
       local soda_price = (gbv and gbv.SodaPrice) or 20
       local bonus = math.max(1, math.ceil(soda_price * 0.20))
       self:receiveMoney(bonus, "Heatwave Drinks Bonus")
+      state.quarter_sodas = state.quarter_sodas + 1
+      state.quarter_bonus_cash = state.quarter_bonus_cash + bonus
       M.addScore(5)
     end
     return r1, r2
@@ -822,8 +916,11 @@ function M.installHooks()
     if M.isRunning() and self.hospital and self.hospital:isPlayerHospital() then
       state.repairs_in_rush = state.repairs_in_rush + 1
       M.addScore(15)
-      if state.mutator_id == "power_surge" and not self.world.free_build_mode then
+      local w = self.world or (self.hospital and self.hospital.world)
+      if state.mutator_id == "power_surge" and not (w and w.free_build_mode) then
         self.hospital:receiveMoney(100, "Power Surge Repair Bonus")
+        state.quarter_repairs = state.quarter_repairs + 1
+        state.quarter_bonus_cash = state.quarter_bonus_cash + 100
         M.addScore(20)
         emitFloating("+$100 REPAIR BONUS", "cyan", self)
       end
@@ -867,7 +964,11 @@ function M.installHooks()
         mult = mult + Data.getResearchGrantBonus(grant)
       end
       if mult > 1.0 then
-        points = math.ceil(points * mult)
+        local orig_pts = points
+        points = math.ceil(orig_pts * mult)
+        if state.mutator_id == "research_breakthrough" then
+          state.quarter_research_pts = state.quarter_research_pts + math.ceil(orig_pts * 0.60)
+        end
       end
     end
     return orig(self, points, ...)
@@ -880,7 +981,10 @@ function M.installHooks()
       doubled_vips[self] = true
       if state.mutator_id == "vip_audit" and self.vip_rating and self.vip_rating <= 7
           and self.cash_reward and self.cash_reward > 0 then
+        local bonus = self.cash_reward
         self.cash_reward = self.cash_reward * 2
+        state.quarter_vips_pleased = state.quarter_vips_pleased + 1
+        state.quarter_bonus_cash = state.quarter_bonus_cash + bonus
         M.addScore(250)
       elseif self.vip_rating and self.vip_rating <= 7 then
         M.addScore(100)
@@ -889,9 +993,11 @@ function M.installHooks()
     return r1, r2
   end, MOD_ID)
 
-  -- 14. Staff:tire -> Ergonomic Chairs (-25% fatigue/stack, capped at -75%)
+  -- 14. Staff:tire -> Ergonomic Chairs (-25% fatigue/stack, capped at -75%; Receptionists never tire in TH)
   ModLoader.wrapMethod(Staff, "tire", function(orig, self, amount, ...)
+    local RecepClass = rawget(_G, "Receptionist")
     if M.isRunning() and amount and amount == amount and amount > 0
+        and not (RecepClass and class.is(self, RecepClass))
         and self.hospital and self.hospital:isPlayerHospital() then
       local stacks = M.getPerkStacks("ergonomic_chairs")
       if stacks > 0 then
@@ -1015,6 +1121,7 @@ function M.installHooks()
     local r1, r2 = orig(self, patient, ...)
     if M.isRunning() and self:isPlayerHospital() and patient and not patient.is_debug then
       state.deaths_in_rush = state.deaths_in_rush + 1
+      state.quarter_deaths = state.quarter_deaths + 1
       state.score = math.max(0, state.score - 40)
     end
     return r1, r2
@@ -1023,7 +1130,7 @@ function M.installHooks()
   -- 19. Hospital:spendMoney -> Bulk Medical Supply (-20% staff hire, room build & equipment cost, capped at -45%)
   ModLoader.wrapMethod(Hospital, "spendMoney", function(orig, self, amount, reason, changeValue, ...)
     if M.isRunning() and amount and amount > 0 and reason ~= nil
-        and self:isPlayerHospital() and not self.world.free_build_mode then
+        and self:isPlayerHospital() and not (self.world and self.world.free_build_mode) then
       local discount = Data.getBulkSupplyDiscount(M.getPerkStacks("bulk_medical_supply"))
       if discount > 0 then
         local reason_str = unwrapStr(reason)

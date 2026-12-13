@@ -1,4 +1,4 @@
--- Automated Round 4 Full 6-Mod Stress, Cross-Mod Integration & 4K Visual Audit Driver.
+-- Automated Round 5 Deep Game-World Authenticity, 6-Mod Stress & 4K Visual Audit Driver.
 -- Runs LIVE in CorsixTH v0.70.3 at 4K (ui_scale = 3) with all 6 flagship mods active:
 --   1. Loader shared utilities (unwrapString, sanitizeFont01V, formatMoney, emit, isMapEditor)
 --   2. Room Blueprints (1-click Paste & Import CTHBP1 w/ custom name, 6 Starters, 90-deg Rotation,
@@ -226,7 +226,23 @@ steps[#steps + 1] = function(app, world, ui)
   if win then
     ctx.bp_controller = win.controller
     win:onClickTabStarters()
-    assert_ok(#win:getActiveItems() == 6, "Pro Starters Pack has 6 templates")
+    local starters = win:getActiveItems()
+    assert_ok(#starters == 8, "Pro Starters Pack has 8 authentic templates (" .. tostring(#starters) .. ")")
+    local has_research, has_theatre = false, false
+    local rot_failures = 0
+    for _, sbp in ipairs(starters) do
+      if sbp.room_id == "research" then has_research = true end
+      if sbp.room_id == "operating_theatre" then has_theatre = true end
+      for deg = 0, 270, 90 do
+        local rbp = (deg == 0) and sbp or ctx.bp_core.rotateBlueprint(sbp, deg)
+        if not rbp or not rbp.door or not rbp.objects or #rbp.objects == 0 then
+          rot_failures = rot_failures + 1
+        end
+      end
+    end
+    assert_ok(has_research and has_theatre, "Pro Starters include Research Dept & Operating Theatre")
+    assert_ok(rot_failures == 0, "All 8 Pro Starters rotate cleanly across 0/90/180/270 deg")
+    take_shot(ui, "02_room_blueprints.png")
     win:onClickTabRooms()
     local chosen_idx = 1
     for i, r in ipairs(win.hospital_rooms) do
@@ -424,6 +440,22 @@ steps[#steps + 1] = function(app, world, ui)
   local win = UIDirectorDashboard and ui:getWindow(UIDirectorDashboard)
   assert_ok(win ~= nil, "Director QoL Dashboard (F8) opened cleanly")
   if win then
+    local qol_analytics = ModLoader.requireModFile("director_qol", "analytics.lua")
+    local unbuilt = qol_analytics.getUnbuiltCureRooms(ui.hospital)
+    local illegal_unbuilt = 0
+    for _, item in ipairs(unbuilt or {}) do
+      if item.disease_id and world.available_diseases and not world.available_diseases[item.disease_id] then
+        illegal_unbuilt = illegal_unbuilt + 1
+      end
+    end
+    assert_ok(illegal_unbuilt == 0, "Director QoL Unbuilt Cures only flags level-available diseases")
+    local vip_audit = qol_analytics.getVipAuditBreakdown(ui.hospital)
+    assert_ok(vip_audit ~= nil and #(vip_audit.checks or {}) == 10 and isFinite(vip_audit.est_rating),
+      "Director QoL VIP Audit matches all 10 vip.lua criteria cleanly")
+    local hm_work = qol_analytics.getHandymanPlotWorkloads(ui.hospital)
+    assert_ok(type(hm_work) == "table" and hm_work[0] ~= nil and isFinite(hm_work[0].total),
+      "Director QoL Handymen tab computes live plot workloads")
+
     win:selectTab("handymen")
     if #win.items > 0 and win.items[1].handyman then
       local h = win.items[1].handyman
@@ -437,8 +469,72 @@ steps[#steps + 1] = function(app, world, ui)
   wait_until_tick = tick_counter + 6
 end
 
--- Step 6: Living Staff Round 4 - Docked UIStaffTraitCard (11_living_staff_card.png) + Hall of Fame (12_living_staff_hof.png)
+-- Step 6: Living Staff Round 5 - 400-Profile Class-Authenticity Sweep + Legacy Migration + Doctor & Receptionist Cards + HoF
 steps[#steps + 1] = function(app, world, ui)
+  local ls_traits = ModLoader.requireModFile("living_staff", "traits.lua")
+  local ALLOWED = {
+    Receptionist = { fast_typist = true, warm_welcome = true, silver_tongue = true, thrifty = true, desk_gossip = true },
+    Handyman = { master_mechanic = true, green_thumb = true, spotless_sweeper = true, brisk_stride = true, caffeine_fiend = true, thrifty = true, tea_breaker = true },
+    Nurse = { angel_of_mercy = true, swift_dispenser = true, bedside_manner = true, brisk_stride = true, caffeine_fiend = true, thrifty = true, fussy_care = true },
+    Doctor = { sharp_diagnostician = true, steady_hands = true, careful_operator = true, born_academic = true, eureka_mind = true, bedside_manner = true, brisk_stride = true, caffeine_fiend = true, thrifty = true, heavy_handed = true },
+  }
+  local bad_traits, bad_bios = 0, 0
+  local first_bad = nil
+  for cls, allowed_set in pairs(ALLOWED) do
+    for idx = 1, 100 do
+      local fake_prof = {
+        humanoid_class = cls,
+        name = string.format("Test%s_%03d", cls, idx),
+        initial = "T",
+        wage = 100,
+        skill = 0.5,
+      }
+      local tlist = ls_traits.getTraits(fake_prof)
+      if type(tlist) ~= "table" or #tlist < 1 or #tlist > 2 then
+        bad_traits = bad_traits + 1
+        first_bad = first_bad or (cls .. " got empty/invalid traits")
+      else
+        for _, t in ipairs(tlist) do
+          local tid = (type(t) == "table") and t.id or t
+          if not allowed_set[tid] then
+            bad_traits = bad_traits + 1
+            first_bad = first_bad or (cls .. " illegally rolled " .. tostring(tid))
+          end
+        end
+      end
+      local bio = ls_traits.getBio(fake_prof)
+      if type(bio) ~= "string" or #bio < 10 or #bio > 45 or bio:find("[|/\\[%]]") then
+        bad_bios = bad_bios + 1
+      end
+    end
+  end
+  assert_ok(bad_traits == 0, "Living Staff 400-profile sweep: 100% class-authentic traits across all 4 classes", first_bad)
+  assert_ok(bad_bios == 0, "Living Staff 400-profile sweep: 100% valid Font01V-safe Bullfrog bios")
+
+  -- Legacy invalid trait migration checks
+  local mig_rec = ls_traits.sanitizeTraitIds({ "caffeine_fiend", "speed_walker" }, "Receptionist")
+  assert_ok(mig_rec == nil, "Legacy migration strips fatigue/speed traits from Receptionist")
+  local mig_hm = ls_traits.sanitizeTraitIds({ "clumsy", "clean_freak" }, "Handyman")
+  assert_ok(mig_hm ~= nil and #mig_hm == 1 and mig_hm[1] == "spotless_sweeper",
+    "Legacy migration strips clumsy and migrates clean_freak -> spotless_sweeper on Handyman")
+
+  -- Also verify EVERY live staff member in the loaded hospital obeys class authenticity!
+  local live_bad = 0
+  for _, s in ipairs(ui.hospital.staff or {}) do
+    if s and s.profile and not s.fired then
+      local cls = ls_traits.normalizeClass(s.profile.humanoid_class)
+      local allowed_set = ALLOWED[cls]
+      local tlist = ls_traits.getTraits(s.profile)
+      if allowed_set and tlist then
+        for _, t in ipairs(tlist) do
+          local tid = (type(t) == "table") and t.id or t
+          if not allowed_set[tid] then live_bad = live_bad + 1 end
+        end
+      end
+    end
+  end
+  assert_ok(live_bad == 0, "All live hospital staff hold strictly class-authentic traits")
+
   local UIStaff = rawget(_G, "UIStaff")
   local Doctor = rawget(_G, "Doctor")
   local picked = nil
@@ -454,11 +550,33 @@ end
 steps[#steps + 1] = function(app, world, ui)
   local UIStaff = rawget(_G, "UIStaff")
   local UIStaffTraitCard = rawget(_G, "UIStaffTraitCard")
-  assert_ok(ui:getWindow(UIStaffTraitCard) ~= nil, "Living Staff docked UIStaffTraitCard on UIStaff")
+  assert_ok(ui:getWindow(UIStaffTraitCard) ~= nil, "Living Staff docked UIStaffTraitCard on Doctor UIStaff")
   take_shot(ui, "11_living_staff_card.png")
   local sd = UIStaff and ui:getWindow(UIStaff)
   if sd then sd:close() end
   assert_ok(ui:getWindow(UIStaffTraitCard) == nil, "UIStaffTraitCard closed with zero orphan")
+
+  -- Also open a live Receptionist UIStaff card to visually verify Receptionist-only traits + Bullfrog bio!
+  local Receptionist = rawget(_G, "Receptionist")
+  local rec = nil
+  for _, s in ipairs(ui.hospital.staff or {}) do
+    if Receptionist and class.is(s, Receptionist) and not s.fired then rec = s; break end
+  end
+  if UIStaff and rec then
+    ui:addWindow(UIStaff(ui, rec))
+    ctx.opened_receptionist_card = true
+  end
+  wait_until_tick = tick_counter + 8
+end
+steps[#steps + 1] = function(app, world, ui)
+  local UIStaff = rawget(_G, "UIStaff")
+  local UIStaffTraitCard = rawget(_G, "UIStaffTraitCard")
+  if ctx.opened_receptionist_card then
+    assert_ok(ui:getWindow(UIStaffTraitCard) ~= nil, "Living Staff docked UIStaffTraitCard on Receptionist UIStaff")
+    take_shot(ui, "11b_living_staff_receptionist.png")
+    local sd = UIStaff and ui:getWindow(UIStaff)
+    if sd then sd:close() end
+  end
   wait_until_tick = tick_counter + 4
 end
 steps[#steps + 1] = function(app, world, ui)
@@ -485,6 +603,33 @@ steps[#steps + 1] = function(app, world, ui)
   local mwin = UIRivalMarket and ui:getWindow(UIRivalMarket)
   assert_ok(mwin ~= nil, "Rival Market (Ctrl+Shift+M) opened cleanly")
   if mwin then
+    local st0 = ctx.rivals_mod.getState()
+    -- Verify real AIHospital competitor sync when world.hospitals has AI rivals
+    local real_ai_names = {}
+    for i = 2, #(world.hospitals or {}) do
+      local ah = world.hospitals[i]
+      if ah and not ah:isPlayerHospital() and ah.name then
+        real_ai_names[ModLoader.unwrapString(ah.name, "")] = true
+      end
+    end
+    if next(real_ai_names) ~= nil then
+      local matched_ai = 0
+      for _, rv in ipairs(st0 and st0.rivals or {}) do
+        if real_ai_names[rv.name] then matched_ai = matched_ai + 1 end
+      end
+      assert_ok(matched_ai >= 1, "Rival Market synced real level AIHospital competitor names (" .. tostring(matched_ai) .. ")")
+    end
+    -- Verify class-scaled Headhunting buyout pricing bounds
+    local bad_buyout = 0
+    for _, cand in ipairs(st0 and st0.candidates or {}) do
+      local fee = tonumber(cand.fee) or 0
+      if cand.class == "Handyman" and (fee < 250 or fee > 750) then bad_buyout = bad_buyout + 1 end
+      if cand.class == "Receptionist" and (fee < 200 or fee > 650) then bad_buyout = bad_buyout + 1 end
+      if cand.class == "Nurse" and (fee < 350 or fee > 950) then bad_buyout = bad_buyout + 1 end
+      if cand.class == "Doctor" and (fee < 700 or fee > 2800) then bad_buyout = bad_buyout + 1 end
+    end
+    assert_ok(bad_buyout == 0, "Rival Market Headhunting buyouts obey realistic class-scaled ranges")
+
     mwin:onLicensePatent()
     local st = ctx.rivals_mod.getState()
     ctx.rivals_patents_before_save = #(st and st.patents or {})
@@ -548,8 +693,13 @@ steps[#steps + 1] = function(app, world, ui)
   ctx.rush_engine.selectPerk("turbo_handymen", false, ui)
   ctx.rush_engine.selectPerk("ergonomic_chairs", false, ui)
 
+  local impact_txt = ctx.rush_engine.getQuarterImpactText and ctx.rush_engine.getQuarterImpactText() or ""
+  assert_ok(type(impact_txt) == "string" and #impact_txt > 0 and not impact_txt:find("[|/\\[%]]"),
+    "Hospital Rush quarter impact telemetry renders Font01V-safe string ('" .. tostring(impact_txt) .. "')")
+
   -- Cross-mod stacking probe: Staff:updateSpeed, Staff:tire, Machine:incrementUsageCounts
   local Handyman = rawget(_G, "Handyman")
+  local Receptionist = rawget(_G, "Receptionist")
   local tested_hm, tested_doc = false, false
   for _, s in ipairs(ui.hospital.staff or {}) do
     if Handyman and class.is(s, Handyman) and not s.fired and not tested_hm then
@@ -558,7 +708,7 @@ steps[#steps + 1] = function(app, world, ui)
       local f = s:getAttribute("fatigue")
       assert_ok(isFinite(f) and f >= 0, "Cross-mod Handyman speed + fatigue stacking finite & non-negative")
       tested_hm = true
-    elseif not tested_doc and not s.fired then
+    elseif (not Receptionist or not class.is(s, Receptionist)) and not tested_doc and not s.fired then
       s:tire(0.05)
       local f = s:getAttribute("fatigue")
       assert_ok(isFinite(f) and f >= 0, "Cross-mod Staff fatigue stacking finite & non-negative")
@@ -586,11 +736,13 @@ steps[#steps + 1] = function(app, world, ui)
     string.format("Post-stress hospital financials finite (bal=$%d, rep=%d)",
       math.floor(ui.hospital.balance), math.floor(ui.hospital.reputation)))
 
-  -- Verify no staff has NaN/negative fatigue and no machine has negative times_used
+  -- Verify no tiring staff has NaN/negative fatigue and no machine has negative times_used
   local bad_vals = 0
   for _, s in ipairs(ui.hospital.staff or {}) do
-    local f = s:getAttribute("fatigue")
-    if not isFinite(f) or f < -0.001 then bad_vals = bad_vals + 1 end
+    if not s.isTiring or s:isTiring() then
+      local f = s:getAttribute("fatigue")
+      if f ~= nil and (not isFinite(f) or f < -0.001) then bad_vals = bad_vals + 1 end
+    end
   end
   for _, r in pairs(world.rooms or {}) do
     if r and r.objects then

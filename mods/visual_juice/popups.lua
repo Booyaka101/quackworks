@@ -10,16 +10,17 @@ local TICK_SECONDS = 0.018 -- CorsixTH ticks at ~55 Hz (18ms per tick)
 
 local M = {}
 
--- Color presets (RGB tables for accent bar + pill tint)
+-- Distinct Theme Hospital palette (emerald cash, gold promotions/medals, sky-blue repairs, amber mutators/contracts, crimson triage)
 local COLORS = {
-  green  = { red = 72,  green = 204, blue = 112 },
-  mint   = { red = 88,  green = 196, blue = 168 },
-  gold   = { red = 236, green = 188, blue = 62  },
-  cyan   = { red = 74,  green = 192, blue = 224 },
-  blue   = { red = 92,  green = 154, blue = 236 },
-  purple = { red = 186, green = 116, blue = 232 },
-  orange = { red = 232, green = 136, blue = 66  },
-  red    = { red = 226, green = 84,  blue = 84  },
+  green  = { red = 46,  green = 196, blue = 114 }, -- Emerald: cures & cash payouts
+  mint   = { red = 62,  green = 190, blue = 154 }, -- Soft emerald: diagnosis fees
+  gold   = { red = 242, green = 192, blue = 54  }, -- Gold: promotions, medals, VIP rewards
+  cyan   = { red = 66,  green = 186, blue = 236 }, -- Sky-blue: machine repairs & research
+  blue   = { red = 84,  green = 152, blue = 236 }, -- Blue: info & upgrades
+  amber  = { red = 236, green = 152, blue = 48  }, -- Amber: Rush mutators & Rival contracts
+  orange = { red = 236, green = 142, blue = 56  }, -- Orange alias
+  purple = { red = 182, green = 118, blue = 232 }, -- Purple: specialist qualifications
+  red    = { red = 224, green = 74,  blue = 82  }, -- Crimson: urgent triage & alerts
   white  = { red = 220, green = 226, blue = 240 },
 }
 

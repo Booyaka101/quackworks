@@ -513,14 +513,14 @@ function UIRivalMarket:renderRivalsTab(world, hosp, st)
       setPanelColor(ui_row.patents, rcol)
 
       ui_row.rank:setLabel(tostring(data.rank))
-      ui_row.name:setLabel(data.name)
+      ui_row.name:setLabel(data.display_name or data.name)
       ui_row.rep:setLabel(tostring(data.reputation))
       ui_row.cash:setLabel(Rivals.formatCash(data.cash))
       ui_row.cured:setLabel(tostring(data.cured))
       ui_row.patents:setLabel(tostring(data.patents))
 
       if data.style and data.style ~= "" then
-        ui_row.name:setTooltip(data.name .. ": " .. data.style)
+        ui_row.name:setTooltip(data.name .. " - " .. data.style)
       else
         ui_row.name:setTooltip("Your Hospital - compete on Reputation, Cures, Cash, and Patents")
       end
@@ -550,8 +550,12 @@ function UIRivalMarket:renderRivalsTab(world, hosp, st)
     end
     local cand = candidates[st.selected_patent_idx]
     self.patent_info_panel:setLabel(string.format(
-      "Patent (%d of %d): %s (+%s per mo)",
-      st.selected_patent_idx, #candidates, cand.disease_name, Rivals.formatCash(cand.royalty)
+      "Patent (%d of %d): %s %d%% (+%s)",
+      st.selected_patent_idx, #candidates, cand.disease_name, cand.effectiveness, Rivals.formatCash(cand.royalty)
+    ))
+    self.patent_info_panel:setTooltip(string.format(
+      "%s (%d%% cure effectiveness) pays +%s per month in royalties. Higher effectiveness increases royalties!",
+      cand.disease_name, cand.effectiveness, Rivals.formatCash(cand.royalty)
     ))
     self.btn_patent_next:enable(#candidates > 1)
     self.btn_patent_lic:enable(true)
@@ -559,16 +563,21 @@ function UIRivalMarket:renderRivalsTab(world, hosp, st)
     self.btn_patent_lic_p:setLabel("License Cure")
   end
 
-  -- 3. Apex Research Boost Row
+  -- 3. Research Powerhouse Grant Boost Row
   local has_rsch = Rivals.hasActiveResearch(hosp)
   local can_afford_boost = world.free_build_mode or ((hosp.balance or 0) >= Rivals.APEX_BOOST_COST)
+  local r_partner = Rivals.getResearchPartnerName()
   if has_rsch then
-    self.boost_info_panel:setLabel("Apex Research Grant: Instant boost into active research")
+    self.boost_info_panel:setLabel(string.format("%s Grant: Instant boost into active tech", r_partner))
+    self.boost_info_panel:setTooltip(string.format(
+      "Pay %s to %s for an instant surge of research points across active categories.",
+      Rivals.formatCash(Rivals.APEX_BOOST_COST), r_partner
+    ))
     self.btn_boost:enable(can_afford_boost)
     setPanelColor(self.btn_boost_p, can_afford_boost and col_purple or col_neutral)
     self.btn_boost_p:setLabel(string.format("Buy (%s)", Rivals.formatCash(Rivals.APEX_BOOST_COST)))
   else
-    self.boost_info_panel:setLabel("Apex Research Grant: All level research is complete")
+    self.boost_info_panel:setLabel(string.format("%s Grant: All level research is complete", r_partner))
     self.btn_boost:enable(false)
     setPanelColor(self.btn_boost_p, col_neutral)
     self.btn_boost_p:setLabel("Maxed Out")
@@ -694,10 +703,13 @@ function UIRivalMarket:renderContractsTab(world, hosp, st)
       tip = string.format("Cure %d %s patients within %d days to win %s plus +10%% cure effectiveness.",
         c.target_cures or 0, c.disease_name or "", c.days_left or 0, Rivals.formatCash(c.payout or 0))
     else
-      status_text = string.format("Filming: 0 deaths (%dd left)", c.days_left or 0)
-      prog_text = string.format("%dd", c.days_left or 0)
-      tip = string.format("Keep 0 patient deaths for %d more days to win %s and +%d Rep!",
-        c.days_left or 0, Rivals.formatCash(c.payout or 0), c.rep_win or 80)
+      local total_d = c.days_total or 45
+      local left_d = c.days_left or 0
+      local day_num = math.max(1, math.min(total_d, total_d - left_d + 1))
+      status_text = string.format("Day %d of %d - 0 deaths (+15%% buzz)", day_num, total_d)
+      prog_text = string.format("%dd", left_d)
+      tip = string.format("Filming Day %d of %d (+15%% patient arrivals). Keep 0 deaths for %s and +%d Rep!",
+        day_num, total_d, Rivals.formatCash(c.payout or 0), c.rep_win or 80)
     end
     self.contract_items[#self.contract_items + 1] = {
       is_active = true,
@@ -716,11 +728,20 @@ function UIRivalMarket:renderContractsTab(world, hosp, st)
   for _, o in ipairs(st.offers) do
     local main_txt
     if o.kind == "overflow" then
-      main_txt = string.format("%d %s (+%s upfront)",
-        o.patient_count or 5, o.disease_name or "patients", Rivals.formatCash(o.payout))
+      if o.needs_build then
+        main_txt = string.format("%d %s (+%s, Build Room!)",
+          o.patient_count or 5, o.disease_name or "patients", Rivals.formatCash(o.payout))
+      else
+        main_txt = string.format("%d %s (+%s upfront)",
+          o.patient_count or 5, o.disease_name or "patients", Rivals.formatCash(o.payout))
+      end
     elseif o.kind == "clinical_trial" then
-      main_txt = string.format("Cure %d %s (+%s, +10%%)",
-        o.target_cures or 4, o.disease_name or "", Rivals.formatCash(o.payout))
+      local eff = o.current_eff
+      if not eff and hosp.disease_casebook and o.disease_id and hosp.disease_casebook[o.disease_id] then
+        eff = math.floor(tonumber(hosp.disease_casebook[o.disease_id].cure_effectiveness) or 90)
+      end
+      main_txt = string.format("Cure %d %s %d%% (+%s)",
+        o.target_cures or 4, o.disease_name or "", eff or 90, Rivals.formatCash(o.payout))
     elseif o.kind == "tv_crew" then
       main_txt = string.format("0 deaths %dd (+%s, +%d Rep)",
         o.days_total or 45, Rivals.formatCash(o.payout), o.rep_win or 80)

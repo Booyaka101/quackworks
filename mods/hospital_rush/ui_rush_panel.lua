@@ -38,7 +38,7 @@ class "UIRushPanel" (UIResizable)
 local UIRushPanel = _G["UIRushPanel"]
 
 function UIRushPanel:UIRushPanel(ui)
-  self:UIResizable(ui, 480, 392, col_bg)
+  self:UIResizable(ui, 480, 414, col_bg)
 
   self.ui = ui
   self.mod_transient = true
@@ -70,25 +70,29 @@ function UIRushPanel:UIRushPanel(ui)
   self.tile_score:setLabel({"", ""}, font, "center")
   self.tile_score.lowered = true
 
-  -- Row 2: Active Mutator card
-  local mut_box = self:addBevelPanel(12, 94, 456, 86, col_tile)
+  -- Row 2: Active Mutator card + Live Quarter Impact telemetry bar
+  local mut_box = self:addBevelPanel(12, 94, 456, 108, col_tile)
   mut_box.lowered = true
 
   self.mut_banner = self:addBevelPanel(18, 100, 444, 22, col_header)
   self.mut_banner:setLabel("", font, "center"):setAutoClip(true)
 
-  self.mut_summary = self:addBevelPanel(18, 125, 444, 22, col_inset)
+  self.mut_summary = self:addBevelPanel(18, 125, 444, 20, col_inset)
   self.mut_summary:setLabel("", font, "center"):setAutoClip(true)
   self.mut_summary.lowered = true
 
-  self.mut_details = self:addColourPanel(18, 150, 444, 26, col_tile.red, col_tile.green, col_tile.blue)
+  self.mut_details = self:addColourPanel(18, 148, 444, 26, col_tile.red, col_tile.green, col_tile.blue)
   self.mut_details:setLabel({""}, font, "left")
 
+  self.mut_impact = self:addBevelPanel(18, 177, 444, 20, col_inset)
+  self.mut_impact:setLabel("", font, "center"):setAutoClip(true)
+  self.mut_impact.lowered = true
+
   -- Row 3: Active Perks (2x4 grid showing all 8 perks with stack badges)
-  local perks_box = self:addBevelPanel(12, 188, 456, 116, col_tile)
+  local perks_box = self:addBevelPanel(12, 210, 456, 116, col_tile)
   perks_box.lowered = true
 
-  self.perks_header = self:addBevelPanel(18, 193, 444, 19, col_header)
+  self.perks_header = self:addBevelPanel(18, 215, 444, 19, col_header)
   self.perks_header:setLabel("ACTIVE PERKS", font, "center"):setAutoClip(true)
   self.perks_header.lowered = true
 
@@ -97,7 +101,7 @@ function UIRushPanel:UIRushPanel(ui)
     local col = (idx - 1) % 2
     local row = math.floor((idx - 1) / 2)
     local px = 18 + col * 226
-    local py = 216 + row * 21
+    local py = 238 + row * 21
     local p = self:addBevelPanel(px, py, 218, 19, col_perk_off)
     p:setLabel(perk.name, font, "left"):setAutoClip(true)
     p:setTooltip(perk.name .. ": " .. perk.effect)
@@ -105,28 +109,28 @@ function UIRushPanel:UIRushPanel(ui)
   end
 
   -- Row 4: Primary controls
-  self.btn_start_panel = self:addBevelPanel(12, 312, 146, 28, col_start)
+  self.btn_start_panel = self:addBevelPanel(12, 334, 146, 28, col_start)
   self.btn_start_panel:setLabel("Start Rush", font, "center")
   self.btn_start = self.btn_start_panel:makeButton(0, 0, 146, 28, nil, self.onStartOrPause)
   self.btn_start:setTooltip("Start a Hospital Rush run or Pause or Resume the current wave.")
 
-  self.btn_draft_panel = self:addBevelPanel(166, 312, 148, 28, col_draft_idle)
+  self.btn_draft_panel = self:addBevelPanel(166, 334, 148, 28, col_draft_idle)
   self.btn_draft_panel:setLabel("Preview Perks", font, "center")
   self.btn_draft = self.btn_draft_panel:makeButton(0, 0, 148, 28, nil, self.onOpenDraft)
   self.btn_draft:setTooltip("Claim an earned Perk Draft or preview the 3-choice Perk Draft dialog.")
 
-  self.btn_reset_panel = self:addBevelPanel(322, 312, 146, 28, col_reset)
+  self.btn_reset_panel = self:addBevelPanel(322, 334, 146, 28, col_reset)
   self.btn_reset_panel:setLabel("Reset Run", font, "center")
   self.btn_reset = self.btn_reset_panel:makeButton(0, 0, 146, 28, nil, self.onResetRun)
   self.btn_reset:setTooltip("End the current Hospital Rush run and clear all active mutators and perks.")
 
   -- Row 5: HUD toggle & Close
-  self.btn_hud_panel = self:addBevelPanel(12, 348, 222, 28, col_btn)
+  self.btn_hud_panel = self:addBevelPanel(12, 370, 222, 28, col_btn)
   self.btn_hud_panel:setLabel("HUD Pill: ON", font, "center")
   self.btn_hud = self.btn_hud_panel:makeButton(0, 0, 222, 28, nil, self.onToggleHud)
   self.btn_hud:setTooltip("Show or hide the compact top-right Hospital Rush status pill while active.")
 
-  local btn_close_panel = self:addBevelPanel(244, 348, 224, 28, col_btn)
+  local btn_close_panel = self:addBevelPanel(244, 370, 224, 28, col_btn)
   btn_close_panel:setLabel("Close (F7 or Esc)", font, "center")
   btn_close_panel:makeButton(0, 0, 224, 28, nil, self.close)
     :setTooltip("Close the Hospital Rush control panel.")
@@ -177,6 +181,7 @@ function UIRushPanel:refresh()
     self.mut_summary:setLabel("Press 'Start Rush' to begin Wave 1 + Starter Perk Draft!")
     self.mut_details:setLabel({ "Survive quarterly mutators and draft a new stackable perk every year." })
   end
+  self.mut_impact:setLabel(Engine.getQuarterImpactText())
 
   -- Perks grid
   local total_perks = Engine.getTotalPerkCount()

@@ -1,7 +1,8 @@
--- Rival Hospitals & Medical Market: Core State, Rival Simulation, Patents, Research Boosts & Headhunting
+-- Rival Hospitals & Medical Market: Core State, Real AI Rival Sync, Patents, Research Boosts & Headhunting
 -- 100% strict.lua and persistance.lua compliant:
 --   - Zero custom fields or closures ever stored on World, Hospital, Staff, Patient, Machine, or GameUI.
---   - All runtime state kept in module-local tables and persisted via ModLoader.saveData (level+date isolated).
+--   - Syncs simulated stats onto standard vanilla numeric fields of real level AIHospital competitors.
+--   - All mod state kept in module-local tables and persisted via ModLoader.saveData (level+date isolated).
 
 local MOD_ID = "rival_market"
 local SAVE_FILE = "market.lua"
@@ -18,13 +19,16 @@ M.MAX_ACTIVE_PATENTS = MAX_ACTIVE_PATENTS
 M.APEX_BOOST_COST = APEX_BOOST_COST
 M.APEX_BOOST_POINTS = APEX_BOOST_POINTS
 
--- Static rival templates
-local RIVAL_TEMPLATES = {
+-- 3 authentic Bullfrog Director Archetypes (used with real AIHospital rivals or fallback rivals on sandbox maps)
+local RIVAL_ARCHETYPES = {
   {
     id = "st_greed",
-    name = "St. Greed Private",
-    short_name = "St. Greed",
-    style = "High prices, aggressive headhunter, deep cash reserves",
+    archetype = "luxury",
+    archetype_label = "Luxury Private",
+    short_tag = "Luxury",
+    fallback_name = "St. Greed Private",
+    fallback_short = "St. Greed",
+    style = "Luxury Private: high prices, aggressive Consultant headhunter, deep cash reserves",
     base_cash = 18500,
     base_rep = 510,
     base_cured = 4,
@@ -35,9 +39,12 @@ local RIVAL_TEMPLATES = {
   },
   {
     id = "people_clinic",
-    name = "People Clinic",
-    short_name = "People Clinic",
-    style = "High patient volume, frequent overflow crises, modest cash",
+    archetype = "budget",
+    archetype_label = "Budget Discounter",
+    short_tag = "Budget",
+    fallback_name = "People Clinic",
+    fallback_short = "People Clinic",
+    style = "Budget Discounter: high patient volume, frequent overflow crises, modest cash",
     base_cash = 9500,
     base_rep = 490,
     base_cured = 8,
@@ -48,9 +55,12 @@ local RIVAL_TEMPLATES = {
   },
   {
     id = "apex_research",
-    name = "Apex Research",
-    short_name = "Apex Research",
-    style = "Fast cure discoveries, sells research boosts & buys patents",
+    archetype = "research",
+    archetype_label = "Research Powerhouse",
+    short_tag = "Research",
+    fallback_name = "Apex Research",
+    fallback_short = "Apex Research",
+    style = "Research Powerhouse: fast cure discoveries, sells research grants & buys cure patents",
     base_cash = 14000,
     base_rep = 530,
     base_cured = 6,
@@ -61,12 +71,14 @@ local RIVAL_TEMPLATES = {
   },
 }
 
-local RIVAL_BY_ID = {}
-for _, tpl in ipairs(RIVAL_TEMPLATES) do
-  RIVAL_BY_ID[tpl.id] = tpl
+local ARCHETYPE_BY_ID = {}
+local ARCHETYPE_BY_KEY = {}
+for _, tpl in ipairs(RIVAL_ARCHETYPES) do
+  ARCHETYPE_BY_ID[tpl.id] = tpl
+  ARCHETYPE_BY_KEY[tpl.archetype] = tpl
 end
-M.RIVAL_TEMPLATES = RIVAL_TEMPLATES
-M.RIVAL_BY_ID = RIVAL_BY_ID
+M.RIVAL_TEMPLATES = RIVAL_ARCHETYPES
+M.RIVAL_BY_ID = ARCHETYPE_BY_ID
 
 local SPECIALIST_FIRST_NAMES = {
   "A", "B", "C", "D", "E", "F", "G", "H", "J", "K", "L", "M", "N", "P", "R", "S", "T", "V", "W",
@@ -104,7 +116,7 @@ function M.notifyChanged()
 end
 
 --------------------------------------------------------------------------------
--- Helpers: String Unwrap, Formatting, Floating Text, Level/Date Keys
+-- Helpers: String Unwrap, Font01V Sanitizer, Money Format, Floating Text
 --------------------------------------------------------------------------------
 
 function M.unwrapStr(val, fallback)
@@ -116,7 +128,7 @@ function M.unwrapStr(val, fallback)
   return tostring(val)
 end
 
--- Sanitize strings for Font01V (strip | / [ ] \ < > ~ # and non-ASCII which are missing/blank in Font01V)
+-- Sanitize strings for Font01V (delegates to ModLoader.sanitizeFont01V when available, also strips #)
 function M.safeFontText(str)
   if ModLoader and type(ModLoader.sanitizeFont01V) == "function" then
     str = ModLoader.sanitizeFont01V(str)
@@ -134,7 +146,6 @@ function M.safeFontText(str)
     str = str:gsub("~", "-")
     str = str:gsub("[^\32-\126]", "")
   end
-  -- '#' renders as an empty gap in Font01V; remove cleanly
   str = str:gsub("#", "")
   return str
 end
@@ -178,7 +189,6 @@ function M.getDateTuple(world)
   return 1, 1
 end
 
--- Find a sensible world-space anchor (entity or tile) for Visual Juice floating popups
 function M.findHospitalAnchor(world, hospital)
   local w = world or (rawget(_G, "TheApp") and TheApp.world)
   local h = hospital or (w and w.getLocalPlayerHospital and w:getLocalPlayerHospital())
@@ -249,47 +259,152 @@ local function computeSnapshotKey(world, level_key)
 end
 
 --------------------------------------------------------------------------------
--- Default State & Sanitization
+-- Real Level AIHospital Discovery & Bidirectional Mirroring
 --------------------------------------------------------------------------------
 
-local function makeDefaultRivals(hosp)
-  local p_cash = (hosp and tonumber(hosp.balance)) or 10000
-  local p_rep = (hosp and tonumber(hosp.reputation)) or 500
-  local p_cured = (hosp and tonumber(hosp.num_cured)) or 0
+local function collectAIHospitals(world)
   local list = {}
-  for _, tpl in ipairs(RIVAL_TEMPLATES) do
-    local start_cash = math.max(tpl.base_cash, math.floor(p_cash * tpl.cash_mult))
-    local start_rep = math.max(250, math.min(780, math.floor((tpl.base_rep + p_rep) / 2)))
-    local start_cured = math.max(tpl.base_cured, math.floor(p_cured * 0.8 + tpl.base_cured))
-    list[#list + 1] = {
-      id = tpl.id,
-      name = tpl.name,
-      short_name = tpl.short_name,
-      cash = start_cash,
-      reputation = start_rep,
-      cured = start_cured,
-      patents = (tpl.id == "apex_research") and 2 or 1,
-      tech_level = (tpl.id == "apex_research") and 2 or 1,
-      last_delta_cash = 0,
-      last_delta_rep = 0,
-    }
+  if not world or type(world.hospitals) ~= "table" then
+    return list
+  end
+  for i = 2, #world.hospitals do
+    local h = world.hospitals[i]
+    if h and (h.is_in_world == false or (h.isPlayerHospital and not h:isPlayerHospital())) then
+      list[#list + 1] = { index = i, hosp = h }
+    end
   end
   return list
 end
 
-local function makeDefaultState(world)
+local function makeShortName(name)
+  local s = M.safeFontText(name or "Rival")
+  if #s <= 14 then return s end
+  return s:sub(1, 14)
+end
+
+-- Mirror simulated rival stats onto real AIHospital standard vanilla scalar fields
+-- so Theme Hospital's End-of-Year Annual Report reflects live simulated rivals!
+-- (ZERO custom fields added to AIHospital -> 100% vanilla persistance.lua safe.)
+function M.syncToAIHospitals(world)
+  local w = world or (rawget(_G, "TheApp") and TheApp.world)
+  if not w or type(w.hospitals) ~= "table" or not state or type(state.rivals) ~= "table" then
+    return 0
+  end
+  local synced = 0
+  for _, rv in ipairs(state.rivals) do
+    local idx = rv.ai_hosp_index
+    if idx and w.hospitals[idx] then
+      local ai = w.hospitals[idx]
+      if ai.is_in_world == false or (ai.isPlayerHospital and not ai:isPlayerHospital()) then
+        ai.balance = math.floor(rv.cash or ai.balance or 10000)
+        ai.reputation = math.max(0, math.min(1000, math.floor(rv.reputation or ai.reputation or 500)))
+        ai.num_cured = math.max(0, math.floor(rv.cured or 0))
+        local est_visitors = math.max(ai.num_cured, math.floor(ai.num_cured * 1.18 + 2))
+        ai.num_visitors = math.max(ai.num_visitors or 0, est_visitors)
+        ai.num_deaths = math.max(0, math.floor(rv.deaths or math.floor(ai.num_cured * 0.08)))
+        ai.value = math.max(20000, math.floor(20000 + ai.balance * 0.65 + ai.num_cured * 140))
+        synced = synced + 1
+      end
+    end
+  end
+  return synced
+end
+
+-- Reconcile rival names & AIHospital indices against the live world's AI competitors
+local function bindRivalsToWorldAI(rivals, world)
+  local ai_list = collectAIHospitals(world)
+  for slot, rv in ipairs(rivals) do
+    local tpl = ARCHETYPE_BY_ID[rv.id] or ARCHETYPE_BY_KEY[rv.archetype] or RIVAL_ARCHETYPES[slot] or RIVAL_ARCHETYPES[1]
+    rv.archetype = tpl.archetype
+    rv.archetype_label = tpl.archetype_label
+    rv.short_tag = tpl.short_tag
+    local ai_entry = ai_list[slot]
+    if ai_entry then
+      local raw_name = M.unwrapStr(ai_entry.hosp.name, tpl.fallback_name)
+      local clean_name = M.safeFontText(raw_name)
+      if clean_name == "" or clean_name == "NONAME" then
+        clean_name = tpl.fallback_name
+      end
+      rv.name = clean_name
+      rv.short_name = makeShortName(clean_name)
+      rv.ai_hosp_index = ai_entry.index
+      rv.is_real_ai = true
+    else
+      rv.name = tpl.fallback_name
+      rv.short_name = tpl.fallback_short
+      rv.ai_hosp_index = nil
+      rv.is_real_ai = false
+    end
+  end
+end
+
+--------------------------------------------------------------------------------
+-- Default State & Sanitization
+--------------------------------------------------------------------------------
+
+local function makeDefaultRivals(world)
   local hosp = world and world.getLocalPlayerHospital and world:getLocalPlayerHospital()
+  local p_cash = (hosp and tonumber(hosp.balance)) or 10000
+  local p_rep = (hosp and tonumber(hosp.reputation)) or 500
+  local p_cured = (hosp and tonumber(hosp.num_cured)) or 0
+  local ai_list = collectAIHospitals(world)
+
+  local list = {}
+  for slot, tpl in ipairs(RIVAL_ARCHETYPES) do
+    local ai_entry = ai_list[slot]
+    local ai = ai_entry and ai_entry.hosp
+    local start_cash = math.max(tpl.base_cash, math.floor(p_cash * tpl.cash_mult))
+    local start_rep = math.max(250, math.min(780, math.floor((tpl.base_rep + p_rep) / 2)))
+    local start_cured = math.max(tpl.base_cured, math.floor(p_cured * 0.8 + tpl.base_cured))
+    local start_deaths = math.max(0, math.floor(start_cured * 0.08))
+
+    if ai then
+      if tonumber(ai.balance) and ai.balance > 0 then
+        start_cash = math.max(math.floor(ai.balance), math.floor(start_cash * 0.75))
+      end
+      if tonumber(ai.num_cured) and ai.num_cured > start_cured then
+        start_cured = math.floor(ai.num_cured)
+      end
+      if tonumber(ai.reputation) and ai.reputation > 0 then
+        start_rep = math.max(250, math.min(780, math.floor((ai.reputation + start_rep) / 2)))
+      end
+    end
+
+    list[#list + 1] = {
+      id = tpl.id,
+      archetype = tpl.archetype,
+      archetype_label = tpl.archetype_label,
+      short_tag = tpl.short_tag,
+      name = tpl.fallback_name,
+      short_name = tpl.fallback_short,
+      ai_hosp_index = ai_entry and ai_entry.index or nil,
+      is_real_ai = ai_entry ~= nil,
+      cash = start_cash,
+      reputation = start_rep,
+      cured = start_cured,
+      deaths = start_deaths,
+      patents = (tpl.archetype == "research") and 2 or 1,
+      tech_level = (tpl.archetype == "research") and 2 or 1,
+      last_delta_cash = 0,
+      last_delta_rep = 0,
+    }
+  end
+  bindRivalsToWorldAI(list, world)
+  return list
+end
+
+local function makeDefaultState(world)
   local m, d = M.getDateTuple(world)
   return {
     next_id = 1,
     last_sim_month = m,
     last_sim_day = d,
-    rivals = makeDefaultRivals(hosp),
+    rivals = makeDefaultRivals(world),
     patents = {},          -- array of { disease_id, disease_name, rival_id, rival_name, royalty, licensed_stamp }
-    headhunt_pool = {},    -- array of candidate records (2-3)
+    headhunt_pool = {},    -- array of class-scaled specialist candidates (3)
     poach_bid = nil,       -- { rival_id, rival_name, staff_name, staff_seed, bonus, days_left }
-    active_contracts = {}, -- managed by contracts.lua, stored here for unified persistence
-    offers = {},           -- managed by contracts.lua, stored here for unified persistence
+    active_contracts = {}, -- managed by contracts.lua
+    offers = {},           -- managed by contracts.lua
     contracts_completed = 0,
     contracts_failed = 0,
     total_contract_earnings = 0,
@@ -327,12 +442,14 @@ local function sanitizeState(raw, world)
         rv.cash = math.floor(tonumber(saved.cash) or rv.cash)
         rv.reputation = math.max(50, math.min(990, math.floor(tonumber(saved.reputation) or rv.reputation)))
         rv.cured = math.max(0, math.floor(tonumber(saved.cured) or rv.cured))
+        rv.deaths = math.max(0, math.floor(tonumber(saved.deaths) or rv.deaths))
         rv.patents = math.max(0, math.floor(tonumber(saved.patents) or rv.patents))
         rv.tech_level = math.max(1, math.floor(tonumber(saved.tech_level) or rv.tech_level))
         rv.last_delta_cash = math.floor(tonumber(saved.last_delta_cash) or 0)
         rv.last_delta_rep = math.floor(tonumber(saved.last_delta_rep) or 0)
       end
     end
+    bindRivalsToWorldAI(s.rivals, world)
   end
 
   if type(raw.patents) == "table" then
@@ -343,7 +460,8 @@ local function sanitizeState(raw, world)
           disease_name = M.safeFontText(p.disease_name or p.disease_id),
           rival_id = type(p.rival_id) == "string" and p.rival_id or "apex_research",
           rival_name = M.safeFontText(p.rival_name or "Apex Research"),
-          royalty = math.max(300, math.min(600, math.floor(tonumber(p.royalty) or 350))),
+          royalty = math.max(250, math.min(600, math.floor(tonumber(p.royalty) or 350))),
+          effectiveness = math.max(50, math.min(100, math.floor(tonumber(p.effectiveness) or 90))),
           licensed_stamp = M.safeFontText(p.licensed_stamp or "Y1 M1 D1"),
         }
       end
@@ -359,13 +477,14 @@ local function sanitizeState(raw, world)
           initial = M.safeFontText(c.initial or "A"),
           surname = M.safeFontText(c.surname or "Specialist"),
           role = c.role,
+          tier = M.safeFontText(c.tier or c.role),
           skill = math.max(0.50, math.min(0.99, tonumber(c.skill) or 0.80)),
           is_surgeon = (tonumber(c.is_surgeon) or 0) >= 1 and 1 or 0,
           is_psychiatrist = (tonumber(c.is_psychiatrist) or 0) >= 1 and 1 or 0,
           is_researcher = (tonumber(c.is_researcher) or 0) >= 1 and 1 or 0,
           rival_id = type(c.rival_id) == "string" and c.rival_id or "st_greed",
           rival_name = M.safeFontText(c.rival_name or "St. Greed"),
-          buyout = math.max(500, math.floor(tonumber(c.buyout) or 1800)),
+          buyout = math.max(250, math.floor(tonumber(c.buyout) or 800)),
           quals_label = M.safeFontText(c.quals_label or c.role),
         }
       end
@@ -562,54 +681,99 @@ function M.getRival(rival_id)
   return st.rivals[1]
 end
 
+function M.getRivalByArchetype(archetype)
+  local st = M.getState()
+  for _, rv in ipairs(st.rivals) do
+    if rv.archetype == archetype then
+      return rv
+    end
+  end
+  return st.rivals[1]
+end
+
+function M.getResearchPartnerName()
+  local rv = M.getRivalByArchetype("research")
+  return (rv and rv.name) or "Apex Research"
+end
+
 --------------------------------------------------------------------------------
--- Headhunting Pool Generation & Recruitment
+-- Realistic Class-Scaled Headhunting Pool & Recruitment
+-- Theme Hospital vanilla hire costs:
+--   Receptionist ~$50-70 -> Star Receptionist buyout $300-$550
+--   Handyman     ~$50-80 -> Master Handyman buyout   $350-$650
+--   Nurse        ~$70-110 -> Senior Nurse buyout     $450-$850
+--   Doctor      ~$100-200 -> Veteran Doctor buyout   $800-$1,400
+--   Consultant  ~$220-350 -> Elite Consultant buyout $1,400-$2,600
 --------------------------------------------------------------------------------
 
-local function generateCandidate(rival)
+local function round50(val)
+  return math.floor(val / 50 + 0.5) * 50
+end
+
+local function generateCandidateForTier(rival, tier)
   local id = M.nextId()
   local initial = SPECIALIST_FIRST_NAMES[math.random(1, #SPECIALIST_FIRST_NAMES)]
   local surname = SPECIALIST_SURNAMES[math.random(1, #SPECIALIST_SURNAMES)]
   local full_name = initial .. ". " .. surname
 
-  local roll = math.random(1, 100)
   local role = "Doctor"
-  local skill = 0.76 + math.random() * 0.20 -- 0.76 .. 0.96
+  local skill = 0.85
   local is_surg, is_psych, is_rsch = 0, 0, 0
   local quals = {}
+  local buyout = 1000
 
-  if roll <= 65 then
+  if tier == "consultant" then
     role = "Doctor"
-    if rival.id == "apex_research" then
+    skill = 0.85 + math.random() * 0.11 -- 0.85 .. 0.96
+    if rival.archetype == "research" then
       is_rsch = 1
-      if math.random(1, 100) <= 45 then is_psych = 1 end
-    elseif rival.id == "st_greed" then
+      if math.random(1, 100) <= 55 then is_psych = 1 end
+    elseif rival.archetype == "luxury" then
       is_surg = 1
-      if math.random(1, 100) <= 40 then is_psych = 1 end
+      if math.random(1, 100) <= 55 then is_psych = 1 end
     else
-      local pick = math.random(1, 3)
-      if pick == 1 then is_surg = 1
-      elseif pick == 2 then is_psych = 1
-      else is_rsch = 1 end
+      is_surg = 1
+      if math.random(1, 100) <= 45 then is_rsch = 1 end
     end
-    if skill >= 0.85 then quals[#quals + 1] = "Cons." end
+    quals[#quals + 1] = "Cons."
     if is_surg == 1 then quals[#quals + 1] = "Surg" end
     if is_psych == 1 then quals[#quals + 1] = "Psych" end
     if is_rsch == 1 then quals[#quals + 1] = "Rsch" end
-  elseif roll <= 85 then
+    local qcount = is_surg + is_psych + is_rsch
+    local raw = 1400 + (skill - 0.85) * 5500 + (qcount - 1) * 450 + math.random(0, 150)
+    buyout = math.max(1400, math.min(2600, round50(raw)))
+  elseif tier == "veteran_doctor" then
+    role = "Doctor"
+    skill = 0.72 + math.random() * 0.11 -- 0.72 .. 0.83
+    local pick = math.random(1, 3)
+    if rival.archetype == "research" then pick = 3
+    elseif rival.archetype == "luxury" and math.random(1, 2) == 1 then pick = 1 end
+    if pick == 1 then is_surg = 1; quals[#quals + 1] = "Dr. Surg"
+    elseif pick == 2 then is_psych = 1; quals[#quals + 1] = "Dr. Psych"
+    else is_rsch = 1; quals[#quals + 1] = "Dr. Rsch" end
+    local raw = 800 + (skill - 0.72) * 4200 + math.random(0, 150)
+    buyout = math.max(800, math.min(1400, round50(raw)))
+  elseif tier == "senior_nurse" then
     role = "Nurse"
-    skill = 0.78 + math.random() * 0.19
-    quals[#quals + 1] = "Elite Nurse"
-  else
+    skill = 0.78 + math.random() * 0.17 -- 0.78 .. 0.95
+    quals[#quals + 1] = "Senior Nurse"
+    local raw = 450 + (skill - 0.78) * 1900 + math.random(0, 80)
+    buyout = math.max(450, math.min(850, round50(raw)))
+  elseif tier == "master_handyman" then
     role = "Handyman"
-    skill = 0.78 + math.random() * 0.19
+    skill = 0.78 + math.random() * 0.17 -- 0.78 .. 0.95
     quals[#quals + 1] = "Master Handyman"
+    local raw = 350 + (skill - 0.78) * 1500 + math.random(0, 60)
+    buyout = math.max(350, math.min(650, round50(raw)))
+  else
+    -- star_receptionist
+    tier = "star_receptionist"
+    role = "Receptionist"
+    skill = 0.78 + math.random() * 0.17 -- 0.78 .. 0.95
+    quals[#quals + 1] = "Star Reception"
+    local raw = 300 + (skill - 0.78) * 1250 + math.random(0, 50)
+    buyout = math.max(300, math.min(550, round50(raw)))
   end
-
-  local qual_count = is_surg + is_psych + is_rsch
-  local base_fee = (role == "Doctor") and (1600 + qual_count * 550) or 1100
-  local rival_mult = (rival.id == "st_greed") and 1.15 or 1.0
-  local buyout = math.floor((base_fee + skill * 1200) * rival_mult / 50 + 0.5) * 50
 
   return {
     id = id,
@@ -617,6 +781,7 @@ local function generateCandidate(rival)
     initial = initial,
     surname = surname,
     role = role,
+    tier = tier,
     skill = math.floor(skill * 100 + 0.5) / 100,
     is_surgeon = is_surg,
     is_psychiatrist = is_psych,
@@ -624,16 +789,29 @@ local function generateCandidate(rival)
     rival_id = rival.id,
     rival_name = rival.short_name,
     buyout = buyout,
-    quals_label = (#quals > 0) and table.concat(quals, " ") or role,
+    quals_label = table.concat(quals, " "),
   }
 end
 
+-- Always offer a balanced, exciting 3-slot specialist board:
+--   Slot 1: Elite Consultant (high-impact Doctor hire)
+--   Slot 2: Veteran Doctor or Senior Nurse
+--   Slot 3: Senior Nurse, Master Handyman, or Star Receptionist
 function M.refreshHeadhuntPool(world)
   local st = M.getState(world)
   st.headhunt_pool = {}
-  for _, rv in ipairs(st.rivals) do
-    st.headhunt_pool[#st.headhunt_pool + 1] = generateCandidate(rv)
-  end
+  local r1 = st.rivals[1] or M.getRivalByArchetype("luxury")
+  local r2 = st.rivals[2] or M.getRivalByArchetype("budget")
+  local r3 = st.rivals[3] or M.getRivalByArchetype("research")
+
+  local slot1_tier = (math.random(1, 100) <= 75) and "consultant" or "veteran_doctor"
+  local slot2_tier = (math.random(1, 100) <= 55) and "veteran_doctor" or "senior_nurse"
+  local support_tiers = { "senior_nurse", "master_handyman", "star_receptionist" }
+  local slot3_tier = support_tiers[math.random(1, #support_tiers)]
+
+  st.headhunt_pool[1] = generateCandidateForTier(r1, slot1_tier)
+  st.headhunt_pool[2] = generateCandidateForTier(r3, slot2_tier)
+  st.headhunt_pool[3] = generateCandidateForTier(r2, slot3_tier)
 end
 
 -- Find a safe walkable corridor tile owned by the player's hospital for spawning headhunted staff.
@@ -717,7 +895,7 @@ local function findHospitalCorridorTile(world, hospital)
     end
   end
 
-  -- 3. Fallback scan over map for any uncrowded corridor tile
+  -- 3. Fallback scan over map
   for y = 2, map_h - 1 do
     for x = 2, map_w - 1 do
       if checkTile(x, y) then
@@ -767,9 +945,17 @@ function M.estimateCandidateWage(cand, world)
     return 0
   end
   local skill = tonumber(cand and cand.skill) or 0.80
-  local base = (cand and cand.role == "Doctor") and 175 or 110
-  local quals = ((cand and cand.is_surgeon) or 0) + ((cand and cand.is_psychiatrist) or 0) + ((cand and cand.is_researcher) or 0)
-  return math.floor(base + skill * 140 + quals * 35)
+  local role = cand and cand.role or "Doctor"
+  if role == "Doctor" then
+    local quals = ((cand and cand.is_surgeon) or 0) + ((cand and cand.is_psychiatrist) or 0) + ((cand and cand.is_researcher) or 0)
+    return math.floor(140 + skill * 150 + quals * 35)
+  elseif role == "Nurse" then
+    return math.floor(70 + skill * 50)
+  elseif role == "Handyman" then
+    return math.floor(50 + skill * 40)
+  else
+    return math.floor(45 + skill * 35)
+  end
 end
 
 function M.hireHeadhuntCandidate(cand_id, ui, world)
@@ -807,7 +993,6 @@ function M.hireHeadhuntCandidate(cand_id, ui, world)
 
   local tx, ty = findHospitalCorridorTile(w, hosp)
   if tx and ty then
-    -- Charge buyout fee first, then spawn via CorsixTH's real staff spawn sequence
     if not w.free_build_mode then
       hosp:spendMoney(cand.buyout, "Headhunt Buyout: " .. cand.name)
     end
@@ -835,6 +1020,8 @@ function M.hireHeadhuntCandidate(cand_id, ui, world)
       rival.cash = rival.cash + cand.buyout
       rival.reputation = math.max(100, rival.reputation - 8)
     end
+    M.syncToAIHospitals(w)
+
     table.remove(st.headhunt_pool, idx)
     if #st.headhunt_pool == 0 then
       M.refreshHeadhuntPool(w)
@@ -851,7 +1038,6 @@ function M.hireHeadhuntCandidate(cand_id, ui, world)
     M.notifyChanged()
     return true, entity
   else
-    -- Fallback to UIPlaceStaff if map has no detected corridor tile
     local UIPlaceStaffCls = rawget(_G, "UIPlaceStaff")
     if u and UIPlaceStaffCls then
       if not w.free_build_mode then
@@ -868,7 +1054,7 @@ function M.hireHeadhuntCandidate(cand_id, ui, world)
 end
 
 --------------------------------------------------------------------------------
--- Cure Patent Licensing & Apex Research Boost
+-- Cure Patent Licensing & Research Partner Boost
 --------------------------------------------------------------------------------
 
 function M.isDiseasePatented(disease_id)
@@ -890,15 +1076,20 @@ function M.getTotalMonthlyRoyalties()
   return sum
 end
 
+-- Royalty scales directly with real cure_effectiveness (rewarding Research Dept!) and cure_price
 function M.computeDiseaseRoyalty(casebook_entry)
   local cure_price = (casebook_entry and casebook_entry.disease and tonumber(casebook_entry.disease.cure_price)) or 800
   local eff = (casebook_entry and tonumber(casebook_entry.cure_effectiveness)) or 90
-  local raw = 280 + math.floor(cure_price * 0.14) + math.floor((eff - 70) * 3)
+  eff = math.max(50, math.min(100, eff))
+  -- 70% eff -> ~+$0 eff bonus, 85% -> +$90, 95% -> +$150, 100% -> +$180
+  local eff_bonus = math.floor((eff - 70) * 6)
+  local price_component = math.floor(cure_price * 0.11)
+  local raw = 260 + price_component + eff_bonus
   local rounded = math.floor(raw / 25 + 0.5) * 25
-  return math.max(300, math.min(600, rounded))
+  return math.max(275, math.min(600, rounded))
 end
 
--- Returns sorted list of discovered non-pseudo diseases eligible for patent licensing
+-- Returns sorted list of genuinely discovered non-pseudo diseases eligible for patent licensing
 function M.getLicensableCures(hospital)
   local w = rawget(_G, "TheApp") and TheApp.world
   local h = hospital or (w and w.getLocalPlayerHospital and w:getLocalPlayerHospital())
@@ -907,7 +1098,7 @@ function M.getLicensableCures(hospital)
     return list
   end
   for disease_id, info in pairs(h.disease_casebook) do
-    if type(info) == "table" and info.discovered and not info.pseudo and info.disease then
+    if type(info) == "table" and info.discovered == true and not info.pseudo and info.disease then
       if not M.isDiseasePatented(disease_id) then
         local dname = M.safeFontText(M.unwrapStr(info.disease.name, disease_id))
         list[#list + 1] = {
@@ -962,10 +1153,10 @@ function M.licenseCurePatent(disease_id, ui, world)
     chosen = candidates[idx]
   end
 
-  -- Apex Research is primary buyer; alternates with St. Greed / People Clinic for flavor
-  local buyer_order = { "apex_research", "st_greed", "people_clinic" }
-  local buyer_id = buyer_order[(#st.patents % #buyer_order) + 1]
-  local rival = M.getRival(buyer_id)
+  -- Research Powerhouse rival is primary patent buyer, cycling cleanly with others
+  local arch_order = { "research", "luxury", "budget" }
+  local buyer_arch = arch_order[(#st.patents % #arch_order) + 1]
+  local rival = M.getRivalByArchetype(buyer_arch)
 
   local patent = {
     disease_id = chosen.disease_id,
@@ -973,21 +1164,23 @@ function M.licenseCurePatent(disease_id, ui, world)
     rival_id = rival.id,
     rival_name = rival.name,
     royalty = chosen.royalty,
+    effectiveness = chosen.effectiveness,
     licensed_stamp = M.formatDateStamp(w),
   }
   st.patents[#st.patents + 1] = patent
   rival.patents = rival.patents + 1
 
-  -- Immediate signing bonus equal to 1 month's royalty so licensing feels instantly rewarding
   local signing_bonus = patent.royalty
   if not w.free_build_mode then
     hosp:receiveMoney(signing_bonus, "Patent Signing Fee: " .. patent.disease_name)
   end
   rival.cash = math.max(1000, rival.cash - signing_bonus)
   st.total_royalties_earned = st.total_royalties_earned + signing_bonus
+  M.syncToAIHospitals(w)
 
-  local msg = string.format("Licensed %s patent to %s for %s signing + %s per mo!",
-    patent.disease_name, rival.short_name, M.formatCash(signing_bonus), M.formatCash(patent.royalty))
+  local msg = string.format("Licensed %s (%d%% eff) to %s for %s + %s per mo!",
+    patent.disease_name, patent.effectiveness, rival.short_name,
+    M.formatCash(signing_bonus), M.formatCash(patent.royalty))
   M.addLog("PATENT", msg, w)
   if u then
     if u.playSound then pcall(u.playSound, u, "YesX.wav") end
@@ -998,7 +1191,6 @@ function M.licenseCurePatent(disease_id, ui, world)
   return true, patent
 end
 
--- Check if hospital.research has any unfinished research category
 function M.hasActiveResearch(hospital)
   if not hospital or not hospital.research or not hospital.research.research_policy then
     return false
@@ -1024,6 +1216,9 @@ function M.buyApexResearchBoost(ui, world)
     return false, "Hospital not available."
   end
 
+  local partner = M.getRivalByArchetype("research")
+  local partner_name = (partner and partner.name) or "Apex Research"
+
   if not M.hasActiveResearch(hosp) then
     local msg = "All research categories are already complete - no boost needed."
     if u then ModLoader.notify(u, msg) end
@@ -1031,23 +1226,23 @@ function M.buyApexResearchBoost(ui, world)
   end
 
   if not w.free_build_mode and (hosp.balance or 0) < APEX_BOOST_COST then
-    local msg = string.format("Need %s to purchase an Apex Research Boost.", M.formatCash(APEX_BOOST_COST))
+    local msg = string.format("Need %s to purchase a %s Grant Boost.", M.formatCash(APEX_BOOST_COST), partner_name)
     if u then ModLoader.notify(u, msg) end
     return false, msg
   end
 
   if not w.free_build_mode then
-    hosp:spendMoney(APEX_BOOST_COST, "Apex Research Grant Boost")
+    hosp:spendMoney(APEX_BOOST_COST, partner_name .. " Research Boost")
   end
   hosp.research:addResearchPoints(APEX_BOOST_POINTS)
 
-  local apex = M.getRival("apex_research")
-  if apex then
-    apex.cash = apex.cash + APEX_BOOST_COST
+  if partner then
+    partner.cash = partner.cash + APEX_BOOST_COST
   end
+  M.syncToAIHospitals(w)
 
-  local msg = string.format("Purchased Apex Research Boost for %s - research breakthroughs accelerated!",
-    M.formatCash(APEX_BOOST_COST))
+  local msg = string.format("Bought %s Research Boost for %s - breakthroughs accelerated!",
+    partner_name, M.formatCash(APEX_BOOST_COST))
   M.addLog("RESEARCH", msg, w)
   if u then
     if u.playSound then pcall(u.playSound, u, "YesX.wav") end
@@ -1066,12 +1261,10 @@ local function findConsultantByBid(hospital, bid)
   if not hospital or not hospital.staff or not bid then
     return nil
   end
-  -- Check weak reference first
   local cached = poach_target_weak.staff
   if cached and not cached.fired and not cached.dead and not cached.going_home and cached.hospital == hospital then
     return cached
   end
-  -- Fallback match by profile full name and name_seed
   for _, s in ipairs(hospital.staff) do
     if s and not s.fired and not s.dead and not s.going_home and s.profile then
       local fname = M.safeFontText(s.profile:getFullName())
@@ -1102,14 +1295,13 @@ local function findTopConsultant(hospital)
       end
     end
   end
-  -- Never poach from a small hospital with only 0-1 doctors (prevents soft-locking GP/treatment!)
+  -- Never poach from a small hospital with only 0-1 doctors
   if doctor_count < 2 then
     return nil
   end
   return best
 end
 
--- Validate active poaching bid; clears cleanly if targeted doctor was fired, died, or quit
 function M.validatePoachingBid(hospital, world)
   local w = world or (hospital and hospital.world) or (rawget(_G, "TheApp") and TheApp.world)
   local h = hospital or (w and w.getLocalPlayerHospital and w:getLocalPlayerHospital())
@@ -1140,14 +1332,13 @@ function M.triggerPoachingBid(world, force)
     return false
   end
 
-  -- Weighted toward St. Greed Private (aggressive headhunter)
   local r_roll = math.random(1, 6)
-  local rival_id = (r_roll <= 3) and "st_greed" or ((r_roll <= 5) and "apex_research" or "people_clinic")
-  local rival = M.getRival(rival_id)
+  local arch = (r_roll <= 3) and "luxury" or ((r_roll <= 5) and "research" or "budget")
+  local rival = M.getRivalByArchetype(arch)
 
   local wage = tonumber(target.profile.wage) or 250
   local skill = tonumber(target.profile.skill) or 0.85
-  local bonus = math.floor((600 + wage * 1.8 + skill * 500) / 50 + 0.5) * 50
+  local bonus = round50(600 + wage * 1.8 + skill * 500)
   bonus = math.max(800, math.min(2000, bonus))
 
   local sname = M.safeFontText(target.profile:getFullName())
@@ -1161,7 +1352,7 @@ function M.triggerPoachingBid(world, force)
   }
   poach_target_weak.staff = target
 
-  local msg = string.format("%s is poaching Consultant %s! Open Rival Market (Ctrl+Shift+M) to pay %s retention bonus or let them go.",
+  local msg = string.format("%s is poaching Consultant %s! Open Rival Market (Ctrl+Shift+M) to pay %s bonus or let them go.",
     rival.name, sname, M.formatCash(bonus))
   M.addLog("POACH", string.format("%s bid for Consultant %s (%s retention).", rival.short_name, sname, M.formatCash(bonus)), w)
   if w.ui then
@@ -1171,7 +1362,6 @@ function M.triggerPoachingBid(world, force)
   return true
 end
 
--- Release a poached consultant cleanly without severance or firing reputation hit
 local function releasePoachedStaff(staff, world)
   if not staff or staff.fired or staff.dead then return end
   local u = world and world.ui
@@ -1257,6 +1447,7 @@ function M.resolvePoachingBid(pay_bonus, ui, world)
     if rival then
       rival.reputation = math.min(990, rival.reputation + 15)
     end
+    M.syncToAIHospitals(w)
     st.poach_bid = nil
     poach_target_weak.staff = nil
     local msg = string.format("%s left to join %s.", bid.staff_name, bid.rival_name)
@@ -1277,7 +1468,6 @@ local function computeHospitalScore(rep, cash, cured, patents)
   return math.floor((rep or 0) * 10 + (cured or 0) * 18 + (patents or 0) * 250 + math.max(0, cash or 0) / 100)
 end
 
--- Returns sorted 4-entry leaderboard: player hospital + 3 rivals
 function M.getLeaderboard(world)
   local w = world or (rawget(_G, "TheApp") and TheApp.world)
   local hosp = w and w.getLocalPlayerHospital and w:getLocalPlayerHospital()
@@ -1294,6 +1484,7 @@ function M.getLeaderboard(world)
     id = "player",
     is_player = true,
     name = p_name .. " (You)",
+    display_name = p_name .. " (You)",
     reputation = p_rep,
     cash = p_cash,
     cured = p_cured,
@@ -1302,16 +1493,26 @@ function M.getLeaderboard(world)
   }
 
   for _, rv in ipairs(st.rivals) do
+    local tpl = ARCHETYPE_BY_ID[rv.id] or ARCHETYPE_BY_KEY[rv.archetype] or RIVAL_ARCHETYPES[1]
+    local dname = rv.name
+    local tag = rv.short_tag or tpl.short_tag
+    if rv.is_real_ai and tag and (#dname + #tag + 3) <= 25 then
+      dname = dname .. " (" .. tag .. ")"
+    end
     rows[#rows + 1] = {
       id = rv.id,
       is_player = false,
+      is_real_ai = rv.is_real_ai == true,
       name = rv.name,
+      display_name = dname,
+      archetype = rv.archetype or tpl.archetype,
+      archetype_label = rv.archetype_label or tpl.archetype_label,
       reputation = rv.reputation,
       cash = rv.cash,
       cured = rv.cured,
       patents = rv.patents,
       score = computeHospitalScore(rv.reputation, rv.cash, rv.cured, rv.patents),
-      style = RIVAL_BY_ID[rv.id] and RIVAL_BY_ID[rv.id].style or "",
+      style = tpl.style,
     }
   end
 
@@ -1335,7 +1536,6 @@ function M.getPlayerRank(world)
   return 1, #rows
 end
 
--- Daily tick for poaching countdown
 function M.onEndDay(world)
   local w = world or (rawget(_G, "TheApp") and TheApp.world)
   if not w or not state then return end
@@ -1352,7 +1552,6 @@ function M.onEndDay(world)
   end
 end
 
--- Monthly simulation: evolve 3 rivals synced with player progress, pay patent royalties, refresh headhunts, roll poaching
 function M.onEndMonth(world)
   local w = world or (rawget(_G, "TheApp") and TheApp.world)
   if not w or not state then return end
@@ -1360,19 +1559,18 @@ function M.onEndMonth(world)
   if not hosp then return end
 
   local m = M.getDateTuple(w)
-
   local p_rep = tonumber(hosp.reputation) or 500
   local p_cured = tonumber(hosp.num_cured) or 0
   local p_disc = (hosp.discovered_diseases and #hosp.discovered_diseases) or 1
 
-  -- 1. Simulate each rival hospital
+  -- 1. Simulate each rival hospital according to its Bullfrog Director Archetype
   for _, rv in ipairs(state.rivals) do
-    local tpl = RIVAL_BY_ID[rv.id] or RIVAL_TEMPLATES[1]
+    local tpl = ARCHETYPE_BY_ID[rv.id] or ARCHETYPE_BY_KEY[rv.archetype] or RIVAL_ARCHETYPES[1]
     local cured_gain = math.max(2, math.floor(tpl.cured_rate * (0.7 + math.random() * 0.6) + p_cured * 0.04))
     rv.cured = rv.cured + cured_gain
+    rv.deaths = (rv.deaths or 0) + math.max(0, math.floor(cured_gain * 0.08 + math.random(0, 1)))
 
     local cash_gain = math.floor(cured_gain * 240 * tpl.cash_mult + math.random(-900, 1400))
-    -- Gentle rubber-band toward healthy competitive balance
     if rv.cash < 4000 then
       cash_gain = math.abs(cash_gain) + 1200
     end
@@ -1385,7 +1583,7 @@ function M.onEndMonth(world)
     rv.last_delta_rep = new_rep - rv.reputation
     rv.reputation = new_rep
 
-    if rv.id == "apex_research" and math.random(1, 100) <= 35 then
+    if rv.archetype == "research" and math.random(1, 100) <= 35 then
       rv.tech_level = rv.tech_level + 1
       if rv.patents < p_disc + 3 then
         rv.patents = rv.patents + 1
@@ -1393,8 +1591,16 @@ function M.onEndMonth(world)
     end
   end
 
-  -- 2. Pay recurring monthly Cure Patent Royalties
-  local total_royalty = M.getTotalMonthlyRoyalties()
+  -- 2. Pay recurring monthly Cure Patent Royalties (dynamically refreshed if cure effectiveness rose!)
+  local total_royalty = 0
+  for _, pat in ipairs(state.patents) do
+    local cb = hosp.disease_casebook and hosp.disease_casebook[pat.disease_id]
+    if cb then
+      pat.effectiveness = math.floor(tonumber(cb.cure_effectiveness) or pat.effectiveness or 90)
+      pat.royalty = M.computeDiseaseRoyalty(cb)
+    end
+    total_royalty = total_royalty + (pat.royalty or 0)
+  end
   if total_royalty > 0 then
     if not w.free_build_mode then
       hosp:receiveMoney(total_royalty, "Cure Patent Royalties")
@@ -1414,6 +1620,9 @@ function M.onEndMonth(world)
     end
     M.emitFloatingText("+" .. M.formatCash(total_royalty) .. " ROYALTIES!", "gold", w)
   end
+
+  -- Mirror updated stats onto real level AIHospital instances for End-of-Year Annual Report!
+  M.syncToAIHospitals(w)
 
   -- 3. Refresh headhunting pool monthly
   M.refreshHeadhuntPool(w)
@@ -1436,8 +1645,11 @@ function M.onWorldCreated(world)
   if world and world.map and world.map.level_number ~= "MAP EDITOR" then
     current_level_key = computeLevelKey(world)
     state = makeDefaultState(world)
+    M.syncToAIHospitals(world)
     M.refreshHeadhuntPool(world)
-    M.addLog("MARKET", "Regional medical market opened with 3 rival hospitals.", world)
+    local names = {}
+    for _, rv in ipairs(state.rivals) do names[#names + 1] = rv.name end
+    M.addLog("MARKET", "Regional market opened vs " .. table.concat(names, ", ") .. ".", world)
   else
     current_level_key = nil
     state = nil
@@ -1462,6 +1674,7 @@ function M.onWorldLoaded(world)
       M.refreshHeadhuntPool(world)
       M.addLog("MARKET", "Regional medical market synced for loaded hospital.", world)
     end
+    M.syncToAIHospitals(world)
   else
     current_level_key = nil
     state = nil

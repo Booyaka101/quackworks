@@ -41,7 +41,24 @@ local function isDiseaseTreatable(hospital, disease)
   return true
 end
 
-local function getEligibleDiseases(world, hospital, prefer_discovered)
+local function isDiseaseBuilt(hospital, disease)
+  if not disease or not hospital or type(hospital.countRoomOfType) ~= "function" then
+    return false
+  end
+  if type(disease.treatment_rooms) ~= "table" or #disease.treatment_rooms == 0 then
+    return true
+  end
+  for _, rid in ipairs(disease.treatment_rooms) do
+    local ok, cnt = pcall(hospital.countRoomOfType, hospital, rid, 1)
+    if not ok or (tonumber(cnt) or 0) < 1 then
+      return false
+    end
+  end
+  return true
+end
+
+local function getEligibleDiseases(world, hospital, prefer_discovered, prefer_built)
+  local discovered_built = {}
   local discovered_treatable = {}
   local discovered_any = {}
   local fallback = {}
@@ -50,18 +67,23 @@ local function getEligibleDiseases(world, hospital, prefer_discovered)
     for disease_id, info in pairs(hospital.disease_casebook) do
       if type(info) == "table" and not info.pseudo and info.disease and not info.disease.only_emergency then
         local treatable = isDiseaseTreatable(hospital, info.disease)
+        local built = treatable and isDiseaseBuilt(hospital, info.disease)
         local entry = {
           id = disease_id,
           name = Rivals.safeFontText(Rivals.unwrapStr(info.disease.name, disease_id)),
           disease = info.disease,
           casebook = info,
-          effectiveness = tonumber(info.cure_effectiveness) or 100,
+          effectiveness = math.floor(tonumber(info.cure_effectiveness) or 100),
           treatable = treatable,
+          built = built,
         }
         if info.discovered then
           discovered_any[#discovered_any + 1] = entry
           if treatable then
             discovered_treatable[#discovered_treatable + 1] = entry
+            if built then
+              discovered_built[#discovered_built + 1] = entry
+            end
           end
         elseif treatable then
           fallback[#fallback + 1] = entry
@@ -73,20 +95,24 @@ local function getEligibleDiseases(world, hospital, prefer_discovered)
   if #discovered_any == 0 and #fallback == 0 and world and type(world.available_diseases) == "table" then
     for _, d in ipairs(world.available_diseases) do
       if type(d) == "table" and not d.pseudo and not d.only_emergency and d.id then
+        local treatable = isDiseaseTreatable(hospital, d)
         fallback[#fallback + 1] = {
           id = d.id,
           name = Rivals.safeFontText(Rivals.unwrapStr(d.name, d.id)),
           disease = d,
           casebook = hospital and hospital.disease_casebook and hospital.disease_casebook[d.id],
           effectiveness = 90,
-          treatable = isDiseaseTreatable(hospital, d),
+          treatable = treatable,
+          built = treatable and isDiseaseBuilt(hospital, d),
         }
       end
     end
   end
 
   local chosen
-  if prefer_discovered ~= false then
+  if prefer_built and #discovered_built > 0 then
+    chosen = discovered_built
+  elseif prefer_discovered ~= false then
     if #discovered_treatable > 0 then
       chosen = discovered_treatable
     elseif #discovered_any > 0 then
@@ -99,6 +125,22 @@ local function getEligibleDiseases(world, hospital, prefer_discovered)
   end
   table.sort(chosen, function(a, b) return a.id < b.id end)
   return chosen
+end
+
+local function refreshWorldSpawnDates(world)
+  local w = world or (rawget(_G, "TheApp") and TheApp.world)
+  if w and type(w.updateSpawnDates) == "function" then
+    pcall(w.updateSpawnDates, w)
+  end
+end
+
+function M.isTvCrewActive(world)
+  local st = Rivals.getState(world)
+  if not st or type(st.active_contracts) ~= "table" then return false end
+  for _, c in ipairs(st.active_contracts) do
+    if c.kind == "tv_crew" then return true end
+  end
+  return false
 end
 
 local function findDiseaseObject(world, hospital, disease_id)
@@ -167,14 +209,16 @@ end
 --------------------------------------------------------------------------------
 
 local function makeOverflowOffer(world, hospital)
-  local diseases = getEligibleDiseases(world, hospital, true)
+  -- Strongly prefer diseases whose cure room is ALREADY built in the player's hospital
+  local diseases = getEligibleDiseases(world, hospital, true, true)
   if #diseases == 0 then return nil end
   local d = diseases[math.random(1, #diseases)]
   local count = math.random(5, 8)
   local payout = math.floor((2000 + (count - 5) * 650 + math.random(0, 550)) / 50 + 0.5) * 50
   payout = math.max(2000, math.min(4500, payout))
-  local sponsor = (math.random(1, 3) <= 2) and Rivals.getRival("people_clinic") or Rivals.getRival("st_greed")
-  local warn = (not d.treatable) and " (Cure room not researched yet!)" or ""
+  local sponsor = (math.random(1, 3) <= 2) and Rivals.getRivalByArchetype("budget") or Rivals.getRivalByArchetype("luxury")
+  local needs_build = not d.built
+  local warn = needs_build and " (Build cure room first!)" or ""
 
   return {
     id = Rivals.nextId(),
@@ -187,6 +231,7 @@ local function makeOverflowOffer(world, hospital)
     sponsor_name = sponsor.name,
     disease_id = d.id,
     disease_name = d.name,
+    needs_build = needs_build,
     patient_count = count,
     payout = payout,
     cost = 0,
@@ -196,10 +241,9 @@ local function makeOverflowOffer(world, hospital)
 end
 
 local function makeClinicalTrialOffer(world, hospital)
-  local diseases = getEligibleDiseases(world, hospital, true)
+  local diseases = getEligibleDiseases(world, hospital, true, true)
   if #diseases == 0 then return nil end
   local st = Rivals.getState(world)
-  -- Avoid duplicating an already-active clinical trial for the exact same disease
   local non_dup = {}
   for _, d in ipairs(diseases) do
     if not hasActiveTrialForDisease(st, d.id) then
@@ -207,7 +251,6 @@ local function makeClinicalTrialOffer(world, hospital)
     end
   end
   local base_pool = (#non_dup > 0) and non_dup or diseases
-  -- Prefer a disease whose cure_effectiveness is below 100% so the +10% boost shines
   local sub100 = {}
   for _, d in ipairs(base_pool) do
     if d.effectiveness < 100 then
@@ -219,19 +262,22 @@ local function makeClinicalTrialOffer(world, hospital)
   local target_cures = math.random(4, 6)
   local payout = math.floor((3500 + (target_cures - 4) * 900 + math.random(0, 700)) / 50 + 0.5) * 50
   payout = math.max(3500, math.min(6000, payout))
-  local apex = Rivals.getRival("apex_research")
+  local partner = Rivals.getRivalByArchetype("research")
+  local cur_eff = math.floor(d.effectiveness or 90)
+  local target_eff = math.min(100, cur_eff + TRIAL_EFFECTIVENESS_BOOST)
 
   return {
     id = Rivals.nextId(),
     kind = "clinical_trial",
     badge = "TRIAL",
     title = string.format("Cure %d %s", target_cures, d.name),
-    summary = string.format("Cure %d %s in %dd for %s + %d%% cure boost.",
-      target_cures, d.name, TRIAL_DAYS, Rivals.formatCash(payout), TRIAL_EFFECTIVENESS_BOOST),
-    sponsor_id = apex.id,
-    sponsor_name = apex.name,
+    summary = string.format("Cure %d %s (%d%% eff) in %dd for %s + boost to %d%%.",
+      target_cures, d.name, cur_eff, TRIAL_DAYS, Rivals.formatCash(payout), target_eff),
+    sponsor_id = partner.id,
+    sponsor_name = partner.name,
     disease_id = d.id,
     disease_name = d.name,
+    current_eff = cur_eff,
     target_cures = target_cures,
     payout = payout,
     cost = 0,
@@ -241,13 +287,13 @@ local function makeClinicalTrialOffer(world, hospital)
 end
 
 local function makeTvCrewOffer()
-  local sponsor = Rivals.getRival("st_greed")
+  local sponsor = Rivals.getRivalByArchetype("luxury")
   return {
     id = Rivals.nextId(),
     kind = "tv_crew",
     badge = "TV CREW",
     title = string.format("TV Audit (%dd, 0 deaths)", TV_CREW_DAYS),
-    summary = string.format("0 deaths for %dd: +%s and +%d Rep (death: %d Rep).",
+    summary = string.format("0 deaths for %dd (+15%% patient buzz): +%s and +%d Rep (death: %d Rep).",
       TV_CREW_DAYS, Rivals.formatCash(TV_CREW_CASH), TV_CREW_REP_WIN, TV_CREW_REP_FAIL),
     sponsor_id = sponsor.id,
     sponsor_name = "Medical TV Network",
@@ -274,7 +320,9 @@ local function makeLiquidationOffer(world, hospital, force_subtype)
     end
   end
 
-  local sponsor = (subtype == "research_parts") and Rivals.getRival("apex_research") or Rivals.getRival("st_greed")
+  local sponsor = (subtype == "research_parts")
+    and Rivals.getRivalByArchetype("research")
+    or Rivals.getRivalByArchetype("luxury")
   if subtype == "machine_refurb" then
     local cost = math.floor((1800 + math.random(0, 700)) / 50 + 0.5) * 50
     return {
@@ -475,6 +523,7 @@ local function executeOverflowTransfer(offer, w, hosp, u)
   if rival then
     rival.cash = math.max(1000, rival.cash - offer.payout)
   end
+  Rivals.syncToAIHospitals(w)
 
   local msg = string.format("Overflow Transfer accepted! Received %s upfront - %d %s patients arriving now!",
     Rivals.formatCash(offer.payout), spawned, offer.disease_name)
@@ -546,6 +595,7 @@ local function executeLiquidationAuction(offer, w, hosp, u)
     st.contracts_completed = st.contracts_completed + 1
     local rival = Rivals.getRival(offer.sponsor_id)
     if rival then rival.cash = rival.cash + offer.cost end
+    Rivals.syncToAIHospitals(w)
 
     local msg = string.format("Liquidation won (%s)! Refurbished %d hospital machine(s) with +25%% strength!",
       Rivals.formatCash(offer.cost), refurbished)
@@ -570,6 +620,7 @@ local function executeLiquidationAuction(offer, w, hosp, u)
     st.contracts_completed = st.contracts_completed + 1
     local rival = Rivals.getRival(offer.sponsor_id)
     if rival then rival.cash = rival.cash + offer.cost end
+    Rivals.syncToAIHospitals(w)
 
     local msg = string.format("Liquidation won (%s)! Bulk surplus data injected into your active research!",
       Rivals.formatCash(offer.cost))
@@ -659,7 +710,8 @@ function M.acceptOffer(offer_id, ui, world)
     msg = string.format("Clinical Trial started! Cure %d %s patients within %d days for %s + %d%% effectiveness!",
       active.target_cures, active.disease_name, active.days_left, Rivals.formatCash(active.payout), TRIAL_EFFECTIVENESS_BOOST)
   else
-    msg = string.format("TV Documentary Crew now filming! Survive %d days with 0 patient deaths for %s and +%d Rep!",
+    refreshWorldSpawnDates(w)
+    msg = string.format("TV Documentary Crew now filming (+15%% arrival buzz)! Survive %d days with 0 deaths for %s and +%d Rep!",
       active.days_left, Rivals.formatCash(active.payout), active.rep_win)
   end
   Rivals.addLog("CONTRACT", msg, w)
@@ -716,18 +768,19 @@ function M.onPatientCured(hospital, patient)
           hospital:receiveMoney(c.payout, "Clinical Trial Grant: " .. c.disease_name)
         end
         local cb = hospital.disease_casebook and hospital.disease_casebook[c.disease_id]
+        local old_eff = 90
         local new_eff = 100
         if cb then
-          local cur_eff = tonumber(cb.cure_effectiveness) or 90
-          new_eff = math.min(100, cur_eff + TRIAL_EFFECTIVENESS_BOOST)
+          old_eff = math.floor(tonumber(cb.cure_effectiveness) or 90)
+          new_eff = math.min(100, old_eff + TRIAL_EFFECTIVENESS_BOOST)
           cb.cure_effectiveness = new_eff
         end
         st.contracts_completed = st.contracts_completed + 1
         st.total_contract_earnings = st.total_contract_earnings + c.payout
         table.remove(st.active_contracts, i)
 
-        local msg = string.format("Clinical Trial COMPLETE! Earned %s and %s cure effectiveness boosted to %d%%!",
-          Rivals.formatCash(c.payout), c.disease_name, new_eff)
+        local msg = string.format("Clinical Trial COMPLETE! Earned %s and %s effectiveness boosted %d%% to %d%%!",
+          Rivals.formatCash(c.payout), c.disease_name, old_eff, new_eff)
         Rivals.addLog("TRIAL", msg, w)
         if w and w.ui then
           if w.ui.playSound then pcall(w.ui.playSound, w.ui, "cheer.wav") end
@@ -764,6 +817,7 @@ function M.onPatientDeath(hospital, patient)
       if hospital.unconditionalChangeReputation then
         hospital:unconditionalChangeReputation(rep_hit)
       end
+      refreshWorldSpawnDates(w)
       local msg = string.format("TV Documentary DISASTER! A patient died on camera (%d Reputation)!", rep_hit)
       Rivals.addLog("TV CREW", msg, w)
       if w and w.ui then
@@ -804,6 +858,7 @@ function M.onEndDay(world)
         st.contracts_completed = st.contracts_completed + 1
         st.total_contract_earnings = st.total_contract_earnings + c.payout
         table.remove(st.active_contracts, i)
+        refreshWorldSpawnDates(w)
 
         local msg = string.format("TV Documentary AIRED! Zero deaths during filming: +%s and +%d Reputation!",
           Rivals.formatCash(c.payout), c.rep_win or TV_CREW_REP_WIN)

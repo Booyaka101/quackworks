@@ -97,6 +97,20 @@ local function installHooks()
   local WorldCls = rawget(_G, "World")
   local HospitalCls = rawget(_G, "Hospital")
 
+  if WorldCls and type(WorldCls.updateSpawnDates) == "function" then
+    ModLoader.wrapMethod(WorldCls, "updateSpawnDates", function(orig, self, ...)
+      if Contracts.isTvCrewActive(self) and self.spawn_rate and self.spawn_rate > 0 then
+        local saved_rate = self.spawn_rate
+        self.spawn_rate = saved_rate * 1.15
+        local ok, r1, r2, r3 = pcall(orig, self, ...)
+        self.spawn_rate = saved_rate
+        if not ok then error(r1, 0) end
+        return r1, r2, r3
+      end
+      return orig(self, ...)
+    end, MOD_ID)
+  end
+
   if WorldCls and type(WorldCls.onEndDay) == "function" then
     ModLoader.wrapMethod(WorldCls, "onEndDay", function(orig, self, ...)
       local r1, r2 = orig(self, ...)

@@ -286,6 +286,7 @@ function M.runAutoTraining(hospital)
     end
 
     -- 2. Fill open lecture chairs with idle non-consultant doctors
+    -- Prefer trainees who can learn a specialism from this consultant, then those closest to promotion!
     if has_consultant and trainee_count < max_trainees and #idle_trainees > 0 then
       table.sort(idle_trainees, function(a, b)
         local la = canLearnSpecialismFrom(a, consultant)
@@ -293,7 +294,7 @@ function M.runAutoTraining(hospital)
         if la ~= lb then
           return la
         end
-        return (a.profile.skill or 0) < (b.profile.skill or 0)
+        return (a.profile.skill or 0) > (b.profile.skill or 0)
       end)
 
       while trainee_count < max_trainees and #idle_trainees > 0 and total_idle > min_reserve do

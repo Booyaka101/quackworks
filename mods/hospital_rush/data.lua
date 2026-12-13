@@ -1,9 +1,10 @@
 -- Hospital Rush: Mutators, Perks, Wave Scaling & Formatting Definitions
+-- Authentic Theme Hospital (1997) mechanics, exact 1:1 math & Bullfrog tone.
 -- Strictly local module (strict.lua & persistance.lua compliant).
 
 local M = {}
 
--- 6 distinct quarterly mutators with genuine gameplay effects
+-- 6 distinct quarterly mutators with 1:1 matching mechanics in engine.lua
 M.MUTATORS = {
   {
     id = "flu_surge",
@@ -11,8 +12,8 @@ M.MUTATORS = {
     short_tag = "FLU SURGE",
     accent = { red = 78, green = 148, blue = 98 },
     summary = "+50% patient arrivals, +25% bonus cure payouts!",
-    details = "A seasonal outbreak floods reception. Keep queues moving to cash in on hazard cure bonuses.",
-    adviser_msg = "Hospital Rush Mutator: FLU SURGE! Patient arrivals +50%, cure payouts +25% this quarter!",
+    details = "Ministry flu alert! 50% more level-valid visitors arrive; every cure earns a +25% hazard bonus.",
+    adviser_msg = "Hospital Rush Mutator: FLU SURGE! Arrivals +50% (level-valid diseases only), cure payouts +25% this quarter!",
   },
   {
     id = "heatwave",
@@ -20,8 +21,8 @@ M.MUTATORS = {
     short_tag = "HEATWAVE",
     accent = { red = 196, green = 98, blue = 58 },
     summary = "Faster heating & thirst, +20% drinks revenue!",
-    details = "Temperatures soar across the hospital. Dial back radiators and stock up on drinks machines!",
-    adviser_msg = "Hospital Rush Mutator: HEATWAVE! Patients get hot & thirsty faster, but drinks machines pay +20%!",
+    details = "A freak heatwave bakes the wards. Dial back radiators and cash in on +20% Drinks Machine sales.",
+    adviser_msg = "Hospital Rush Mutator: HEATWAVE! Turn down radiators to stay cool, and earn +20% on Drinks Machine sales!",
   },
   {
     id = "power_surge",
@@ -29,17 +30,17 @@ M.MUTATORS = {
     short_tag = "POWER SURGE",
     accent = { red = 186, green = 144, blue = 46 },
     summary = "50% faster machine wear, +$1,500 grant & repairs!",
-    details = "Unstable grid voltage strains equipment. Emergency grant awarded; handymen repair faster with +$100 bonus!",
-    adviser_msg = "Hospital Rush Mutator: POWER SURGE! +$1,500 maintenance grant! Machines wear faster, repairs are faster + $100 bonus!",
+    details = "Dodgy mains voltage strains machines! $1,500 grant paid; Handymen repair 50% faster + $100 bonus.",
+    adviser_msg = "Hospital Rush Mutator: POWER SURGE! +$1,500 maintenance grant! Machines wear 50% faster, repairs are 50% faster + $100 bonus!",
   },
   {
     id = "insurance_boom",
     name = "Insurance Boom",
     short_tag = "INSURANCE BOOM",
     accent = { red = 62, green = 128, blue = 182 },
-    summary = "+35% treatment payouts, stricter death penalty!",
-    details = "Insurers pay generous premiums, but malpractice scrutiny hits your reputation harder on fatalities.",
-    adviser_msg = "Hospital Rush Mutator: INSURANCE BOOM! Treatment income +35%, but patient deaths hit reputation much harder!",
+    summary = "+35% treatment payouts, -3 extra rep on deaths!",
+    details = "Insurers pay +35% across all bills, but malpractice lawyers add -3 extra reputation penalty per death.",
+    adviser_msg = "Hospital Rush Mutator: INSURANCE BOOM! Treatment income +35%, but patient deaths cost -3 extra reputation!",
   },
   {
     id = "vip_audit",
@@ -47,7 +48,7 @@ M.MUTATORS = {
     short_tag = "VIP AUDIT",
     accent = { red = 146, green = 88, blue = 178 },
     summary = "Bonus VIP visit scheduled with 2x cash reward!",
-    details = "Clean the corridors and rest your staff: a bonus VIP will visit this quarter offering double cash!",
+    details = "Ministry inspectors are on patrol! Keep corridors clean and staff rested for 2x VIP cash grants.",
     adviser_msg = "Hospital Rush Mutator: VIP AUDIT SEASON! A bonus VIP inspection is scheduled with 2x cash rewards!",
   },
   {
@@ -56,8 +57,8 @@ M.MUTATORS = {
     short_tag = "BREAKTHROUGH",
     accent = { red = 58, green = 158, blue = 166 },
     summary = "+60% research speed across all lab categories!",
-    details = "Your research lab is inspired! Staff your Research Department to unlock rooms & upgrades rapidly.",
-    adviser_msg = "Hospital Rush Mutator: RESEARCH BREAKTHROUGH! Research speed boosted by +60% all quarter!",
+    details = "Late-night lab espresso pays off! Your Research Dept generates +60% points across all categories.",
+    adviser_msg = "Hospital Rush Mutator: RESEARCH BREAKTHROUGH! Research Dept speed boosted by +60% all quarter!",
   },
 }
 
@@ -66,71 +67,71 @@ for _, mut in ipairs(M.MUTATORS) do
   M.MUTATOR_BY_ID[mut.id] = mut
 end
 
--- 8 stackable perks for the 3-choice Perk Draft dialog (all caps enforced in engine.lua)
+-- 8 stackable perks with exact 1:1 math caps & Bullfrog 1997 Theme Hospital flavor
 M.PERKS = {
   {
     id = "turbo_handymen",
     name = "Turbo Handymen",
     category = "OPS",
     accent = { red = 188, green = 122, blue = 52 },
-    effect = "+25% faster repair, watering & cleaning (max +150%) + fast stride",
-    flavor = "Caffeinated toolbelts keep machines humming and floors spotless.",
+    effect = "+25% faster repairs, watering & cleaning (max +150%) + fast walk",
+    flavor = "Triple-shot thermos flasks turn every Handyman into a one-man maintenance hurricane.",
   },
   {
     id = "research_grant",
     name = "Research Grant",
     category = "LAB",
     accent = { red = 56, green = 148, blue = 158 },
-    effect = "+30% research points generated per stack (max +150%)",
-    flavor = "Federal innovation funding accelerates every discovery and upgrade.",
+    effect = "+30% Research Dept points per stack (max +150%)",
+    flavor = "Whitehall paperwork finally cleared. More funding for dubious potions and shiny gadgets.",
   },
   {
     id = "ergonomic_chairs",
     name = "Ergonomic Chairs",
     category = "STAFF",
     accent = { red = 84, green = 148, blue = 96 },
-    effect = "-25% staff fatigue buildup per stack (max -75%)",
-    flavor = "Lumbar support keeps doctors, nurses & handymen fresh far longer.",
+    effect = "-25% fatigue for Doctors, Nurses & Handymen (max -75%)",
+    flavor = "Plush lumbar support keeps clinicians spry. Receptionists already sit all day.",
   },
   {
     id = "vip_insurance_deals",
     name = "VIP Insurance Deals",
     category = "CASH",
     accent = { red = 72, green = 122, blue = 188 },
-    effect = "+15% treatment & cure income per stack (max +75%)",
-    flavor = "Negotiated platinum tiers boost every patient payout.",
+    effect = "+15% treatment & cure payouts per stack (max +75%)",
+    flavor = "Platinum policy clauses ensure every Bloated Head and Slack Tongue pays top dollar.",
   },
   {
     id = "heavy_duty_machinery",
     name = "Heavy-Duty Machinery",
     category = "TECH",
     accent = { red = 154, green = 104, blue = 68 },
-    effect = "+25% starting strength on new & replaced machines (max +125%)",
-    flavor = "Reinforced casings withstand intense rush-wave patient loads.",
+    effect = "+25% starting durability on new & replaced machines (max +125%)",
+    flavor = "Cast-iron casings keep Inflators and Scanners from turning rooms into smoking craters.",
   },
   {
     id = "fast_track_residency",
     name = "Fast-Track Residency",
     category = "TRAIN",
     accent = { red = 138, green = 92, blue = 172 },
-    effect = "+35% doctor training speed per stack (max +175%)",
-    flavor = "Intensive clinical rounds turn juniors into specialists fast.",
+    effect = "+35% Doctor training & skill gain per stack (max +175%)",
+    flavor = "Accelerated skeleton lectures turn fresh Juniors into Consultants before lunch.",
   },
   {
     id = "hospital_prestige",
     name = "Hospital Prestige",
     category = "REP",
     accent = { red = 178, green = 142, blue = 54 },
-    effect = "-25% reputation loss cushion (max -75%) & +1 bonus rep per cure (max +5)",
-    flavor = "Glowing press coverage softens setbacks and rewards every cure.",
+    effect = "-25% rep loss cushion (max -75%) & +1 rep per cure (max +5)",
+    flavor = "Glowing tabloid coverage softens bad press and makes every cured patient sing your praises.",
   },
   {
     id = "bulk_medical_supply",
     name = "Bulk Medical Supply",
     category = "ECON",
     accent = { red = 92, green = 136, blue = 152 },
-    effect = "-20% staff hiring, room building & equipment cost (max -45%)",
-    flavor = "Wholesale contracts slash expansion and recruitment expenses.",
+    effect = "-20% staff hire, room build & object cost (max -45%)",
+    flavor = "Fell off the back of a medical lorry? No questions asked, just tidy wholesale discounts.",
   },
 }
 
@@ -139,7 +140,7 @@ for _, perk in ipairs(M.PERKS) do
   M.PERK_BY_ID[perk.id] = perk
 end
 
--- Wave spawn pressure multiplier: escalates smoothly each year, capped fairly
+-- Wave spawn pressure multiplier: escalates smoothly each year, capped fairly at 2.05x
 function M.getWaveSpawnMultiplier(wave)
   local w = math.max(1, tonumber(wave) or 1)
   return 1.0 + math.min(0.15 * (w - 1), 1.05)

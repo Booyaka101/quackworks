@@ -38,6 +38,21 @@ function M.plural(n, singular, plural_form)
   return tostring(n) .. " " .. (plural_form or (singular .. "s"))
 end
 
+-- Crisp comma-formatted money helper (delegates to ModLoader.formatMoney when present).
+function M.formatMoney(amount)
+  if ModLoader and ModLoader.formatMoney then
+    return ModLoader.formatMoney(amount)
+  end
+  local n = tonumber(amount) or 0
+  if n ~= n or n == math.huge or n == -math.huge then
+    return "$0"
+  end
+  local neg = n < 0
+  local s = tostring(math.floor(math.abs(n) + 0.5))
+  local out = s:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+  return (neg and "-$" or "$") .. out
+end
+
 local DEFAULT_POLICIES = {
   auto_training = false,
   auto_raise = false,

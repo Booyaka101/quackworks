@@ -113,8 +113,8 @@ function UIStaffHallOfFame:UIStaffHallOfFame(ui, initial_tab)
   end
   addColHeader(10, 72, "Medal")
   addColHeader(86, 138, "Name (Class)")
-  addColHeader(228, 158, "Traits")
-  addColHeader(390, 96, "Career Stats")
+  addColHeader(228, 142, "Traits")
+  addColHeader(374, 112, "Career Stats")
   addColHeader(490, 54, "Map")
 
   -- Scrollable List Rows (y = 112 .. 344)
@@ -132,12 +132,12 @@ function UIStaffHallOfFame:UIStaffHallOfFame(ui, initial_tab)
     local name_btn = name_panel:makeButton(0, 0, 138, ROW_HEIGHT, nil, self.onRowSelectClick)
     name_btn.row_index = i
 
-    local traits_panel = self:addBevelPanel(228, ry, 158, ROW_HEIGHT, base_col)
+    local traits_panel = self:addBevelPanel(228, ry, 142, ROW_HEIGHT, base_col)
     traits_panel:setLabel("", font, "left"):setAutoClip(true)
-    local traits_btn = traits_panel:makeButton(0, 0, 158, ROW_HEIGHT, nil, self.onRowSelectClick)
+    local traits_btn = traits_panel:makeButton(0, 0, 142, ROW_HEIGHT, nil, self.onRowSelectClick)
     traits_btn.row_index = i
 
-    local stats_panel = self:addBevelPanel(390, ry, 96, ROW_HEIGHT, base_col)
+    local stats_panel = self:addBevelPanel(374, ry, 112, ROW_HEIGHT, base_col)
     stats_panel:setLabel("", font, "center"):setAutoClip(true)
     stats_panel.lowered = true
 

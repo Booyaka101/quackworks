@@ -9,6 +9,7 @@ local policies = ModLoader.requireModFile("director_qol", "policies.lua")
 local alerts_audio = ModLoader.requireModFile("director_qol", "alerts_audio.lua")
 local unwrapStr = state.unwrapStr
 local plural = state.plural
+local formatMoney = state.formatMoney
 
 local col_bg = { red = 154, green = 146, blue = 198 }
 local col_caption = { red = 114, green = 106, blue = 162 }
@@ -298,7 +299,13 @@ function UIDirectorDashboard:refreshData()
       local room_names = {}
       local any_researched = false
       for _, mr in ipairs(item.missing_rooms) do
-        room_names[#room_names + 1] = unwrapStr(mr.name, mr.id) .. (mr.researched and "" or " (Research)")
+        local rtxt = unwrapStr(mr.name, mr.id)
+        if not mr.researched then
+          rtxt = rtxt .. " (Res.)"
+        elseif mr.build_cost and mr.build_cost > 0 then
+          rtxt = rtxt .. " (" .. formatMoney(mr.build_cost) .. ")"
+        end
+        room_names[#room_names + 1] = rtxt
         if mr.researched then
           any_researched = true
         end
@@ -316,7 +323,7 @@ function UIDirectorDashboard:refreshData()
       local badge_col = col_warn
       if #item.missing_rooms > 0 then
         if any_researched then
-          badge = item.is_diag_only and "DIAG" or "BUILD"
+          badge = item.is_diag_only and "DIAG" or "CURE"
           badge_col = item.patient_count > 0 and col_crit or col_warn
         else
           badge = "RES."
@@ -324,14 +331,34 @@ function UIDirectorDashboard:refreshData()
         end
       end
 
+      local action_lbl = "0 waiting"
+      local action_col = col_panel
+      if item.patient_count > 0 then
+        action_lbl = tostring(item.patient_count) .. " waiting"
+        action_col = col_crit
+      elseif (item.turned_away or 0) > 0 then
+        action_lbl = tostring(item.turned_away) .. " lost"
+        action_col = col_warn
+      elseif item.build_cost and item.build_cost > 0 then
+        action_lbl = formatMoney(item.build_cost)
+      end
+
+      local tip = string.format("%s - %s waiting, %d turned away",
+        item.is_diag_only and "Diagnosis Room needed" or "Cure Room needed",
+        plural(item.patient_count, "patient"), item.turned_away or 0)
+      if item.build_cost and item.build_cost > 0 then
+        tip = tip .. ", Cost: " .. formatMoney(item.build_cost)
+      end
+
       self.items[#self.items + 1] = {
         badge = badge,
         badge_col = badge_col,
         text = text,
-        action_label = item.patient_count > 0 and (tostring(item.patient_count) .. " waiting") or "0 waiting",
-        action_col = item.patient_count > 0 and col_crit or col_panel,
+        action_label = action_lbl,
+        action_col = action_col,
         clickable_main = false,
         clickable_action = false,
+        tooltip = tip,
       }
     end
 
@@ -343,7 +370,7 @@ function UIDirectorDashboard:refreshData()
         plural(#unbuilt, "disease"), plural(total_pts, "active patient")))
       self.summary_panel:setColour(total_pts > 0 and col_crit or col_warn)
     end
-    self.footer_panel:setLabel("BUILD: build room, RES.: research needed, STAFF: hire specialist.")
+    self.footer_panel:setLabel("CURE: cure room, DIAG: diag room, RES.: research, STAFF: hire.")
 
   elseif tab == "alerts" then
     local alerts = analytics.getBottlenecksAndAlerts(hosp)
@@ -425,6 +452,8 @@ function UIDirectorDashboard:refreshData()
       end
     end
 
+    local workloads = analytics.getHandymanPlotWorkloads(hosp)
+
     for _, h in ipairs(handymen) do
       local name = unwrapStr(h.profile and h.profile:getFullName(), "Handyman")
       local fatigue = math.floor((h:getAttribute("fatigue") or 0) * 100 + 0.5)
@@ -432,7 +461,7 @@ function UIDirectorDashboard:refreshData()
       if h.going_to_staffroom then
         status = "Resting"
       elseif h.task and h.task.object and h.task.object.object_type then
-        status = "Task: " .. unwrapStr(h.task.object.object_type.name, h.task.object.object_type.id)
+        status = unwrapStr(h.task.object.object_type.name, h.task.object.object_type.id)
       elseif h.dynamic_text then
         local dtxt = unwrapStr(h.dynamic_text, "")
         if dtxt ~= "" then
@@ -447,11 +476,19 @@ function UIDirectorDashboard:refreshData()
 
       local zone_nr = h.parcelNr or 0
       local zone_lbl = handyman_ai.getParcelLabel(zone_nr)
+      local wl = workloads[zone_nr] or { repairing = 0, watering = 0, cleaning = 0, total = 0 }
+      local load_str = string.format("%dr %dp %dl", wl.repairing, wl.watering, wl.cleaning)
+
+      local p_rep = math.floor(((h.getPriority and h:getPriority("repairing")) or 0.33) * 100 + 0.5)
+      local p_wat = math.floor(((h.getPriority and h:getPriority("watering")) or 0.33) * 100 + 0.5)
+      local p_cln = math.floor(((h.getPriority and h:getPriority("cleaning")) or 0.33) * 100 + 0.5)
+      local tip = string.format("%s (%s) - R:%d%% W:%d%% C:%d%% - Zone open: %d rep, %d plt, %d lit",
+        name, status, p_rep, p_wat, p_cln, wl.repairing, wl.watering, wl.cleaning)
 
       self.items[#self.items + 1] = {
         badge = "P" .. tostring(cur_parcel),
         badge_col = (zone_nr ~= 0 and cur_parcel == zone_nr) and col_ok or col_neutral,
-        text = string.format("%s - Fat %d%% - %s", name, fatigue, status),
+        text = string.format("%s (%d%%) - %s - %s", name, fatigue, load_str, status),
         action_label = zone_lbl,
         action_col = zone_nr == 0 and col_btn or col_ok,
         clickable_main = true,
@@ -459,22 +496,30 @@ function UIDirectorDashboard:refreshData()
         target_type = "entity",
         target = h,
         handyman = h,
-        tooltip = "Click to scroll camera to " .. name,
+        tooltip = tip,
         action_tooltip = "Click to cycle assigned plot (All Plots or owned plots)",
       }
     end
 
+    local tot = workloads[0] or { repairing = 0, watering = 0, cleaning = 0, total = 0 }
     local plot_list = {}
     if hosp.ownedPlots then
       for _, pid in ipairs(hosp.ownedPlots) do
         plot_list[#plot_list + 1] = tostring(pid)
       end
     end
-    local urgent_str = state.data.policies.urgent_repair_priority and "ON" or "OFF"
-    self.summary_panel:setLabel(string.format("%s - Owned Plots: %s - Urgent Repair: %s",
-      plural(#handymen, "Handyman", "Handymen"), #plot_list > 0 and table.concat(plot_list, ", ") or "1", urgent_str))
+    local plot_summary
+    if #plot_list == 0 then
+      plot_summary = "Plot 1"
+    elseif #plot_list <= 4 then
+      plot_summary = "Plots " .. table.concat(plot_list, ", ")
+    else
+      plot_summary = tostring(#plot_list) .. " plots"
+    end
+    self.summary_panel:setLabel(string.format("%s - Open: %dr %dp %dl (%s)",
+      plural(#handymen, "Handyman", "Handymen"), tot.repairing, tot.watering, tot.cleaning, plot_summary))
     self.summary_panel:setColour(col_panel)
-    self.footer_panel:setLabel("Click Plot button to cycle zone, or click name to jump camera.")
+    self.footer_panel:setLabel("Zone open: r=rep, p=plant, l=litter. Click Plot or name.")
 
   elseif tab == "policies" then
     self.items = self:buildPolicyItems(hosp)

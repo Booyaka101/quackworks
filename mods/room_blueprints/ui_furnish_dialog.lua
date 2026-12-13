@@ -195,10 +195,10 @@ function UICorridorFurnisher:refreshPlan()
   end
 
   local lines = {
-    string.format("  Radiators: +%d (have %d) - Even wall heat", c.radiator, e.radiator),
-    string.format("  Benches: +%d (have %d) - Near room doors", c.bench, e.bench),
+    string.format("  Radiators: +%d (have %d) - Coldest walls first", c.radiator, e.radiator),
+    string.format("  Benches: +%d (have %d) - Near room queues", c.bench, e.bench),
     string.format("  Bins: +%d (have %d) - Plants: +%d (have %d)", c.bin, e.bin, c.plant, e.plant),
-    string.format("  Drinks Machines: +%d (have %d) - Well spaced", c.drinks_machine, e.drinks_machine),
+    string.format("  Drinks: +%d (have %d) - Waiting corridors", c.drinks_machine, e.drinks_machine),
     "  Doors, entrances, reception, and halls stay clear.",
     "  " .. cost_line,
   }

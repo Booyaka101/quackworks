@@ -216,9 +216,10 @@ function M.planPlot(world, hospital, parcel_id)
   local map_w, map_h = world.map.width, world.map.height
   local player_id = hospital:getPlayerIndex()
 
-  -- Collect room door anchor tiles and protect a 1-tile clearance buffer around every door
+  -- Collect room door anchor tiles and protect a clearance buffer around every door
   local protected = {}
   local door_points = {}
+  local entrance_points = {}
   local function markProtectedRadius(cx, cy, radius)
     for dy = -radius, radius do
       for dx = -radius, radius do
@@ -293,6 +294,7 @@ function M.planPlot(world, hospital, parcel_id)
               map:getCellFlags(nx, ny, nflags)
               if not nflags.hospital then
                 markProtectedRadius(x, y, 2)
+                entrance_points[#entrance_points + 1] = { x = x, y = y }
                 break
               end
             end
@@ -366,6 +368,18 @@ function M.planPlot(world, hospital, parcel_id)
             local d = manhattan(x, y, dp.x, dp.y)
             if d < min_dd then min_dd = d end
           end
+          local min_ed = 999
+          for _, ep in ipairs(entrance_points) do
+            local d = manhattan(x, y, ep.x, ep.y)
+            if d < min_ed then min_ed = d end
+          end
+          local tile_temp = nil
+          if map.getCellTemperature then
+            local ok_t, t_val = pcall(map.getCellTemperature, map, x, y)
+            if ok_t and type(t_val) == "number" then
+              tile_temp = t_val
+            end
+          end
           wall_candidates[#wall_candidates + 1] = {
             x = x,
             y = y,
@@ -374,6 +388,8 @@ function M.planPlot(world, hospital, parcel_id)
             build_walls = build_walls,
             buildable = flags.buildable == true,
             min_door_dist = min_dd,
+            min_entrance_dist = min_ed,
+            temp = tile_temp,
           }
         end
       end
@@ -512,20 +528,29 @@ function M.planPlot(world, hospital, parcel_id)
 
   local n_corr = #corridor_tiles
 
-  -- 1. Radiators: farthest-point spacing for uniform heating across the plot
+  -- 1. Radiators: hunt real cold spots (getCellTemperature) + even wall spacing
   if isObjectAvailable("radiator", hospital, world) then
     local target = math.max(2, math.min(12, math.floor(n_corr / 28) + 1))
     local min_d2 = 7 * 7
     while #placed_by_id.radiator < target do
-      local best_cand, best_dir, best_score = nil, nil, -1
+      local best_cand, best_dir, best_score = nil, nil, -999999
       for _, cand in ipairs(wall_candidates) do
         local dir = canPlaceSide(cand, "radiator")
         if dir then
           local d2 = minDistToList(cand.x, cand.y, placed_by_id.radiator)
-          if d2 >= min_d2 and d2 > best_score then
-            best_score = d2
-            best_cand = cand
-            best_dir = dir
+          if d2 >= min_d2 then
+            local cold_bonus = 0
+            if cand.temp ~= nil then
+              -- Strongly prioritize tiles below 0.34 comfort ceiling (especially cold spots < 0.24)
+              cold_bonus = math.max(0, (0.36 - cand.temp) * 140)
+            end
+            local spread_bonus = math.min(35, math.sqrt(d2))
+            local score = cold_bonus + spread_bonus
+            if score > best_score then
+              best_score = score
+              best_cand = cand
+              best_dir = dir
+            end
           end
         end
       end
@@ -534,7 +559,7 @@ function M.planPlot(world, hospital, parcel_id)
     end
   end
 
-  -- 2. Benches: near room doors, never blocking doorways or tight hallways
+  -- 2. Benches: cluster within 3-6 tiles of room doors where patient queues actually sit
   if isObjectAvailable("bench", hospital, world) then
     local target = math.max(2, math.min(10, math.max(#plot_doors * 2, math.floor(n_corr / 35))))
     local min_d2 = 2 * 2
@@ -545,9 +570,13 @@ function M.planPlot(world, hospital, parcel_id)
         if dir then
           local d2 = minDistToList(cand.x, cand.y, placed_by_id.bench)
           if d2 >= min_d2 then
-            -- Prefer tiles close to room doors (distance 2..6), with mild spread across plot
-            local door_bonus = (cand.min_door_dist <= 6) and (30 - cand.min_door_dist * 3) or 0
-            local spread_bonus = math.min(20, math.sqrt(d2))
+            local door_bonus = 0
+            if cand.min_door_dist >= 2 and cand.min_door_dist <= 6 then
+              door_bonus = 55 - math.abs(cand.min_door_dist - 4) * 8
+            elseif cand.min_door_dist <= 9 then
+              door_bonus = 24 - (cand.min_door_dist - 6) * 5
+            end
+            local spread_bonus = math.min(18, math.sqrt(d2))
             local score = door_bonus + spread_bonus
             if score > best_score then
               best_score = score
@@ -563,7 +592,36 @@ function M.planPlot(world, hospital, parcel_id)
     end
   end
 
-  -- 3. Bins: spaced along North/West walls near doors (essential hygiene, low cost)
+  -- 3. Drinks Machines: place near high-traffic waiting corridors (near doors & benches), well spaced
+  if isObjectAvailable("drinks_machine", hospital, world) then
+    local target = math.max(1, math.min(4, math.floor(n_corr / 85) + 1))
+    local min_d2 = 10 * 10
+    while #placed_by_id.drinks_machine < target do
+      local best_cand, best_dir, best_fk, best_score = nil, nil, nil, -999999
+      for _, cand in ipairs(wall_candidates) do
+        local dir, _, _, fk = canPlaceSolidWithFront(cand)
+        if dir then
+          local d2 = minDistToList(cand.x, cand.y, placed_by_id.drinks_machine)
+          if d2 >= min_d2 then
+            local door_bonus = (cand.min_door_dist <= 8) and (36 - cand.min_door_dist * 3) or 0
+            local bench_d = math.sqrt(minDistToList(cand.x, cand.y, placed_by_id.bench))
+            local bench_bonus = (bench_d <= 6) and (28 - bench_d * 3) or 0
+            local score = door_bonus + bench_bonus + math.min(20, math.sqrt(d2))
+            if score > best_score then
+              best_score = score
+              best_cand = cand
+              best_dir = dir
+              best_fk = fk
+            end
+          end
+        end
+      end
+      if not best_cand then break end
+      commitItem("drinks_machine", best_cand.x, best_cand.y, best_dir, true, best_fk)
+    end
+  end
+
+  -- 4. Bins: place right near Drinks Machines & Benches where patients drop cans & litter
   if isObjectAvailable("bin", hospital, world) then
     local target = math.max(2, math.min(10, math.floor(n_corr / 34) + 1))
     local min_d2 = 6 * 6
@@ -574,8 +632,12 @@ function M.planPlot(world, hospital, parcel_id)
         if dir then
           local d2 = minDistToList(cand.x, cand.y, placed_by_id.bin)
           if d2 >= min_d2 then
-            local door_bonus = (cand.min_door_dist <= 7) and (18 - cand.min_door_dist) or 0
-            local score = door_bonus + math.min(20, math.sqrt(d2))
+            local drink_d = math.sqrt(minDistToList(cand.x, cand.y, placed_by_id.drinks_machine))
+            local drink_bonus = (drink_d <= 5) and (48 - drink_d * 7) or 0
+            local bench_d = math.sqrt(minDistToList(cand.x, cand.y, placed_by_id.bench))
+            local bench_bonus = (bench_d <= 5) and (28 - bench_d * 4) or 0
+            local door_bonus = (cand.min_door_dist <= 7) and (16 - cand.min_door_dist) or 0
+            local score = drink_bonus + bench_bonus + door_bonus + math.min(16, math.sqrt(d2))
             if score > best_score then
               best_score = score
               best_cand = cand
@@ -589,7 +651,7 @@ function M.planPlot(world, hospital, parcel_id)
     end
   end
 
-  -- 4. Plants: decorative corners & walls for attractiveness
+  -- 5. Plants: near hospital entrances & main corridors to maximize VIP decor impressions
   if isObjectAvailable("plant", hospital, world) then
     local target = math.max(2, math.min(10, math.floor(n_corr / 38) + 1))
     local min_d2 = 7 * 7
@@ -599,8 +661,10 @@ function M.planPlot(world, hospital, parcel_id)
         if canPlacePlant(cand) then
           local d2 = minDistToList(cand.x, cand.y, placed_by_id.plant)
           if d2 >= min_d2 then
-            local corner_bonus = (#cand.walls >= 2) and 25 or 0
-            local score = corner_bonus + math.min(25, math.sqrt(d2))
+            local ent_bonus = (cand.min_entrance_dist <= 10) and (42 - cand.min_entrance_dist * 3) or 0
+            local door_bonus = (cand.min_door_dist <= 8) and (20 - cand.min_door_dist * 2) or 0
+            local corner_bonus = (#cand.walls >= 2) and 18 or 0
+            local score = ent_bonus + door_bonus + corner_bonus + math.min(20, math.sqrt(d2))
             if score > best_score then
               best_score = score
               best_cand = cand
@@ -613,31 +677,26 @@ function M.planPlot(world, hospital, parcel_id)
     end
   end
 
-  -- 5. Drinks Machines: highest-cost luxury, placed last so partial budgets buy essentials first
-  if isObjectAvailable("drinks_machine", hospital, world) then
-    local target = math.max(1, math.min(4, math.floor(n_corr / 85) + 1))
-    local min_d2 = 10 * 10
-    while #placed_by_id.drinks_machine < target do
-      local best_cand, best_dir, best_fk, best_score = nil, nil, nil, -999999
-      for _, cand in ipairs(wall_candidates) do
-        local dir, _, _, fk = canPlaceSolidWithFront(cand)
-        if dir then
-          local d2 = minDistToList(cand.x, cand.y, placed_by_id.drinks_machine)
-          if d2 >= min_d2 then
-            local door_bonus = (cand.min_door_dist <= 8) and (20 - cand.min_door_dist) or 0
-            local score = door_bonus + math.min(25, math.sqrt(d2))
-            if score > best_score then
-              best_score = score
-              best_cand = cand
-              best_dir = dir
-              best_fk = fk
-            end
-          end
-        end
-      end
-      if not best_cand then break end
-      commitItem("drinks_machine", best_cand.x, best_cand.y, best_dir, true, best_fk)
-    end
+  -- Reorder final item list strictly essential-first so partial budgets buy essentials first:
+  -- 1. Radiators -> 2. Benches -> 3. Bins -> 4. Plants -> 5. Drinks Machines
+  local PRIORITY = {
+    radiator = 1,
+    bench = 2,
+    bin = 3,
+    plant = 4,
+    drinks_machine = 5,
+  }
+  for idx, it in ipairs(planned_items) do
+    it._seq = idx
+  end
+  table.sort(planned_items, function(a, b)
+    local pa = PRIORITY[a.id] or 9
+    local pb = PRIORITY[b.id] or 9
+    if pa ~= pb then return pa < pb end
+    return a._seq < b._seq
+  end)
+  for _, it in ipairs(planned_items) do
+    it._seq = nil
   end
 
   -- Tally total & affordable counts
