@@ -1,14 +1,15 @@
 # CorsixTH+
 
-A pure-Lua Mod Loader, native Mod Manager UI, HUD Quick-Bar, and seven flagship gameplay, expansion, simulation, and QoL mods for **CorsixTH v0.70.3** (Lua 5.5), built to feel native at both 640x480 (`ui_scale = 1`) and 4K (`ui_scale = 3`) while keeping savegames 100% vanilla-loadable.
+A pure-Lua Mod Loader, native Mod Manager UI, HUD Quick-Bar, Main Menu **Game Modes Hub**, seven flagship gameplay/expansion/QoL mods, and four playable **Total-Conversion Game Modes** (11 mods total) for **CorsixTH v0.70.3** (Lua 5.5), built to feel native at both 640x480 (`ui_scale = 1`) and 4K (`ui_scale = 3`) while keeping savegames 100% vanilla-loadable.
 
 ## What's Included
 
-### Mod Loader, Mod Manager & Native HUD Quick-Bar (`loader/`)
+### Mod Loader, Mod Manager, HUD Quick-Bar & Game Modes Hub (`loader/`)
 - Automatic mod discovery in `%APPDATA%\CorsixTH\Mods\<mod_id>\` via `mod.lua` manifests.
-- Native `UIResizable` **Mod Manager** dialog (`F9`, Main Menu **Mods** button, and in-game top-bar **MODS** / **OPTIONS** menus) with enable/disable checkboxes, one-click **Defaults** reset, **Quick-Bar ON/OFF** toggle, version/author/hotkey/status inspector, load-error reporting, smooth scrolling across 6+ mods, and one-click restart.
-- **Native HUD Quick-Bar (`UICorsixQuickBar`, `Ctrl+Shift+B`)**: Compact, toggleable top-left pill bar giving 1-click access to all 7 mods (`Rooms`, `Map: OFF/Thermal/Queues/Hygiene/Zones`, `Director` / `! N Unbuilt` alert, `Staff`, `Market` / `! Poach Bid` alert, `Diseases`, `Rush` / `DRAFT READY!` / `BOSS W3 Q4!`, `Speed`, 1-click `5x` Turbo toggle, and `Mods`) without memorizing hotkeys. Automatically hides during fullscreen dialogs, Map Editor, and Main Menu, and persists preference cleanly.
-- **Shared Rendering & Docking Framework (`attachDockCard`, `registerHudPill`, `registerWorldCanvasLayer`, `registerMapOverlay`)**: Fault-isolated docking onto vanilla CorsixTH dialogs with edge-flipping and zero-orphan cleanup, ordered world-space canvas layers strictly above the map and below all UI dialogs, and an exclusive Layer-4 Floor Heatmap coordinator (`Ctrl+Shift+V`) with guaranteed zero-leak cleanup on switch, placement, save, or exit.
+- Native `UIResizable` **Mod Manager** dialog (`F9`, Main Menu **Mods** button, and in-game top-bar **MODS** / **OPTIONS** menus) with enable/disable checkboxes, one-click **Defaults** reset, **Quick-Bar ON/OFF** toggle, version/author/hotkey/status inspector, load-error reporting, smooth scrolling across 11+ mods, and one-click restart.
+- **Total-Conversion Game Modes Hub (`UIGameModesMenu`, Main Menu "Game Modes" button & Quick-Bar `Mode` pill)**: Pick Classic Theme Hospital or any registered Total-Conversion Mode with Level 1-12 & Easy/Medium/Hard selectors, launch directly from the Main Menu, or switch cleanly in-place with strict per-savegame mode isolation (`ModData\loader\gamemode.lua`, zero leakage into Classic saves).
+- **Native HUD Quick-Bar (`UICorsixQuickBar`, `Ctrl+Shift+B`)**: Compact, toggleable top-left pill bar giving 1-click access to all mods and the active Game Mode (`Rooms`, `Map: OFF/Thermal/Queues/Hygiene/Zones`, `Director` / `! N Unbuilt` alert, `Staff`, `Market` / `! Poach Bid` alert, `Diseases`, `Mode`, `Rush` / `DRAFT READY!` / `BOSS W3 Q4!`, `Speed`, 1-click `5x` Turbo toggle, and `Mods`) without memorizing hotkeys. Automatically hides during fullscreen dialogs, Map Editor, and Main Menu, and persists preference cleanly.
+- **Shared Rendering, Docking & Game-Mode Framework (`attachDockCard`, `registerHudPill`, `registerWorldCanvasLayer`, `registerMapOverlay`, `registerGameMode`)**: Fault-isolated docking onto vanilla CorsixTH dialogs with edge-flipping and zero-orphan cleanup, ordered world-space canvas layers strictly above the map and below all UI dialogs, an exclusive Layer-4 Floor Heatmap coordinator (`Ctrl+Shift+V`), and exclusive Total-Conversion Game Mode lifecycle management.
 - Fault-isolated `ModLoader.wrapMethod`, `ModLoader.on` / `ModLoader.emit` cross-mod event bus, `"window_focus"` alt-tab hook, `ModLoader.isMapEditor` isolation, `ModLoader.unwrapString` (`TH.stringProxy` helper), `ModLoader.sanitizeFont01V` and `ModLoader.formatMoney` UI helpers, pure-Lua GUI-safe clipboard helpers (`getClipboardText` / `setClipboardText`, mirrored to `%APPDATA%\CorsixTH\clipboard.txt`), crash-resilient per-mod storage under `%APPDATA%\CorsixTH\ModData\<mod_id>\` with `.bak` auto-recovery, and automatic pre-save cleanup of transient mod windows (`mod_transient = true`) so CorsixTH's `persistance.lua` savegames stay clean and vanilla-compatible even if mods are later disabled.
 
 ---
@@ -78,6 +79,32 @@ Adds 6 brand-new, save-safe, animation-verified 1997 Bullfrog multi-stage condit
 
 ---
 
+## Total-Conversion Game Modes (Launch from Main Menu "Game Modes")
+
+Each mode is strictly isolated via `ModLoader.isGameModeActive(id)` and persisted per savegame snapshot, so Classic Theme Hospital saves stay 100% untouched unless you launch or activate a mode:
+
+### 8. 911 Trauma Command (`mods/mode_trauma_911/`, `Ctrl+Shift+1`)
+Turns Theme Hospital into a high-adrenaline Emergency Triage & Disaster Command game:
+- **Escalating Disaster Waves (DEFCON 1 to 5 & Endless)**: Every 18-26 days, spawns low-HP (`30%-55%`) mass-casualty waves (*10-Car Highway Pileup*, *Bio-Lab Chemical Spill*, *Midnight Concert Stampede*, *Alien Crash Site*) strictly from map-valid diseases.
+- **Golden Hour Payouts & 3 DEFCON Protocols**: Fast cures earn up to `2.5x` Golden Hour cash bonuses while Code Blue deaths trigger `-$250` malpractice penalties; deploy **Divert Ambulances ($600, +10d)**, **Adrenaline Surge ($800, +25% HP hospital-wide)**, and **Code Blue Airlift ($1,200, +40% staff speed for 12d)**.
+
+### 9. Back-Alley Syndicate (`mods/mode_black_market/`, `Ctrl+Shift+2`)
+Transforms your clinic into an underground black-market medical empire:
+- **Ministry Heat (`0%-100%`) & Shady Toggles**: Toggle **Smuggled Surplus Gear** (`-40%` machine cost, `65%` durability, `+5%` Heat) and **Cut-Rate Experimental Drugs** (`+55%` cure profit, `10%` side-effect risk). Push Heat to `85%+` and face a **15-day Ministry Raid Countdown** (`$3,500` fine & `-40` Rep unless cooled below `70%`).
+- **Underground Ops & 3 Permanent Upgrades**: **Bribe VIP / Inspector ($1,200)**, **Launder Records ($850)**, **Off-Book VIP Contracts (+$3,000 Dirty Cash)**, **Sabotage Rival Clinic ($1,400 + Daily Quack scoop)**, plus permanent *Fake Medical Diplomas*, *Offshore Cayman Account*, and *Bribed Dispatchers*.
+
+### 10. Chief Surgeon RPG (`mods/mode_chief_rpg/`, `Ctrl+Shift+3`)
+Play as a physical Hero Doctor avatar (`Dr. <Your Name>`) with XP, levels, and active powers:
+- **Physical Hero Avatar & Progression (Lv 1 to Lv 20)**: Spawns your persistent, quit-protected Chief Doctor with **Jump to Chief** and **Follow Camera** controls, earning XP from diagnoses, cures, surgery, research, and teaching to climb from *Intern* to *Medical Legend*.
+- **3-Branch Skill Tree & 3 Active Abilities**: Upgrade *Sharp Insight*, *Golden Scalpel*, *Iron Endurance*, and *Mentor Aura*, and cast **Miracle Diagnosis** (100% instant diagnosis for 12d), **24-Hour Shift** (0% fatigue & `+50%` speed for 15d), and **Field Rescue** (`+35%` HP & `+20%` happiness to all waiting patients).
+
+### 11. Roguelite Draft Climb (`mods/mode_roguelite_draft/`, `Ctrl+Shift+4`)
+Reworks Theme Hospital's fixed room progression into a replayable roguelite deckbuilder climb:
+- **Procedural Tech-Tree Lock & Stage Climb**: Starts fresh runs with only *GP Office*, *Staff Room*, and *Toilets* unlocked (filtering patient waves strictly to unlocked rooms so you never face impossible diseases), launching **Starter Draft #1** immediately and awarding new drafts on every Stage Clear (`10, 15, 20...` cures) or 35-day drop.
+- **8 Department Packs & 8 Game-Changing Relics**: Draft 1 of 3 Department Packs (including *Land Expansion Grant* for a free map plot) with 1 reroll per draft, plus powerful Relics (*Titanium Parts*, *Overclocked GP*, *Tax Haven*, *Patient Magnet*, *VIP Red Carpet*, *Zero-Interest Gov Grant*, *Instant Blueprints*, *Miracle Ward*) every 2nd Stage.
+
+---
+
 ## Hotkeys & Menu Access
 
 | Hotkey | Action | Scope |
@@ -87,6 +114,10 @@ Adds 6 brand-new, save-safe, animation-verified 1997 Bullfrog multi-stage condit
 | `Ctrl+Shift+V` | Cycle Floor Heatmaps (Thermal / Queues / Hygiene / Zones / OFF) | In-Game |
 | `Ctrl+Shift+N` | Toggle *The Daily Quack* Hospital Gazette | In-Game |
 | `Ctrl+Shift+D` | Toggle Bullfrog Disease Expansion Codex | In-Game |
+| `Ctrl+Shift+1` | Toggle 911 Trauma Command HUD (when mode active) | In-Game |
+| `Ctrl+Shift+2` | Toggle Back-Alley Syndicate HUD (when mode active) | In-Game |
+| `Ctrl+Shift+3` | Toggle Chief Surgeon RPG Command (when mode active) | In-Game |
+| `Ctrl+Shift+4` | Toggle Roguelite Draft Climb HUD (when mode active) | In-Game |
 | `F6` | Toggle Room Blueprints & Relocator | In-Game |
 | `Ctrl+Shift+C` | Copy hovered room to Blueprints (or open Pick Copy) | In-Game |
 | `Ctrl+Shift+F` | Open Corridor Auto-Furnisher & Auto-Thermostat | In-Game |
@@ -124,7 +155,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 `
 What `install.ps1` does:
 1. Backs up vanilla `CorsixTH.lua` to `CorsixTH.lua.vanilla` once (never overwrites an existing backup).
 2. Injects a single idempotent bootstrap block into `CorsixTH.lua` before `assert(TheApp:init())`.
-3. Copies `loader\mod_loader.lua`, `loader\mod_manager_dialog.lua`, and `loader\hud_quickbar.lua` into `<GameDir>\Lua\`.
+3. Copies `loader\mod_loader.lua`, `loader\mod_manager_dialog.lua`, `loader\hud_quickbar.lua`, and `loader\game_modes_dialog.lua` into `<GameDir>\Lua\`.
 4. Copies all mods from `mods\*` into `%APPDATA%\CorsixTH\Mods\` while preserving `%APPDATA%\CorsixTH\ModData\` and `mods_enabled.lua`.
 
 ### Check Install Status
@@ -144,12 +175,12 @@ powershell -ExecutionPolicy Bypass -File .\uninstall.ps1 -RemoveMods -RemoveData
 ```
 
 ### Verification Harness
-Run static Lua 5.5 syntax (against CorsixTH's bundled `lua.dll`), manifest, and `strict.lua` lints across all 7 mods:
+Run static Lua 5.5 syntax (against CorsixTH's bundled `lua.dll`), manifest, and `strict.lua` lints across all 11 mods:
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\tests\verify.ps1 -SkipLive -RequireAllMods
 ```
 
-Run full live verification (uninstall/install round-trip, idempotency, real CorsixTH boot, automated in-game UI/feature tests across all 7 mods, save/load round-trip, Map Editor safety, and gamelog/stdout audit):
+Run full live verification (uninstall/install round-trip, idempotency, real CorsixTH boot, automated in-game UI/feature tests across all 11 mods and 4 Total-Conversion Game Modes, save/load round-trip, Map Editor safety, and gamelog/stdout audit):
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\tests\verify.ps1 -RequireAllMods -TestUninstall -E2E
 ```

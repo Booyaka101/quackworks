@@ -1,4 +1,4 @@
--- Automated Round 7 CorsixTH+ 3.0 ("Director's Cut") 7-Mod Verification & 4K Showcase Driver.
+-- Automated Round 8 CorsixTH+ 4.0 (11-Mod + 4 Total-Conversion Game Modes) E2E Verification & 4K Showcase Driver.
 -- Runs LIVE in CorsixTH v0.70.3 at 4K (ui_scale = 3) with all 6 flagship mods active:
 --   1. Loader shared utilities (unwrapString, sanitizeFont01V, formatMoney, emit, isMapEditor)
 --   2. Room Blueprints (1-click Paste & Import CTHBP1 w/ custom name, 6 Starters, 90-deg Rotation,
@@ -174,7 +174,11 @@ local steps = {}
 -- Step 1: Verify Loader Round 4 shared utilities & all 6 flagship mods active
 steps[#steps + 1] = function(app, world, ui)
   local mods = ModLoader.getMods()
-  assert_ok(type(mods) == "table" and #mods >= 7, "ModLoader discovered all 7 flagship mods + driver (" .. tostring(mods and #mods) .. ")")
+  assert_ok(type(mods) == "table" and #mods >= 11, "ModLoader discovered all 11 flagship mods + driver (" .. tostring(mods and #mods) .. ")")
+  local gmodes = ModLoader.getGameModes and ModLoader.getGameModes() or {}
+  assert_ok(#gmodes == 4, "ModLoader registered all 4 Total-Conversion Game Modes (" .. tostring(#gmodes) .. ")")
+  assert_ok(ModLoader.getActiveGameMode and ModLoader.getActiveGameMode() == nil,
+    "Loaded Classic save starts in Classic Mode (zero Game Mode leakage)")
   for _, m in ipairs(mods) do
     if m.id ~= "_verify_driver" then
       assert_ok(m.loaded == true and m.error == nil, "Mod '" .. tostring(m.id) .. "' loaded cleanly", m.error)
@@ -1338,18 +1342,142 @@ steps[#steps + 1] = function(app, world, ui)
   end)
   assert_ok(post_ok, "60 post-load live simulation ticks ran cleanly with 0 errors", post_err)
 
-  -- Transition to Map Editor -> Main Menu to verify full lifecycle cleanup!
+  -- Round 8: Test Total-Conversion Game Modes 1, 2, 3 (in-place activation, live gameplay, 4K showcase, Save/Load!)
+  -- Mode 1: 911 Trauma Command ("trauma_911") + 29_mode_trauma_911.png
+  local trauma_eng = ModLoader.requireModFile("mode_trauma_911", "engine.lua")
+  ModLoader.activateGameModeInPlace("trauma_911")
+  assert_ok(ModLoader.isGameModeActive("trauma_911") == true and ModLoader.isGameModeActive("black_market") == false,
+    "Activated Game Mode 1: 911 Trauma Command exclusively")
+  if ui.hospital.balance < 15000 then ui.hospital.balance = 25000 end
+  local w_ok = trauma_eng.triggerDisasterWave(TheApp.world, TheApp.ui)
+  assert_ok(w_ok ~= false and trauma_eng.getActiveVictimCount() >= 1,
+    "911 Trauma Command spawned live disaster wave victims (" .. tostring(trauma_eng.getActiveVictimCount()) .. ")")
+  assert_ok(trauma_eng.computeGoldenHourMultiplier(0) >= 2.0,
+    "911 Trauma Command Golden Hour multiplier active (>= 2.0x)")
+  local adr_ok = trauma_eng.activateAdrenalineSurge(TheApp.ui)
+  assert_ok(adr_ok ~= false, "911 Trauma Command Adrenaline Surge protocol fired cleanly")
+  ModLoader.getGameMode("trauma_911").open_ui(TheApp.ui, app)
+  wait_until_tick = tick_counter + 8
+end
+steps[#steps + 1] = function(app, world, ui)
+  local UITraumaPanel = rawget(_G, "UITraumaPanel")
+  local trauma_eng = ModLoader.requireModFile("mode_trauma_911", "engine.lua")
+  assert_ok(ui:getWindow(UITraumaPanel) ~= nil, "UITraumaPanel opened cleanly")
+  take_shot(ui, "29_mode_trauma_911.png")
+  ctx.trauma_wave_before_save = trauma_eng.getState().wave
+  local ok_s1, err_s1 = pcall(SaveGameFile, cfg.test_save_path)
+  assert_ok(ok_s1, "911 Trauma Command SaveGameFile succeeded", err_s1)
+  if ok_s1 then
+    local ok_l1, err_l1 = pcall(LoadGameFile, cfg.test_save_path)
+    assert_ok(ok_l1, "911 Trauma Command LoadGameFile succeeded", err_l1)
+  end
+  wait_until_tick = tick_counter + 8
+end
+steps[#steps + 1] = function(app, world, ui)
+  local trauma_eng = ModLoader.requireModFile("mode_trauma_911", "engine.lua")
+  assert_ok(ModLoader.isGameModeActive("trauma_911") == true
+      and trauma_eng.getState().wave == ctx.trauma_wave_before_save,
+    "911 Trauma Command active mode & wave restored cleanly after Save/Load")
+
+  -- Mode 2: Back-Alley Syndicate ("black_market") + 30_mode_black_market.png
+  local bm_eng = ModLoader.requireModFile("mode_black_market", "engine.lua")
+  ModLoader.activateGameModeInPlace("black_market")
+  assert_ok(ModLoader.isGameModeActive("black_market") == true and ModLoader.isGameModeActive("trauma_911") == false,
+    "Switched cleanly to Game Mode 2: Back-Alley Syndicate (Trauma deactivated)")
+  if ui.hospital.balance < 25000 then ui.hospital.balance = 35000 end
+  bm_eng.toggleSmuggledGear(ui)
+  bm_eng.toggleCutRateDrugs(ui)
+  local up_ok = bm_eng.buyUpgrade("cayman_account", ui)
+  assert_ok(up_ok == true, "Back-Alley Syndicate bought Offshore Cayman Account upgrade")
+  local sab_ok = bm_eng.sabotageRival(ui)
+  assert_ok(sab_ok == true, "Back-Alley Syndicate sabotaged rival clinic & emitted Daily Quack scoop")
+  bm_eng.addHeat(90, world, "E2E Ministry Audit")
+  local bm_st = bm_eng.getState()
+  assert_ok(bm_st.heat >= 85 and (bm_st.raid_days_left or 0) > 0,
+    "Back-Alley Syndicate Heat >= 85% triggered Ministry Raid countdown cleanly (" .. tostring(bm_st.raid_days_left) .. "d)")
+  ModLoader.getGameMode("black_market").open_ui(ui, app)
+  wait_until_tick = tick_counter + 8
+end
+steps[#steps + 1] = function(app, world, ui)
+  local UISyndicatePanel = rawget(_G, "UISyndicatePanel")
+  local bm_eng = ModLoader.requireModFile("mode_black_market", "engine.lua")
+  assert_ok(ui:getWindow(UISyndicatePanel) ~= nil, "UISyndicatePanel opened cleanly")
+  take_shot(ui, "30_mode_black_market.png")
+  ctx.bm_heat_before_save = bm_eng.getState().heat
+  local ok_s2, err_s2 = pcall(SaveGameFile, cfg.test_save_path)
+  assert_ok(ok_s2, "Back-Alley Syndicate SaveGameFile succeeded", err_s2)
+  if ok_s2 then
+    local ok_l2, err_l2 = pcall(LoadGameFile, cfg.test_save_path)
+    assert_ok(ok_l2, "Back-Alley Syndicate LoadGameFile succeeded", err_l2)
+  end
+  wait_until_tick = tick_counter + 8
+end
+steps[#steps + 1] = function(app, world, ui)
+  local bm_eng = ModLoader.requireModFile("mode_black_market", "engine.lua")
+  local bm_st = bm_eng.getState()
+  assert_ok(ModLoader.isGameModeActive("black_market") == true
+      and bm_st.heat == ctx.bm_heat_before_save
+      and bm_st.upgrades and bm_st.upgrades.cayman_account == true,
+    "Back-Alley Syndicate Heat & Upgrades restored cleanly after Save/Load")
+
+  -- Mode 3: Chief Surgeon RPG ("chief_rpg") + 31_mode_chief_rpg.png
+  local chief_eng = ModLoader.requireModFile("mode_chief_rpg", "engine.lua")
+  ModLoader.activateGameModeInPlace("chief_rpg")
+  assert_ok(ModLoader.isGameModeActive("chief_rpg") == true and ModLoader.isGameModeActive("black_market") == false,
+    "Switched cleanly to Game Mode 3: Chief Surgeon RPG")
+  local chief_doc = chief_eng.getChief()
+  assert_ok(chief_doc ~= nil and chief_eng.isChiefAlive(chief_doc) == true,
+    "Chief Surgeon RPG spawned live physical Chief Doctor avatar in hospital")
+  chief_eng.grantXP(160, "E2E Emergency Surgery")
+  local cst = chief_eng.getState()
+  assert_ok(cst.level >= 2 and cst.skill_points >= 1,
+    "Chief Surgeon RPG leveled up cleanly (Lv " .. tostring(cst.level) .. ", SP " .. tostring(cst.skill_points) .. ")")
+  local sk_ok = chief_eng.upgradeSkill("sharp_insight")
+  assert_ok(sk_ok == true and chief_eng.getSkillRank("sharp_insight") >= 1,
+    "Chief Surgeon RPG upgraded Sharp Insight skill cleanly")
+  local ab1 = chief_eng.castAbility("miracle_diagnosis", ui)
+  local ab2 = chief_eng.castAbility("field_rescue", ui)
+  assert_ok(ab1 == true and ab2 == true,
+    "Chief Surgeon RPG cast Miracle Diagnosis & Field Rescue active abilities cleanly")
+  chief_eng.jumpToChief(ui)
+  ModLoader.getGameMode("chief_rpg").open_ui(ui, app)
+  wait_until_tick = tick_counter + 8
+end
+steps[#steps + 1] = function(app, world, ui)
+  local UIChiefPanel = rawget(_G, "UIChiefPanel")
+  local chief_eng = ModLoader.requireModFile("mode_chief_rpg", "engine.lua")
+  assert_ok(ui:getWindow(UIChiefPanel) ~= nil, "UIChiefPanel opened cleanly")
+  take_shot(ui, "31_mode_chief_rpg.png")
+  ctx.chief_lv_before_save = chief_eng.getState().level
+  local ok_s3, err_s3 = pcall(SaveGameFile, cfg.test_save_path)
+  assert_ok(ok_s3, "Chief Surgeon RPG SaveGameFile succeeded", err_s3)
+  if ok_s3 then
+    local ok_l3, err_l3 = pcall(LoadGameFile, cfg.test_save_path)
+    assert_ok(ok_l3, "Chief Surgeon RPG LoadGameFile succeeded", err_l3)
+  end
+  wait_until_tick = tick_counter + 8
+end
+steps[#steps + 1] = function(app, world, ui)
+  local chief_eng = ModLoader.requireModFile("mode_chief_rpg", "engine.lua")
+  assert_ok(ModLoader.isGameModeActive("chief_rpg") == true
+      and chief_eng.getState().level == ctx.chief_lv_before_save
+      and chief_eng.getSkillRank("sharp_insight") >= 1
+      and chief_eng.getChief() ~= nil,
+    "Chief Surgeon RPG preserved Chief identity, Level & Skills after Save/Load")
+
+  -- Transition to Map Editor -> Main Menu to verify full lifecycle cleanup & launch Mode 4 from Main Menu Hub!
   allow_non_game_tick = true
   local ok_me, err_me = pcall(app.mapEdit, app)
-  assert_ok(ok_me, "App:mapEdit() opened cleanly after 6-mod stress run", err_me)
+  assert_ok(ok_me, "App:mapEdit() opened cleanly after 11-mod & 3-mode run", err_me)
   wait_until_tick = tick_counter + 10
 end
 
--- Step 11: Verify Map Editor isolation -> Transition to Main Menu -> Verify zero orphaned windows & exit!
+-- Step 11: Verify Map Editor isolation -> Transition to Main Menu -> Open UIGameModesMenu (28_gamemodes_menu.png) -> Launch Roguelite Draft Climb!
 steps[#steps + 1] = function(app, world, ui)
   assert_ok(ModLoader.isMapEditor(TheApp.ui) == true, "ModLoader.isMapEditor(ui) == true in Map Editor")
   local UICorsixQuickBar = rawget(_G, "UICorsixQuickBar")
   assert_ok(TheApp.ui:getWindow(UICorsixQuickBar) == nil, "UICorsixQuickBar hidden cleanly in Map Editor")
+  assert_ok(ModLoader.getActiveGameMode() == nil, "Game Mode deactivated cleanly in Map Editor")
   assert_ok(ctx.rush_engine.getState().active == false, "Hospital Rush cleared on Map Editor transition")
   assert_ok(ctx.vj_popups.getPopupCount() == 0, "Visual Juice popups cleared on Map Editor transition")
 
@@ -1359,13 +1487,114 @@ steps[#steps + 1] = function(app, world, ui)
 end
 steps[#steps + 1] = function(app, world, ui)
   local UIMainMenu = rawget(_G, "UIMainMenu")
-  assert_ok(TheApp.ui ~= nil and UIMainMenu and TheApp.ui:getWindow(UIMainMenu) ~= nil,
-    "Main Menu active with zero errors after full lifecycle cycle")
+  local mm = TheApp.ui and UIMainMenu and TheApp.ui:getWindow(UIMainMenu)
+  assert_ok(mm ~= nil, "Main Menu active with zero errors after full lifecycle cycle")
+  -- Verify Main Menu has both Game Modes & Mods buttons
+  local has_gm_btn, has_mods_btn = false, false
+  for _, p in ipairs(mm and mm.panels or {}) do
+    local lbl = type(p.label) == "string" and p.label or ""
+    if lbl:find("Game Modes", 1, true) or lbl == "Modes" then has_gm_btn = true end
+    if lbl:find("Mods", 1, true) then has_mods_btn = true end
+  end
+  assert_ok(has_gm_btn and has_mods_btn, "Main Menu displays both Game Modes and Mods buttons")
+
+  -- Open UIGameModesMenu on Main Menu, select Roguelite Draft Climb, capture 28_gamemodes_menu.png!
+  ModLoader.openGameModesMenu(TheApp.ui, "menu")
+  wait_until_tick = tick_counter + 6
+end
+steps[#steps + 1] = function(app, world, ui)
+  local UIGameModesMenu = rawget(_G, "UIGameModesMenu")
+  local gm = TheApp.ui and UIGameModesMenu and TheApp.ui:getWindow(UIGameModesMenu)
+  assert_ok(gm ~= nil and #(gm.entries or {}) == 5,
+    "UIGameModesMenu opened on Main Menu with Classic + 4 Total-Conversion Modes")
+  if gm then
+    -- Select Roguelite Draft Climb entry
+    local rog_idx = 5
+    for i, e in ipairs(gm.entries or {}) do
+      if e.id == "roguelite_draft" then rog_idx = i; break end
+    end
+    gm:onClickRow(nil, { row_index = rog_idx })
+    take_shot(TheApp.ui, "28_gamemodes_menu.png")
+    -- Launch Level 1 directly from Main Menu via Launch Mode! button!
+    gm:onLaunchOrActivate()
+  end
+  wait_until_tick = tick_counter + 18
+end
+
+-- Step 12: Verify Mode 4 (Roguelite Draft Climb) launched fresh from Main Menu -> Tech-Tree Lock -> Starter Draft #1 (32_mode_roguelite_draft.png) -> Save/Load -> Classic Isolation -> Main Menu Exit!
+steps[#steps + 1] = function(app, world, ui)
+  local rog_eng = ModLoader.requireModFile("mode_roguelite_draft", "engine.lua")
+  local UIRogueliteDraft = rawget(_G, "UIRogueliteDraft")
+  assert_ok(TheApp.world ~= nil and TheApp.ui ~= nil and ModLoader.isGameModeActive("roguelite_draft") == true,
+    "Main Menu Launch Mode! started Level 1 directly in Roguelite Draft Climb")
+  assert_ok(rog_eng.isRoomUnlocked("gp") and rog_eng.isRoomUnlocked("staff_room") and rog_eng.isRoomUnlocked("toilets")
+      and not rog_eng.isRoomUnlocked("inflation"),
+    "Roguelite Draft Climb locked non-starter tech tree cleanly (only GP/Staff/Toilets unlocked)")
+  -- Close Level 1 intro UIInformation/UIFax popup if present so Starter Draft shines cleanly
+  local UIInformation = rawget(_G, "UIInformation")
+  local info_w = UIInformation and TheApp.ui:getWindow(UIInformation)
+  if info_w then info_w:close() end
+  local UIFax = rawget(_G, "UIFax")
+  local fx = UIFax and TheApp.ui:getWindow(UIFax)
+  if fx then fx:close() end
+  local draft = UIRogueliteDraft and TheApp.ui:getWindow(UIRogueliteDraft)
+  if not draft then
+    ModLoader.getGameMode("roguelite_draft").open_ui(TheApp.ui, app)
+    local UIRoguelitePanel = rawget(_G, "UIRoguelitePanel")
+    local rp = UIRoguelitePanel and TheApp.ui:getWindow(UIRoguelitePanel)
+    if rp then rp:onOpenDraft() end
+    draft = UIRogueliteDraft and TheApp.ui:getWindow(UIRogueliteDraft)
+  end
+  local rog_st = rog_eng.getState()
+  local rolled = (draft and draft.current_choices) or (rog_st and rog_st.current_choices) or {}
+  assert_ok(draft ~= nil and #rolled == 3,
+    "Roguelite Starter Draft #1 opened with 3 Department Pack choices (" .. tostring(#rolled) .. ")")
+  take_shot(TheApp.ui, "32_mode_roguelite_draft.png")
+  if draft then
+    local unlocked_before = 0
+    for _, v in pairs(rog_eng.getState().unlocked_rooms or {}) do if v then unlocked_before = unlocked_before + 1 end end
+    draft:onSelectCard(nil, { choice_index = 1 })
+    local unlocked_after = 0
+    for _, v in pairs(rog_eng.getState().unlocked_rooms or {}) do if v then unlocked_after = unlocked_after + 1 end end
+    assert_ok(unlocked_after > unlocked_before,
+      "Selecting Roguelite Department Pack unlocked new rooms (" .. tostring(unlocked_before) .. " -> " .. tostring(unlocked_after) .. ")")
+    ctx.rog_unlocked_before_save = unlocked_after
+  end
+  local ok_s4, err_s4 = pcall(SaveGameFile, cfg.test_save_path)
+  assert_ok(ok_s4, "Roguelite Draft Climb SaveGameFile succeeded", err_s4)
+  if ok_s4 then
+    local ok_l4, err_l4 = pcall(LoadGameFile, cfg.test_save_path)
+    assert_ok(ok_l4, "Roguelite Draft Climb LoadGameFile succeeded", err_l4)
+  end
+  wait_until_tick = tick_counter + 10
+end
+steps[#steps + 1] = function(app, world, ui)
+  local rog_eng = ModLoader.requireModFile("mode_roguelite_draft", "engine.lua")
+  local unlocked_restored = 0
+  for _, v in pairs(rog_eng.getState().unlocked_rooms or {}) do if v then unlocked_restored = unlocked_restored + 1 end end
+  assert_ok(ModLoader.isGameModeActive("roguelite_draft") == true
+      and unlocked_restored == ctx.rog_unlocked_before_save,
+    "Roguelite Draft Climb restored active mode & unlocked rooms after Save/Load")
+
+  -- Classic Mode Isolation check: switch back to Classic and verify ZERO Game Modes active!
+  ModLoader.activateGameModeInPlace(nil)
+  assert_ok(ModLoader.getActiveGameMode() == nil
+      and not ModLoader.isGameModeActive("trauma_911")
+      and not ModLoader.isGameModeActive("black_market")
+      and not ModLoader.isGameModeActive("chief_rpg")
+      and not ModLoader.isGameModeActive("roguelite_draft"),
+    "Classic Mode switch cleanly deactivated all 4 Total-Conversion Game Modes")
+
+  local ok_mm2, err_mm2 = pcall(app.loadMainMenu, app)
+  assert_ok(ok_mm2, "Returned cleanly to Main Menu after full 4-Mode verification", err_mm2)
+  wait_until_tick = tick_counter + 8
+end
+steps[#steps + 1] = function(app, world, ui)
   local orphan_transient = 0
   for _, w in ipairs(TheApp.ui.windows or {}) do
     if w.mod_transient then orphan_transient = orphan_transient + 1 end
   end
-  assert_ok(orphan_transient == 0, "Zero orphaned mod_transient windows on Main Menu")
+  assert_ok(orphan_transient == 0, "Zero orphaned mod_transient windows on final Main Menu")
 
   if failed then
     record("DONE", "FAILED")
@@ -1383,7 +1612,7 @@ ModLoader.on("game_ui_ready", function(ui, world, app)
     started = true
     step_idx = 0
     wait_until_tick = tick_counter + 15
-  record("INFO", "game_ui_ready received; starting Round 7 CorsixTH+ 3.0 7-Mod Verification & Showcase E2E")
+  record("INFO", "game_ui_ready received; starting Round 8 CorsixTH+ 4.0 11-Mod + 4 Game Modes Verification E2E")
   elseif reload_done then
     record("INFO", "game_ui_ready received after post-stress LoadGameFile reload")
   end

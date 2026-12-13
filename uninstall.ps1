@@ -70,7 +70,7 @@ if (Test-Path -LiteralPath $VanillaBak -PathType Leaf) {
 }
 
 # 2. Remove loader files from <GameDir>\Lua\
-$LoaderFiles = @("mod_loader.lua", "mod_manager_dialog.lua", "hud_quickbar.lua")
+$LoaderFiles = @("mod_loader.lua", "mod_manager_dialog.lua", "hud_quickbar.lua", "game_modes_dialog.lua")
 foreach ($file in $LoaderFiles) {
   $target = Join-Path $LuaDestDir $file
   if (Test-Path -LiteralPath $target -PathType Leaf) {

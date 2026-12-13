@@ -57,6 +57,16 @@ local overlay_painted_map = nil  -- Map instance that holds overlay_painted_cell
 local overlay_was_paused = false
 local overlay_tick_counter = 0
 
+local game_modes = {}            -- array of registered Total-Conversion Game Mode specs
+local game_modes_sorted = {}     -- cached sorted active modes
+local game_modes_dirty = true
+local active_game_mode = nil     -- active mode id, or nil for Classic Theme Hospital
+local pending_game_mode = nil    -- queued mode id for next App:_loadLevel launch
+local gamemode_snapshots = {}    -- ["levelKey@year:month:day"] -> mode_id | "classic"
+local gamemode_snapshot_order = {}
+local gamemode_store_loaded = false
+local MAX_GAMEMODE_SNAPSHOTS = 40
+
 local last_exited_world = nil    -- guards against duplicate world_exited fires for the same world
 local last_window_focused = nil  -- guards against duplicate window_focus fires
 local fallback_clipboard = nil   -- in-memory fallback for clipboard helpers
@@ -1866,6 +1876,331 @@ function ModLoader.registerMapOverlay(modId, opts)
 end
 
 --------------------------------------------------------------------------------
+-- Total-Conversion Game Modes Framework (ModLoader.registerGameMode)
+--------------------------------------------------------------------------------
+
+local function loadGameModeStore()
+  if gamemode_store_loaded then return end
+  gamemode_store_loaded = true
+  local data = ModLoader.loadData("loader", "gamemode.lua")
+  if type(data) == "table" then
+    if type(data.snapshots) == "table" then
+      gamemode_snapshots = data.snapshots
+    end
+    if type(data.order) == "table" then
+      gamemode_snapshot_order = data.order
+    end
+  end
+end
+
+local function saveGameModeStore()
+  loadGameModeStore()
+  ModLoader.saveData("loader", {
+    version = 1,
+    snapshots = gamemode_snapshots,
+    order = gamemode_snapshot_order,
+  }, "gamemode.lua")
+end
+
+local function computeWorldSnapshotKey(world, map)
+  local level_part = "unknown"
+  if map then
+    level_part = tostring(map.level_filename or map.level_number or "unknown")
+  elseif world and world.map then
+    level_part = tostring(world.map.level_filename or world.map.level_number or "unknown")
+  end
+
+  local y, m, d, h = 0, 0, 0, 0
+  if world then
+    local dt = nil
+    if type(world.date) == "function" then
+      local ok, res = pcall(world.date, world)
+      if ok and type(res) == "table" then dt = res end
+    elseif type(world.game_date) == "table" then
+      dt = world.game_date
+    end
+    if type(dt) == "table" then
+      if type(dt.year) == "function" then
+        local ok, v = pcall(dt.year, dt)
+        if ok and type(v) == "number" then y = v end
+      else
+        y = tonumber(dt._year or dt.year) or 0
+      end
+      if type(dt.monthOfYear) == "function" then
+        local ok, v = pcall(dt.monthOfYear, dt)
+        if ok and type(v) == "number" then m = v end
+      elseif type(dt.month) == "function" then
+        local ok, v = pcall(dt.month, dt)
+        if ok and type(v) == "number" then m = v end
+      else
+        m = tonumber(dt._month or dt.month) or 0
+      end
+      if type(dt.dayOfMonth) == "function" then
+        local ok, v = pcall(dt.dayOfMonth, dt)
+        if ok and type(v) == "number" then d = v end
+      elseif type(dt.day) == "function" then
+        local ok, v = pcall(dt.day, dt)
+        if ok and type(v) == "number" then d = v end
+      else
+        d = tonumber(dt._day or dt.day) or 0
+      end
+      if type(dt.hourOfDay) == "function" then
+        local ok, v = pcall(dt.hourOfDay, dt)
+        if ok and type(v) == "number" then h = v end
+      else
+        h = tonumber(dt._hour or dt.hour) or 0
+      end
+    end
+  end
+  return string.format("%s@%d:%d:%d:%d", level_part, y, m, d, h)
+end
+
+local function recordGameModeSnapshot(world, map, mode_id)
+  if not world then return end
+  loadGameModeStore()
+  local key = computeWorldSnapshotKey(world, map)
+  local val = (type(mode_id) == "string" and mode_id ~= "") and mode_id or "classic"
+  gamemode_snapshots[key] = val
+
+  -- Maintain LRU order up to MAX_GAMEMODE_SNAPSHOTS
+  for i = #gamemode_snapshot_order, 1, -1 do
+    if gamemode_snapshot_order[i] == key then
+      table.remove(gamemode_snapshot_order, i)
+    end
+  end
+  gamemode_snapshot_order[#gamemode_snapshot_order + 1] = key
+  while #gamemode_snapshot_order > MAX_GAMEMODE_SNAPSHOTS do
+    local oldest = table.remove(gamemode_snapshot_order, 1)
+    if oldest then
+      gamemode_snapshots[oldest] = nil
+    end
+  end
+  saveGameModeStore()
+end
+
+local function lookupGameModeSnapshot(world, map)
+  if not world then return nil end
+  loadGameModeStore()
+  local key = computeWorldSnapshotKey(world, map)
+  local val = gamemode_snapshots[key]
+  if type(val) ~= "string" or val == "" or val == "classic" then
+    return nil
+  end
+  return val
+end
+
+local function getSortedGameModes()
+  if game_modes_dirty then
+    game_modes_sorted = {}
+    for i = 1, #game_modes do
+      if game_modes[i].active then
+        game_modes_sorted[#game_modes_sorted + 1] = game_modes[i]
+      end
+    end
+    table.sort(game_modes_sorted, function(a, b)
+      if a.order ~= b.order then
+        return a.order < b.order
+      end
+      return a.id < b.id
+    end)
+    game_modes_dirty = false
+  end
+  return game_modes_sorted
+end
+
+local function findGameModeSpec(id)
+  if type(id) ~= "string" or id == "" or id == "classic" then
+    return nil
+  end
+  local list = getSortedGameModes()
+  for i = 1, #list do
+    if list[i].id == id then
+      return list[i]
+    end
+  end
+  return nil
+end
+
+local function deactivateCurrentGameMode(world, ui)
+  if not active_game_mode then return end
+  local prev_id = active_game_mode
+  local spec = findGameModeSpec(prev_id)
+  active_game_mode = nil
+  if spec and type(spec.on_deactivate) == "function" then
+    local ok, err = xpcall(spec.on_deactivate, debug.traceback, world, ui)
+    if not ok then
+      recordModError(spec.mod_id, "gamemode:deactivate:" .. prev_id, err)
+    end
+  end
+  ModLoader.refreshHudBar()
+end
+
+local function activateGameModeInternal(id, world, ui, is_new_game)
+  if id == "classic" or id == "" then id = nil end
+
+  if active_game_mode and active_game_mode ~= id then
+    deactivateCurrentGameMode(world, ui)
+  end
+
+  if id == nil then
+    active_game_mode = nil
+    ModLoader.refreshHudBar()
+    return nil
+  end
+
+  local spec = findGameModeSpec(id)
+  if not spec then
+    ModLoader.log(nil, "Warning: unknown Game Mode '" .. tostring(id) .. "', falling back to Classic.")
+    active_game_mode = nil
+    ModLoader.refreshHudBar()
+    return nil
+  end
+
+  if active_game_mode == spec.id and not is_new_game then
+    ModLoader.refreshHudBar()
+    return active_game_mode
+  end
+
+  active_game_mode = spec.id
+  local hospital = (ui and ui.hospital)
+    or (world and type(world.getLocalPlayerHospital) == "function" and world:getLocalPlayerHospital())
+    or nil
+  if type(spec.on_activate) == "function" then
+    local ok, err = xpcall(spec.on_activate, debug.traceback, world, hospital, ui, is_new_game == true)
+    if not ok then
+      recordModError(spec.mod_id, "gamemode:activate:" .. spec.id, err)
+    end
+  end
+  ModLoader.refreshHudBar()
+  return active_game_mode
+end
+
+function ModLoader.registerGameMode(modId, opts)
+  assert(type(opts) == "table", "ModLoader.registerGameMode: opts must be a table")
+  assert(type(opts.id) == "string" and opts.id ~= "" and opts.id ~= "classic",
+    "ModLoader.registerGameMode: opts.id must be a non-empty string (and not 'classic')")
+  assert(type(opts.name) == "string" and opts.name ~= "",
+    "ModLoader.registerGameMode: opts.name must be a non-empty string")
+  assert(type(opts.on_activate) == "function",
+    "ModLoader.registerGameMode: opts.on_activate must be a function")
+
+  for i = 1, #game_modes do
+    if game_modes[i].id == opts.id then
+      game_modes[i].active = false
+    end
+  end
+
+  local spec = {
+    mod_id = modId or current_loading_mod,
+    id = opts.id,
+    name = tostring(opts.name),
+    short_label = tostring(opts.short_label or opts.name),
+    tagline = tostring(opts.tagline or ""),
+    description = tostring(opts.description or ""),
+    accent = (type(opts.accent) == "table") and opts.accent or nil,
+    hotkey = opts.hotkey and tostring(opts.hotkey) or nil,
+    order = tonumber(opts.order) or 100,
+    on_activate = opts.on_activate,
+    on_deactivate = opts.on_deactivate,
+    open_ui = opts.open_ui,
+    get_status = opts.get_status,
+    active = true,
+  }
+  game_modes[#game_modes + 1] = spec
+  game_modes_dirty = true
+  ModLoader.refreshHudBar()
+
+  return function()
+    spec.active = false
+    game_modes_dirty = true
+    if active_game_mode == spec.id then
+      local app = rawget(_G, "TheApp")
+      deactivateCurrentGameMode(app and app.world, app and app.ui)
+    else
+      ModLoader.refreshHudBar()
+    end
+  end
+end
+
+function ModLoader.getGameModes()
+  return getSortedGameModes()
+end
+
+function ModLoader.getGameMode(id)
+  return findGameModeSpec(id)
+end
+
+function ModLoader.getActiveGameMode()
+  return active_game_mode
+end
+
+function ModLoader.isGameModeActive(id)
+  if type(id) ~= "string" or id == "" then return false end
+  return active_game_mode == id
+end
+
+function ModLoader.setPendingGameMode(id)
+  if id == nil or id == "" or id == "classic" then
+    pending_game_mode = nil
+  else
+    pending_game_mode = tostring(id)
+  end
+end
+
+function ModLoader.getPendingGameMode()
+  return pending_game_mode
+end
+
+function ModLoader.activateGameModeInPlace(id)
+  local app = rawget(_G, "TheApp")
+  if not app or not app.world or not app.ui or ModLoader.isMapEditor(app.ui) then
+    return nil
+  end
+  if id == "classic" or id == "" then id = nil end
+  if id ~= nil and active_game_mode == id then
+    -- Already active on this hospital; keep current run state intact
+    ModLoader.refreshHudBar()
+    return active_game_mode
+  end
+  return activateGameModeInternal(id, app.world, app.ui, true)
+end
+
+function ModLoader.openGameModesMenu(ui, mode)
+  if not ui then
+    local app = rawget(_G, "TheApp")
+    ui = app and app.ui
+  end
+  if not ui then return end
+
+  local UIGameModesMenu = rawget(_G, "UIGameModesMenu")
+  if not UIGameModesMenu then
+    local ok, err = pcall(corsixth.require, "game_modes_dialog")
+    if not ok then
+      ModLoader.log(nil, "Failed to load game_modes_dialog: " .. tostring(err))
+      return
+    end
+    UIGameModesMenu = rawget(_G, "UIGameModesMenu")
+  end
+  if not UIGameModesMenu then return end
+
+  local existing = ui:getWindow(UIGameModesMenu)
+  if existing then
+    existing:close()
+    return
+  end
+
+  local app = rawget(_G, "TheApp")
+  mode = mode or ((app and app.world) and "game" or "menu")
+  local dlg = UIGameModesMenu(ui, mode)
+  if mode == "game" then
+    ModLoader.openWindow(ui, dlg)
+  else
+    dlg.mod_transient = true
+    ui:addWindow(dlg)
+  end
+end
+
+--------------------------------------------------------------------------------
 -- Mod Discovery, Enable State & Loading
 --------------------------------------------------------------------------------
 
@@ -2106,7 +2441,7 @@ local function isTextOrHotkeyInputActive(ui)
 end
 
 local function installCoreHooks()
-  -- Load Mod Manager & HUD Quick-Bar dialog classes upfront (persist.dofile registered!)
+  -- Load Mod Manager, HUD Quick-Bar & Game Modes Hub dialog classes upfront (persist.dofile registered!)
   local ok_dlg, err_dlg = pcall(corsixth.require, "mod_manager_dialog")
   if not ok_dlg then
     ModLoader.log(nil, "Warning: mod_manager_dialog failed to load: " .. tostring(err_dlg))
@@ -2115,7 +2450,12 @@ local function installCoreHooks()
   if not ok_hud then
     ModLoader.log(nil, "Warning: hud_quickbar failed to load: " .. tostring(err_hud))
   end
+  local ok_gm, err_gm = pcall(corsixth.require, "game_modes_dialog")
+  if not ok_gm then
+    ModLoader.log(nil, "Warning: game_modes_dialog failed to load: " .. tostring(err_gm))
+  end
   loadLoaderSettings()
+  loadGameModeStore()
 
   -- Built-in Quick-Bar Mods pill + Ctrl+Shift+B toggle + Mods menu toggle
   ModLoader.registerHudPill("loader", {
@@ -2199,6 +2539,70 @@ local function installCoreHooks()
     ModLoader.cycleMapOverlay()
   end, { mod_id = "loader" })
 
+  -- Built-in Game Mode Quick-Bar pill (order = 48) + Mods menu item
+  ModLoader.registerHudPill("loader", {
+    id = "game_mode",
+    label = "Mode: Classic",
+    order = 48,
+    get_text = function(ui, world)
+      local spec = findGameModeSpec(active_game_mode)
+      if not spec then
+        return "Mode: Classic"
+      end
+      if type(spec.get_status) == "function" then
+        local ok, st, st2 = xpcall(spec.get_status, debug.traceback, ui, world)
+        if ok then
+          if type(st) == "table" and type(st.text) == "string" and st.text ~= "" then
+            return st.text
+          elseif type(st) == "string" and st ~= "" then
+            return st
+          end
+        else
+          recordModError(spec.mod_id, "gamemode:get_status:" .. spec.id, st)
+        end
+      end
+      return "Mode: " .. spec.short_label
+    end,
+    get_alert = function(ui, world)
+      local spec = findGameModeSpec(active_game_mode)
+      if not spec then return false end
+      if type(spec.get_status) == "function" then
+        local ok, st, st2 = xpcall(spec.get_status, debug.traceback, ui, world)
+        if ok then
+          if type(st) == "table" and st.alert ~= nil then
+            return st.alert
+          elseif type(st) == "string" and st2 ~= nil then
+            return st2
+          end
+        end
+      end
+      return "active"
+    end,
+    tooltip = function()
+      local spec = findGameModeSpec(active_game_mode)
+      if not spec then
+        return "Classic Mode - click to open Game Modes Hub"
+      end
+      local hk = spec.hotkey and (" (" .. spec.hotkey .. ")") or ""
+      return spec.name .. hk .. " - click to open Mode HUD"
+    end,
+    on_click = function(ui, app)
+      local spec = findGameModeSpec(active_game_mode)
+      if spec and type(spec.open_ui) == "function" then
+        local ok, err = xpcall(spec.open_ui, debug.traceback, ui, app)
+        if not ok then
+          recordModError(spec.mod_id, "gamemode:open_ui:" .. spec.id, err)
+        end
+      else
+        ModLoader.openGameModesMenu(ui, "game")
+      end
+    end,
+  })
+
+  ModLoader.addMenuAction("Game Modes Hub...", function(ui)
+    ModLoader.openGameModesMenu(ui, "game")
+  end, { mod_id = "loader" })
+
   -- 0. Shared World-Space Canvas Layer hook (Window.draw pre-hook: strictly above map, below all UI windows)
   local Window = rawget(_G, "Window")
   if Window and type(Window.draw) == "function" then
@@ -2212,9 +2616,13 @@ local function installCoreHooks()
     end
   end
 
-  -- 1. Main Menu: add "Mods" button cleanly above "Exit"
+  -- 1. Main Menu: add "Game Modes" and "Mods" buttons cleanly above "Exit"
   local UIMainMenu = rawget(_G, "UIMainMenu")
   if UIMainMenu then
+    function UIMainMenu:buttonGameModes()
+      ModLoader.openGameModesMenu(self.ui, "menu")
+    end
+
     function UIMainMenu:buttonMods()
       ModLoader.openModManager(self.ui, "menu")
     end
@@ -2225,41 +2633,69 @@ local function installCoreHooks()
       local app = rawget(_G, "TheApp")
       local s = (app and app.config and app.config.ui_scale) or 1
       local logical_h = app and app.config and math.floor(app.config.height / s) or 480
-      local btn_h = (self.height + 50 <= logical_h - 16) and 40 or 26
-      local step = btn_h + 10
 
-      -- Shift the last button ("Exit") down by `step` and insert "Mods" in its slot
-      local exit_btn = self.buttons and self.buttons[#self.buttons]
-      local insert_y
-      if exit_btn then
-        insert_y = exit_btn.y
-        exit_btn:setPosition(exit_btn.x, exit_btn.y + step)
-      else
-        insert_y = 20 + (self.no_menu_entries or 0) * 50
-      end
-
-      self:setSize(self.width, self.height + step)
+      local modes_count = #getSortedGameModes()
+      local modes_label = modes_count > 0 and ("Game Modes (" .. modes_count .. ")") or "Game Modes"
 
       local mods_count = #discovered_mods
       local loaded_count = 0
       for _, m in ipairs(discovered_mods) do
         if m.loaded then loaded_count = loaded_count + 1 end
       end
-      local label
+      local mods_label
       if mods_count == 0 then
-        label = "Mods"
+        mods_label = "Mods"
       elseif loaded_count == mods_count then
-        label = "Mods (" .. loaded_count .. ")"
+        mods_label = "Mods (" .. loaded_count .. ")"
       else
-        label = "Mods (" .. loaded_count .. " of " .. mods_count .. ")"
+        mods_label = "Mods (" .. loaded_count .. " of " .. mods_count .. ")"
       end
 
-      self:addBevelPanel(20, insert_y, 160, btn_h, Colours.PanelDefault)
-          :setLabel(label)
-          :makeButton(0, 0, 160, btn_h, nil, self.buttonMods)
-          :setTooltip("Manage CorsixTH+ mods (F9)")
+      local exit_btn = self.buttons and self.buttons[#self.buttons]
+      local insert_y = exit_btn and exit_btn.y or (20 + (self.no_menu_entries or 0) * 50)
 
-      self.no_menu_entries = (self.no_menu_entries or 0) + 1
+      if self.height + 100 <= logical_h - 16 then
+        -- Full height (e.g. 4K@3x, 1080p@2x): stack full-size "Game Modes" + "Mods" above "Exit"
+        local btn_h = 40
+        local step = btn_h + 10
+        if exit_btn then
+          exit_btn:setPosition(exit_btn.x, exit_btn.y + step * 2)
+        end
+        self:setSize(self.width, self.height + step * 2)
+
+        self:addBevelPanel(20, insert_y, 160, btn_h, { red = 114, green = 158, blue = 132 })
+            :setLabel(modes_label)
+            :makeButton(0, 0, 160, btn_h, nil, self.buttonGameModes)
+            :setTooltip("Launch CorsixTH+ Total-Conversion Game Modes")
+
+        self:addBevelPanel(20, insert_y + step, 160, btn_h, Colours.PanelDefault)
+            :setLabel(mods_label)
+            :makeButton(0, 0, 160, btn_h, nil, self.buttonMods)
+            :setTooltip("Manage CorsixTH+ mods (F9)")
+
+        self.no_menu_entries = (self.no_menu_entries or 0) + 2
+      else
+        -- Compact height (640x480@1x): place "Modes" and "Mods" side-by-side in 1 row above "Exit"
+        local btn_h = 30
+        local step = btn_h + 8
+        if exit_btn then
+          exit_btn:setPosition(exit_btn.x, exit_btn.y + step)
+        end
+        self:setSize(self.width, self.height + step)
+
+        self:addBevelPanel(20, insert_y, 78, btn_h, { red = 114, green = 158, blue = 132 })
+            :setLabel("Modes")
+            :makeButton(0, 0, 78, btn_h, nil, self.buttonGameModes)
+            :setTooltip("Launch CorsixTH+ Total-Conversion Game Modes")
+
+        self:addBevelPanel(102, insert_y, 78, btn_h, Colours.PanelDefault)
+            :setLabel("Mods")
+            :makeButton(0, 0, 78, btn_h, nil, self.buttonMods)
+            :setTooltip("Manage CorsixTH+ mods (F9)")
+
+        self.no_menu_entries = (self.no_menu_entries or 0) + 1
+      end
+
       self:setDefaultPosition(0.5, 0.25)
 
       emitEvent("main_menu_ready", ui, self)
@@ -2333,14 +2769,16 @@ local function installCoreHooks()
         return true
       end
 
-      -- Clean Escape / Q close when Mod Manager is top-most (prevents popping top menu bar underneath)
+      -- Clean Escape / Q close when Mod Manager or Game Modes Hub is top-most
       if not is_repeat and (key == "escape" or key == "q") and next(mods) == nil then
-        local UIModManager = rawget(_G, "UIModManager")
         local UIConfirmDialog = rawget(_G, "UIConfirmDialog")
-        if UIModManager then
-          local mm_dlg = self:getWindow(UIModManager)
-          if mm_dlg and not (UIConfirmDialog and self:getWindow(UIConfirmDialog)) then
-            mm_dlg:close()
+        if not (UIConfirmDialog and self:getWindow(UIConfirmDialog)) then
+          local UIModManager = rawget(_G, "UIModManager")
+          local UIGameModesMenu = rawget(_G, "UIGameModesMenu")
+          local target = (UIGameModesMenu and self:getWindow(UIGameModesMenu))
+            or (UIModManager and self:getWindow(UIModManager))
+          if target then
+            target:close()
             self.key_press_handled = true
             return true
           end
@@ -2432,6 +2870,7 @@ local function installCoreHooks()
       return
     end
     last_exited_world = world
+    deactivateCurrentGameMode(world, app and app.ui)
     clearMapOverlayCells()
     active_overlay_id = nil
     overlay_was_paused = false
@@ -2467,12 +2906,20 @@ local function installCoreHooks()
       local results = table.pack(orig(self, ...))
       if self.world and self.ui and self.world ~= prev_world then
         last_exited_world = nil
+        local launch_mode = pending_game_mode
+        pending_game_mode = nil
         if ModLoader.isMapEditor(self.ui) then
+          active_game_mode = nil
           closeAllDockCards()
           emitEvent("map_editor_ready", self.ui, self.world, self)
         else
+          active_game_mode = nil
           emitEvent("world_created", self.world, self)
           emitEvent("game_ui_ready", self.ui, self.world, self)
+          if launch_mode then
+            activateGameModeInternal(launch_mode, self.world, self.ui, true)
+            recordGameModeSnapshot(self.world, self.map, active_game_mode or "classic")
+          end
           ensureHudBar(self.ui)
           reconcileDocks(self.ui, true)
         end
@@ -2549,6 +2996,9 @@ local function installCoreHooks()
   if type(orig_save_game) == "function" then
     _G["SaveGame"] = function(...)
       local app = rawget(_G, "TheApp")
+      if app and app.world and not ModLoader.isMapEditor(app.ui) then
+        recordGameModeSnapshot(app.world, app.map, active_game_mode or "classic")
+      end
       emitEvent("save_pre", app)
       clearMapOverlayCells()
       closeAllDockCards()
@@ -2583,12 +3033,19 @@ local function installCoreHooks()
       app = rawget(_G, "TheApp")
       if app and app.world and app.ui and app.world ~= prev_world then
         last_exited_world = nil
+        pending_game_mode = nil
         if ModLoader.isMapEditor(app.ui) then
+          active_game_mode = nil
           closeAllDockCards()
           emitEvent("map_editor_ready", app.ui, app.world, app)
         else
+          active_game_mode = nil
+          local saved_mode = lookupGameModeSnapshot(app.world, app.map)
           emitEvent("world_loaded", app.world, app)
           emitEvent("game_ui_ready", app.ui, app.world, app)
+          if saved_mode then
+            activateGameModeInternal(saved_mode, app.world, app.ui, false)
+          end
           ensureHudBar(app.ui)
           reconcileDocks(app.ui, true)
         end

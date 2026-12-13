@@ -139,7 +139,7 @@ function Inspect-ProcessLogs([string]$LogPath, [string]$StdOutPath, [string]$Std
 Write-Section "1. Lua 5.5 Syntax, Manifest & Strict Lints"
 $pyArgs = @($LuaCheckPy, "--repo", $RepoDir, "--lua-dll", $LuaDll)
 if ($RequireAllMods) {
-    $pyArgs += @("--require-mods", "room_blueprints,director_qol,hospital_rush,living_staff,rival_market,visual_juice,bullfrog_diseases")
+    $pyArgs += @("--require-mods", "room_blueprints,director_qol,hospital_rush,living_staff,rival_market,visual_juice,bullfrog_diseases,mode_trauma_911,mode_black_market,mode_chief_rpg,mode_roguelite_draft")
 }
 $pyOut = & python @pyArgs 2>&1
 $pyExit = $LASTEXITCODE
