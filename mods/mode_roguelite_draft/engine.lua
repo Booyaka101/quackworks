@@ -93,6 +93,7 @@ local function emitGazette(headline, summary)
       source = MOD_ID,
       category = MODE_ID,
       headline = headline,
+      body = summary,
       summary = summary,
     })
   end

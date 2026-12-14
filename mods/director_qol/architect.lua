@@ -305,18 +305,19 @@ function M.installHooks()
   local World = rawget(_G, "World")
   if World then
     -- Patient Flow Multiplier: safe save/restore pcall around spawn_rate (composes cleanly with Rush/Rivals)
-    ModLoader.wrapMethod(World, "updateSpawnDates", function(orig, self)
+    ModLoader.wrapMethod(World, "updateSpawnDates", function(orig, self, ...)
       local mult = state.data.policies.rules_flow_mult or 1.0
       if math.abs(mult - 1.0) < 0.01 or not self.spawn_rate then
-        return orig(self)
+        return orig(self, ...)
       end
       local saved = self.spawn_rate
       self.spawn_rate = math.max(1, saved * mult)
-      local ok, err = pcall(orig, self)
+      local ok, r1, r2, r3 = pcall(orig, self, ...)
       self.spawn_rate = saved
       if not ok then
-        error(err)
+        error(r1, 0)
       end
+      return r1, r2, r3
     end, state.MOD_ID)
   end
 

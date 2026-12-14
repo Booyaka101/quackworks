@@ -193,6 +193,9 @@ local function normalizeTag(raw_tag, raw_source)
   if t:find("TRIAL") then return "TRIAL" end
   if t:find("TV") then return "TV CREW" end
   if t:find("PATENT") then return "PATENT" end
+  if t:find("ROGUELI") or t:find("DRAFT") then return "DRAFT" end
+  if t:find("TRAUMA") or t:find("911") then return "TRAUMA" end
+  if t:find("SYNDIC") or t:find("BLACK") then return "SYNDIC" end
   if #t > 7 then t = t:sub(1, 7) end
   if t == "" then t = "NEWS" end
   return t
@@ -211,7 +214,7 @@ function M.recordNews(payload, world)
     is_major = true
   elseif type(payload) == "table" then
     headline = Rivals.safeFontText(payload.headline or payload.title or payload.text or "Hospital News")
-    body = Rivals.safeFontText(payload.body or payload.details or payload.text or headline)
+    body = Rivals.safeFontText(payload.body or payload.summary or payload.details or payload.text or headline)
     tag = normalizeTag(payload.tag or payload.category, payload.source)
     is_major = payload.is_major ~= false
     if type(payload.staff_legend) == "string" and payload.staff_legend ~= "" then

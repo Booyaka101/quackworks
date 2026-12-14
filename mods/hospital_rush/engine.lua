@@ -303,6 +303,7 @@ local function emitGazetteNews(headline, summary)
       source = MOD_ID,
       category = "hospital_rush",
       headline = headline,
+      body = summary,
       summary = summary,
     })
   end

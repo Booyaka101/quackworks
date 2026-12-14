@@ -1096,15 +1096,24 @@ function M.installHooks()
   if Patient then
     if type(Patient.completeDiagnosticStep) == "function" then
       ModLoader.wrapMethod(Patient, "completeDiagnosticStep", function(orig, self, room, ...)
+        local before_prog = self.diagnosis_progress or 0
+        local r1, r2 = orig(self, room, ...)
         if not isModeActive() or not state or not room or not M.isChief(room.staff_member) then
-          return orig(self, room, ...)
+          return r1, r2
         end
 
-        local before_prog = self.diagnosis_progress or 0
         if (state.active_timers.miracle_diagnosis or 0) > 0 then
           local stop_proc = (self.hospital and self.hospital.policies and self.hospital.policies["stop_procedure"]) or 1.0
           local target = math.max(1.0, stop_proc)
-          self.diagnosis_progress = math.max(before_prog, target)
+          local cur_prog = self.diagnosis_progress or 0
+          if cur_prog < target then
+            if self.modifyDiagnosisProgress then
+              self:modifyDiagnosisProgress(target - cur_prog)
+            end
+            if (self.diagnosis_progress or 0) < target then
+              self.diagnosis_progress = target
+            end
+          end
           local ui = self.world and self.world.ui
           local UIPatient = rawget(_G, "UIPatient")
           if ui and UIPatient then
@@ -1118,7 +1127,6 @@ function M.installHooks()
           end
           emitFloating("100% MIRACLE!", "cyan", self, false)
         else
-          orig(self, room, ...)
           local sharp_rank = M.getSkillRank("sharp_insight")
           if sharp_rank > 0 then
             local gained = math.max(0, (self.diagnosis_progress or 0) - before_prog)
@@ -1130,30 +1138,35 @@ function M.installHooks()
 
         state.stats.diagnosed = (state.stats.diagnosed or 0) + 1
         M.grantXP(15, "Diag")
+        return r1, r2
       end, MOD_ID)
     end
 
-    -- Golden Scalpel cure bonus (+15% / +30% / +45%)
+    -- Golden Scalpel cure bonus (+15% / +30% / +45%) preserving inner wrappers
     if type(Patient.isTreatmentEffective) == "function" then
       ModLoader.wrapMethod(Patient, "isTreatmentEffective", function(orig, self, ...)
-        if not isModeActive() or not state then
-          return orig(self, ...)
+        local effective = orig(self, ...)
+        if effective then
+          return true
         end
-        local room = self:getRoom()
+        if not isModeActive() or not state then
+          return false
+        end
+        local room = self.getRoom and self:getRoom() or nil
         local gs_rank = M.getSkillRank("golden_scalpel")
         if gs_rank > 0 and roomHasChief(room) and self.disease and self.hospital then
           local casebook = self.hospital.disease_casebook and self.hospital.disease_casebook[self.disease.id]
           if casebook then
-            local cure_chance = (casebook.cure_effectiveness or 100) * (self.diagnosis_progress or 1)
+            local base_chance = (casebook.cure_effectiveness or 100) * (self.diagnosis_progress or 1)
             local min_impact = 20
-            local service_base = math.max(100 - cure_chance, min_impact)
+            local service_base = math.max(100 - base_chance, min_impact)
             local service_factor = ((room:getStaffServiceQuality() or 0.5) - 0.5) * 0.2
-            cure_chance = cure_chance + (service_base * service_factor) + (15 * gs_rank)
-            cure_chance = math.min(100, cure_chance)
-            return cure_chance >= math.random(1, 100)
+            base_chance = math.max(0, math.min(99, base_chance + (service_base * service_factor)))
+            local rescue_pct = math.min(100, (15 * gs_rank) * 100 / math.max(1, 100 - base_chance))
+            return math.random(1, 100) <= rescue_pct
           end
         end
-        return orig(self, ...)
+        return false
       end, MOD_ID)
     end
 

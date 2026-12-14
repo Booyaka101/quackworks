@@ -290,8 +290,8 @@ function M.installHooks()
   end
 
   if UI then
-    ModLoader.wrapMethod(UI, "addWindow", function(orig, self, window)
-      orig(self, window)
+    ModLoader.wrapMethod(UI, "addWindow", function(orig, self, window, ...)
+      local r1, r2 = orig(self, window, ...)
       if window and not window.closed then
         if class.is(window, UICasebook) then
           openBarForCasebook(self, window)
@@ -303,6 +303,7 @@ function M.installHooks()
           end
         end
       end
+      return r1, r2
     end, state.MOD_ID)
 
     ModLoader.wrapMethod(UI, "removeWindow", function(orig, self, closing_window)

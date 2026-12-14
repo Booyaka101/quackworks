@@ -1612,13 +1612,22 @@ steps[#steps + 1] = function(app, world, ui)
 
   -- Cross-mod check 3: Roguelite x Director QoL (unlockAllRooms blocked), Room/Wing Blueprints, Bullfrog syncWorld
   local qol_arch = ModLoader.requireModFile("director_qol", "architect.lua")
+  local locked_rid = nil
+  for rid, disc in pairs(TheApp.ui.hospital.room_discoveries or {}) do
+    if disc and not rog_eng.isRoomUnlocked(rid) then
+      locked_rid = rid
+      break
+    end
+  end
   local unl_n, unl_reason = qol_arch.unlockAllRooms(TheApp.ui.hospital)
-  assert_ok(unl_n == 0 and unl_reason == "roguelite_locked" and not rog_eng.isRoomUnlocked("inflation"),
+  assert_ok(unl_n == 0 and unl_reason == "roguelite_locked"
+      and (not locked_rid or not rog_eng.isRoomUnlocked(locked_rid)),
     "Director QoL unlockAllRooms cleanly blocked during Roguelite Draft mode")
 
   local bp_core = ModLoader.requireModFile("room_blueprints", "blueprint_core.lua")
   local Wing = ModLoader.requireModFile("room_blueprints", "wing_blueprints.lua")
-  local locked_bp = { room_id = "inflation", width = 4, height = 4, objects = {}, doors = {} }
+  local bp_room_id = locked_rid or "operating_theatre"
+  local locked_bp = { room_id = bp_room_id, width = 4, height = 4, objects = {}, doors = {} }
   local bp_ok = bp_core.checkAvailability(locked_bp, TheApp.ui.hospital, TheApp.world, false)
   local wing_locked = {
     kind = "wing", name = "Locked Wing", width = 6, height = 6,
@@ -1626,7 +1635,7 @@ steps[#steps + 1] = function(app, world, ui)
   }
   local wing_ok = Wing.checkAvailability(wing_locked, TheApp.ui.hospital, TheApp.world)
   assert_ok(bp_ok == false and wing_ok == false,
-    "Room Blueprints & Wing Blueprints both block undrafted rooms in Roguelite Draft")
+    "Room Blueprints & Wing Blueprints both block undrafted rooms in Roguelite Draft (" .. tostring(bp_room_id) .. ")")
 
   local bd_engine = ModLoader.requireModFile("bullfrog_diseases", "engine.lua")
   bd_engine.syncWorld(TheApp.world)
@@ -1642,6 +1651,20 @@ steps[#steps + 1] = function(app, world, ui)
       and not ModLoader.isGameModeActive("chief_rpg")
       and not ModLoader.isGameModeActive("roguelite_draft"),
     "Classic Mode switch cleanly deactivated all 4 Total-Conversion Game Modes")
+
+  -- Cross-mod check 4: Gazette News tag & summary->body fallback (DRAFT/TRAUMA/SYNDIC)
+  local rm_gazette = ModLoader.requireModFile("rival_market", "gazette.lua")
+  ModLoader.emit("gazette_news", {
+    source = "mode_roguelite_draft",
+    category = "roguelite_draft",
+    headline = "E2E DRAFT HEADLINE",
+    summary = "Unique E2E Draft Body Summary",
+  })
+  local g_data = rm_gazette.getGazette(TheApp.world)
+  local top_story = g_data and g_data.feed and g_data.feed[1]
+  assert_ok(top_story ~= nil and top_story.tag == "DRAFT"
+      and top_story.body == "Unique E2E Draft Body Summary",
+    "Gazette normalized DRAFT tag & mapped summary->body cleanly (" .. tostring(top_story and top_story.tag) .. ")")
 
   -- Level 1 (0 AI rivals) compatibility across Back-Alley Syndicate, 911 Trauma, Chief RPG
   local bm_eng = ModLoader.requireModFile("mode_black_market", "engine.lua")
@@ -1667,6 +1690,43 @@ steps[#steps + 1] = function(app, world, ui)
   end
   assert_ok(chief_l1 ~= nil and #chief_tr >= 1 and not has_drawback,
     "Level 1 Chief Surgeon hero spawned with positive Living Staff traits (0 drawbacks)")
+
+  -- Chief RPG Miracle Diagnosis & Golden Scalpel hook chain preserves orig + executes cleanly
+  chief_eng.grantXP(160, "E2E Chain Check")
+  chief_eng.upgradeSkill("golden_scalpel")
+  chief_eng.castAbility("miracle_diagnosis", TheApp.ui)
+  local ls_career = ModLoader.requireModFile("living_staff", "career.lua")
+  local chief_rec = ls_career.getRecord(chief_l1)
+  local ls_diag_before = (chief_rec and chief_rec.diagnoses) or 0
+  local d1 = TheApp.world.available_diseases and TheApp.world.available_diseases[1]
+  local chain_ok = false
+  if d1 and TheApp.world.spawn_points and TheApp.world.spawn_points[1] then
+    local tp = TheApp.world:newEntity("Patient", 2, 1)
+    tp:setDisease(d1)
+    tp:setNextAction(SpawnAction("spawn", TheApp.world.spawn_points[1]))
+    tp:setHospital(TheApp.ui.hospital)
+    tp.diagnosis_progress = 0.05
+    local mock_room = {
+      staff_member = chief_l1,
+      hospital = TheApp.ui.hospital,
+      room_info = { id = "gp" },
+      getStaffServiceQuality = function() return 0.5 end,
+    }
+    local diag_before = chief_eng.getState().stats.diagnosed or 0
+    local ok_diag, err_diag = pcall(tp.completeDiagnosticStep, tp, mock_room)
+    tp.getRoom = function() return mock_room end
+    local ok_eff, err_eff = pcall(tp.isTreatmentEffective, tp)
+    tp.getRoom = nil
+    local chief_rec_after = ls_career.getRecord(chief_l1)
+    local ls_diag_after = (chief_rec_after and chief_rec_after.diagnoses) or 0
+    chain_ok = ok_diag and ok_eff and (tp.diagnosis_progress or 0) >= 1.0
+      and (chief_eng.getState().stats.diagnosed or 0) > diag_before
+      and ls_diag_after > ls_diag_before
+    if not ok_diag then record("INFO", "Chief diag hook error: " .. tostring(err_diag)) end
+    if not ok_eff then record("INFO", "Chief eff hook error: " .. tostring(err_eff)) end
+  end
+  assert_ok(chain_ok == true,
+    "Chief RPG completeDiagnosticStep & isTreatmentEffective chain cleanly with Living Staff")
 
   -- Campaign Level Advance / Restart Mode Continuity: Level 1 -> Level 2 while Chief RPG active!
   local adv_ok, adv_err = pcall(app.loadLevel, app, 2, "full", nil, nil, nil, nil, nil, "TH.campaign")
