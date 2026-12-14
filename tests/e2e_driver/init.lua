@@ -1576,6 +1576,64 @@ steps[#steps + 1] = function(app, world, ui)
       and unlocked_restored == ctx.rog_unlocked_before_save,
     "Roguelite Draft Climb restored active mode & unlocked rooms after Save/Load")
 
+  -- Cross-mod check 1: Font01V clean labels across ALL registered HUD pills (zero / | [ ] < >)
+  local pills = ModLoader.getHudPills and ModLoader.getHudPills() or {}
+  local bad_pill = nil
+  local bd_pill_txt = nil
+  for _, p in ipairs(pills) do
+    local txt = type(p.get_text) == "function" and p.get_text(TheApp.ui, TheApp.world) or (p.label or p.id)
+    txt = tostring(txt or "")
+    if txt:find("[/|%[%]<>]") then
+      bad_pill = tostring(p.id) .. "=" .. txt
+    end
+    if p.id == "diseases" then
+      bd_pill_txt = txt
+    end
+  end
+  assert_ok(bad_pill == nil, "All HUD pills use Font01V-safe ASCII (no / | [ ] < >)", bad_pill)
+  assert_ok(bd_pill_txt ~= nil and not bd_pill_txt:find("/", 1, true),
+    "Bullfrog Diseases pill text uses Font01V-safe format (" .. tostring(bd_pill_txt) .. ")")
+
+  -- Cross-mod check 2: Canonical snapshot key includes hospital name & varies by hourOfDay on same day
+  local snap_k1 = ModLoader.getWorldSnapshotKey(TheApp.world)
+  local gd = TheApp.world and TheApp.world.game_date
+  local snap_k2 = snap_k1
+  if gd and gd._hour ~= nil then
+    local saved_h = gd._hour
+    gd._hour = (saved_h + 1) % 24
+    snap_k2 = ModLoader.getWorldSnapshotKey(TheApp.world)
+    gd._hour = saved_h
+  end
+  local hosp_name = TheApp.world and TheApp.world.hospitals and TheApp.world.hospitals[1]
+    and ModLoader.unwrapString(TheApp.world.hospitals[1].name, "") or ""
+  assert_ok(type(snap_k1) == "string" and snap_k1 ~= snap_k2
+      and (hosp_name == "" or snap_k1:find(hosp_name, 1, true) ~= nil),
+    "Canonical ModLoader.getWorldSnapshotKey distinguishes same-day hours & hospital name")
+
+  -- Cross-mod check 3: Roguelite x Director QoL (unlockAllRooms blocked), Room/Wing Blueprints, Bullfrog syncWorld
+  local qol_arch = ModLoader.requireModFile("director_qol", "architect.lua")
+  local unl_n, unl_reason = qol_arch.unlockAllRooms(TheApp.ui.hospital)
+  assert_ok(unl_n == 0 and unl_reason == "roguelite_locked" and not rog_eng.isRoomUnlocked("inflation"),
+    "Director QoL unlockAllRooms cleanly blocked during Roguelite Draft mode")
+
+  local bp_core = ModLoader.requireModFile("room_blueprints", "blueprint_core.lua")
+  local Wing = ModLoader.requireModFile("room_blueprints", "wing_blueprints.lua")
+  local locked_bp = { room_id = "inflation", width = 4, height = 4, objects = {}, doors = {} }
+  local bp_ok = bp_core.checkAvailability(locked_bp, TheApp.ui.hospital, TheApp.world, false)
+  local wing_locked = {
+    kind = "wing", name = "Locked Wing", width = 6, height = 6,
+    rooms = { { dx = 0, dy = 0, blueprint = locked_bp } }, corridor_items = {},
+  }
+  local wing_ok = Wing.checkAvailability(wing_locked, TheApp.ui.hospital, TheApp.world)
+  assert_ok(bp_ok == false and wing_ok == false,
+    "Room Blueprints & Wing Blueprints both block undrafted rooms in Roguelite Draft")
+
+  local bd_engine = ModLoader.requireModFile("bullfrog_diseases", "engine.lua")
+  bd_engine.syncWorld(TheApp.world)
+  assert_ok(TheApp.world.available_diseases["disco_fever"] == nil
+      and TheApp.world.available_diseases["heavy_metal"] == nil,
+    "Bullfrog syncWorld does not unlock gated diseases while Roguelite Draft is active")
+
   -- Classic Mode Isolation check: switch back to Classic and verify ZERO Game Modes active!
   ModLoader.activateGameModeInPlace(nil)
   assert_ok(ModLoader.getActiveGameMode() == nil
@@ -1585,8 +1643,62 @@ steps[#steps + 1] = function(app, world, ui)
       and not ModLoader.isGameModeActive("roguelite_draft"),
     "Classic Mode switch cleanly deactivated all 4 Total-Conversion Game Modes")
 
+  -- Level 1 (0 AI rivals) compatibility across Back-Alley Syndicate, 911 Trauma, Chief RPG
+  local bm_eng = ModLoader.requireModFile("mode_black_market", "engine.lua")
+  ModLoader.activateGameModeInPlace("black_market")
+  if TheApp.ui.hospital.balance < 10000 then TheApp.ui.hospital.balance = 15000 end
+  local l1_sab = bm_eng.sabotageRival(TheApp.ui)
+  assert_ok(l1_sab == true, "Level 1 Back-Alley Syndicate sabotage works cleanly with 0 AI rivals")
+
+  local trauma_eng = ModLoader.requireModFile("mode_trauma_911", "engine.lua")
+  ModLoader.activateGameModeInPlace("trauma_911")
+  local l1_wave = trauma_eng.triggerDisasterWave(TheApp.world, TheApp.ui)
+  assert_ok(l1_wave ~= false and trauma_eng.getActiveVictimCount() >= 1,
+    "Level 1 911 Trauma Command spawned disaster convoy cleanly")
+
+  local chief_eng = ModLoader.requireModFile("mode_chief_rpg", "engine.lua")
+  local ls_traits = ModLoader.requireModFile("living_staff", "traits.lua")
+  ModLoader.activateGameModeInPlace("chief_rpg")
+  local chief_l1 = chief_eng.getChief()
+  local chief_tr = chief_l1 and ls_traits.getTraits(chief_l1) or {}
+  local has_drawback = false
+  for _, tr in ipairs(chief_tr) do
+    if tr and tr.drawback then has_drawback = true end
+  end
+  assert_ok(chief_l1 ~= nil and #chief_tr >= 1 and not has_drawback,
+    "Level 1 Chief Surgeon hero spawned with positive Living Staff traits (0 drawbacks)")
+
+  -- Campaign Level Advance / Restart Mode Continuity: Level 1 -> Level 2 while Chief RPG active!
+  local adv_ok, adv_err = pcall(app.loadLevel, app, 2, "full", nil, nil, nil, nil, nil, "TH.campaign")
+  assert_ok(adv_ok, "Level advance (Level 1 -> Level 2) started cleanly while Chief RPG active", adv_err)
+  wait_until_tick = tick_counter + 15
+end
+steps[#steps + 1] = function(app, world, ui)
+  local chief_eng = ModLoader.requireModFile("mode_chief_rpg", "engine.lua")
+  assert_ok(TheApp.world ~= nil and TheApp.world.map.level_number == 2
+      and ModLoader.isGameModeActive("chief_rpg") == true
+      and chief_eng.getChief() ~= nil,
+    "Active Game Mode (Chief RPG) carried cleanly across Level 1 -> Level 2 advance")
+
   local ok_mm2, err_mm2 = pcall(app.loadMainMenu, app)
-  assert_ok(ok_mm2, "Returned cleanly to Main Menu after full 4-Mode verification", err_mm2)
+  assert_ok(ok_mm2, "Returned cleanly to Main Menu after Level 2 continuity check", err_mm2)
+  wait_until_tick = tick_counter + 8
+end
+steps[#steps + 1] = function(app, world, ui)
+  assert_ok(ModLoader.getActiveGameMode() == nil, "Main Menu cleared active Game Mode")
+  -- Launch fresh Level 1 without pending mode -> must start in Classic Mode (zero leak)
+  local c_ok, c_err = pcall(app.loadLevel, app, 1, "full", nil, nil, nil, nil, nil, "TH.campaign")
+  assert_ok(c_ok, "Classic Level 1 launch after Main Menu succeeded cleanly", c_err)
+  wait_until_tick = tick_counter + 15
+end
+steps[#steps + 1] = function(app, world, ui)
+  assert_ok(TheApp.world ~= nil and ModLoader.getActiveGameMode() == nil
+      and not ModLoader.isGameModeActive("chief_rpg")
+      and not ModLoader.isGameModeActive("roguelite_draft"),
+    "Fresh Classic Level 1 after Main Menu has zero leaked Game Modes")
+
+  local ok_mm3, err_mm3 = pcall(app.loadMainMenu, app)
+  assert_ok(ok_mm3, "Returned cleanly to final Main Menu", err_mm3)
   wait_until_tick = tick_counter + 8
 end
 steps[#steps + 1] = function(app, world, ui)

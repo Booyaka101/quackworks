@@ -524,9 +524,33 @@ local function nextRng(state)
   return (state * 1664525 + 1013904223) % 4294967296
 end
 
-function M.rollTraitsDeterministic(cls, profile_key)
+local function isChiefSurgeonHero(profile)
+  if not profile then return false end
+  if M.normalizeClass(profile.humanoid_class) ~= "Doctor" then
+    return false
+  end
+  if tonumber(profile.name_seed) ~= 975310 then
+    return false
+  end
+  return ModLoader and ModLoader.isGameModeActive and ModLoader.isGameModeActive("chief_rpg") == true
+end
+
+function M.rollTraitsDeterministic(cls, profile_key, no_drawbacks)
   cls = M.normalizeClass(cls)
-  local pool = CLASS_POOLS[cls] or CLASS_POOLS.Doctor
+  local base_pool = CLASS_POOLS[cls] or CLASS_POOLS.Doctor
+  local pool = base_pool
+  if no_drawbacks then
+    pool = {}
+    for _, tid in ipairs(base_pool) do
+      local def = M.TRAIT_BY_ID[tid]
+      if def and not def.drawback then
+        pool[#pool + 1] = tid
+      end
+    end
+    if #pool == 0 then
+      pool = base_pool
+    end
+  end
   if #pool == 0 then
     return {}
   end
@@ -577,6 +601,13 @@ function M.getBio(staff_or_profile)
   end
 
   local cls = M.normalizeClass(profile.humanoid_class)
+  if isChiefSurgeonHero(profile) then
+    local bio = "Appointed Chief Surgeon leading clinical operations across the hospital."
+    if is_initialized then
+      profile_bio_cache[profile] = bio
+    end
+    return bio
+  end
   local bios = CLASS_BIOS[cls] or CLASS_BIOS.Doctor
   local key = M.getProfileKey(profile) or cls
   local h = hashString32("bio:" .. key)
@@ -697,16 +728,27 @@ function M.getTraitIds(staff_or_profile)
 
   local key = M.getProfileKey(profile)
   local cls = M.normalizeClass(profile.humanoid_class)
+  local no_drawbacks = isChiefSurgeonHero(profile)
   local ids = key and saved_traits_by_key[key]
   if ids then
     -- Always enforce strict class validity on lookup too (defensive migration safety)
     ids = M.sanitizeTraitIds(ids, cls)
+    if no_drawbacks and ids then
+      local clean = {}
+      for i = 1, #ids do
+        local def = M.TRAIT_BY_ID[ids[i]]
+        if def and not def.drawback then
+          clean[#clean + 1] = ids[i]
+        end
+      end
+      ids = (#clean > 0) and clean or nil
+    end
     if key then
       saved_traits_by_key[key] = ids
     end
   end
   if not ids then
-    ids = M.rollTraitsDeterministic(cls, key)
+    ids = M.rollTraitsDeterministic(cls, key, no_drawbacks)
     if is_initialized and key then
       saved_traits_by_key[key] = ids
     end

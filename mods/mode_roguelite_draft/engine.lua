@@ -271,7 +271,7 @@ local function computeLevelKey(world)
   return lvl .. "|" .. name .. "|" .. hname
 end
 
-local function computeSnapshotKey(world, level_key)
+local function computeLegacySnapshotKey(world, level_key)
   local lk = level_key or computeLevelKey(world)
   if not lk then return nil end
   local app = rawget(_G, "TheApp")
@@ -283,6 +283,15 @@ local function computeSnapshotKey(world, level_key)
     return string.format("%s@%d:%d:%d", lk, y, m, d)
   end
   return lk .. "@0:0:0"
+end
+
+local function computeSnapshotKey(world, level_key)
+  local app = rawget(_G, "TheApp")
+  local w = world or (app and app.world)
+  if w and ModLoader and type(ModLoader.getWorldSnapshotKey) == "function" then
+    return ModLoader.getWorldSnapshotKey(w)
+  end
+  return computeLegacySnapshotKey(w, level_key)
 end
 
 local function pruneSnapshots()
@@ -1131,7 +1140,9 @@ function M.onActivate(world, hospital, ui, is_new_game)
     state = makeDefaultState()
   else
     local snap_key = computeSnapshotKey(world, current_level_key)
-    local saved = snap_key and store.snapshots[snap_key]
+    local legacy_key = computeLegacySnapshotKey(world, current_level_key)
+    local saved = (snap_key and store.snapshots[snap_key])
+      or (legacy_key and store.snapshots[legacy_key])
     if saved then
       state = sanitizeState(saved)
     else
@@ -1260,7 +1271,13 @@ function M.installHooks()
       -- spawn from the curable pool anyway so the hospital never deadlocks!
       if not patient and hosp and hosp.hasReceptionDesk and hosp:hasReceptionDesk(true)
           and self.spawn_points and #self.spawn_points > 0 then
-        local disease = curable[math.random(1, #curable)]
+        local spawn_pool = curable
+        local bd_engine = ModLoader.isModEnabled and ModLoader.isModEnabled("bullfrog_diseases")
+            and ModLoader.requireModFile("bullfrog_diseases", "engine.lua")
+        if bd_engine and type(bd_engine.buildFilteredAvailableDiseases) == "function" then
+          spawn_pool = bd_engine.buildFilteredAvailableDiseases(curable) or curable
+        end
+        local disease = spawn_pool[math.random(1, #spawn_pool)]
         if disease and self.newEntity then
           local spawns = self.spawn_points
           local sp = spawns[math.random(1, #spawns)]

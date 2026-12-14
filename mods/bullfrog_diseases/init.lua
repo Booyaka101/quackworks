@@ -200,7 +200,7 @@ if type(ModLoader.registerHudPill) == "function" then
       local hosp = (ui and ui.hospital) or (world.getLocalPlayerHospital and world:getLocalPlayerHospital())
       local sum = Engine.getCodexSummary(world, hosp)
       if sum.discovered_count > 0 then
-        return string.format("Diseases (%d/%d)", sum.discovered_count, sum.total_count)
+        return string.format("Diseases (%d of %d)", sum.discovered_count, sum.total_count)
       end
       return "Diseases"
     end,
@@ -220,7 +220,7 @@ if type(ModLoader.registerHudPill) == "function" then
       local hosp = (ui and ui.hospital) or (world.getLocalPlayerHospital and world:getLocalPlayerHospital())
       local sum = Engine.getCodexSummary(world, hosp)
       return ModLoader.sanitizeFont01V(string.format(
-        "Bullfrog Diseases (Ctrl+Shift+D): %d active on level, %d/%d discovered, %d enabled",
+        "Bullfrog Diseases (Ctrl+Shift+D): %d active on level, %d of %d discovered, %d enabled",
         sum.active_count, sum.discovered_count, sum.total_count, sum.enabled_count
       ))
     end,

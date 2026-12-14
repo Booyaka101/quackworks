@@ -176,7 +176,19 @@ function M.syncWorld(world)
     local spec = specs[i]
     local d = app and app.diseases and app.diseases[spec.id]
     if d and M.isDiseaseEnabled(spec.id) and hasAllRoomsAvailable(world, d) then
-      if not world.available_diseases[d.id] then
+      local roguelite_active = ModLoader and ModLoader.isGameModeActive and ModLoader.isGameModeActive("roguelite_draft")
+      local hosp0 = world.getLocalPlayerHospital and world:getLocalPlayerHospital()
+      local rooms_unlocked = true
+      if roguelite_active and hosp0 and hosp0.room_discoveries then
+        for _, rid in ipairs(d.treatment_rooms or {}) do
+          local disc = hosp0.room_discoveries[rid]
+          if not (disc and disc.is_discovered) then
+            rooms_unlocked = false
+            break
+          end
+        end
+      end
+      if rooms_unlocked and not world.available_diseases[d.id] then
         world.available_diseases[#world.available_diseases + 1] = d
         world.available_diseases[d.id] = d
         added = added + 1
@@ -455,6 +467,10 @@ function M.spawnTestPatient(world, disease_id)
   end
   if not hosp.disease_casebook or not hosp.disease_casebook[disease_id] then
     return nil, "Disease unavailable on this level (missing treatment room)."
+  end
+  if ModLoader and ModLoader.isGameModeActive and ModLoader.isGameModeActive("roguelite_draft")
+      and (not world.available_diseases or not world.available_diseases[disease_id]) then
+    return nil, "Disease locked in Roguelite Draft until required treatment rooms are drafted."
   end
   if not hosp:hasReceptionDesk(true) then
     return nil, "Build and staff a Reception Desk first."

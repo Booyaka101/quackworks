@@ -313,11 +313,19 @@ local function getWorldDateTuple(world)
   return y, m, d
 end
 
-local function computeSnapshotKey(world, level_key)
+local function computeLegacySnapshotKey(world, level_key)
   local lk = level_key or computeLevelKey(world)
   if not lk then return nil end
   local y, m, d = getWorldDateTuple(world)
   return string.format("%s@%d:%d:%d", lk, y, m, d)
+end
+
+local function computeSnapshotKey(world, level_key)
+  local w = world or (rawget(_G, "TheApp") and TheApp.world)
+  if w and ModLoader and type(ModLoader.getWorldSnapshotKey) == "function" then
+    return ModLoader.getWorldSnapshotKey(w)
+  end
+  return computeLegacySnapshotKey(w, level_key)
 end
 
 local function getDayStamp(world)
@@ -1239,7 +1247,10 @@ function M.onActivate(world, hospital, ui, is_new_game)
     ModLoader.notify(ui, hero_title .. " enters service! Open Chief RPG (Ctrl+Shift+3) to view skills.")
   else
     local snap_key = computeSnapshotKey(world, current_level_key)
-    local saved = snap_key and store.snapshots[snap_key] or nil
+    local legacy_key = computeLegacySnapshotKey(world, current_level_key)
+    local saved = (snap_key and store.snapshots[snap_key])
+      or (legacy_key and store.snapshots[legacy_key])
+      or nil
     state = sanitizeState(saved)
     M.ensureChiefDoctor(world, hospital, true)
   end

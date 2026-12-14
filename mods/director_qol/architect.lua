@@ -254,6 +254,9 @@ function M.unlockAllRooms(hospital)
   if not hospital then
     return 0
   end
+  if ModLoader and ModLoader.isGameModeActive and ModLoader.isGameModeActive("roguelite_draft") then
+    return 0, "roguelite_locked"
+  end
   local unlocked = 0
   if hospital.research and hospital.research.research_policy and hospital.research.discoverObject then
     for _, cat in ipairs({ "diagnosis", "cure" }) do

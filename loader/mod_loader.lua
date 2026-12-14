@@ -62,7 +62,9 @@ local game_modes_sorted = {}     -- cached sorted active modes
 local game_modes_dirty = true
 local active_game_mode = nil     -- active mode id, or nil for Classic Theme Hospital
 local pending_game_mode = nil    -- queued mode id for next App:_loadLevel launch
-local gamemode_snapshots = {}    -- ["levelKey@year:month:day"] -> mode_id | "classic"
+local pending_game_mode_set = false
+local last_active_game_mode_before_exit = nil
+local gamemode_snapshots = {}    -- ["levelKey|hospital@year:month:day:hour"] -> mode_id | "classic"
 local gamemode_snapshot_order = {}
 local gamemode_store_loaded = false
 local MAX_GAMEMODE_SNAPSHOTS = 40
@@ -1902,12 +1904,17 @@ local function saveGameModeStore()
   }, "gamemode.lua")
 end
 
-local function computeWorldSnapshotKey(world, map)
+local function computeWorldSnapshotParts(world, map)
   local level_part = "unknown"
   if map then
     level_part = tostring(map.level_filename or map.level_number or "unknown")
   elseif world and world.map then
     level_part = tostring(world.map.level_filename or world.map.level_number or "unknown")
+  end
+
+  local hname = ""
+  if world and type(world.hospitals) == "table" and world.hospitals[1] then
+    hname = ModLoader.unwrapString(world.hospitals[1].name, "")
   end
 
   local y, m, d, h = 0, 0, 0, 0
@@ -1952,13 +1959,23 @@ local function computeWorldSnapshotKey(world, map)
       end
     end
   end
-  return string.format("%s@%d:%d:%d:%d", level_part, y, m, d, h)
+
+  local date_suffix = string.format("@%d:%d:%d:%d", y, m, d, h)
+  local canonical = level_part .. "|" .. hname .. date_suffix
+  local legacy = level_part .. date_suffix
+  return canonical, legacy
+end
+
+function ModLoader.getWorldSnapshotKey(world, map)
+  local w = world or (rawget(_G, "TheApp") and TheApp.world)
+  local canonical = computeWorldSnapshotParts(w, map)
+  return canonical
 end
 
 local function recordGameModeSnapshot(world, map, mode_id)
   if not world then return end
   loadGameModeStore()
-  local key = computeWorldSnapshotKey(world, map)
+  local key = computeWorldSnapshotParts(world, map)
   local val = (type(mode_id) == "string" and mode_id ~= "") and mode_id or "classic"
   gamemode_snapshots[key] = val
 
@@ -1981,8 +1998,11 @@ end
 local function lookupGameModeSnapshot(world, map)
   if not world then return nil end
   loadGameModeStore()
-  local key = computeWorldSnapshotKey(world, map)
-  local val = gamemode_snapshots[key]
+  local canonical, legacy = computeWorldSnapshotParts(world, map)
+  local val = gamemode_snapshots[canonical]
+  if val == nil then
+    val = gamemode_snapshots[legacy]
+  end
   if type(val) ~= "string" or val == "" or val == "classic" then
     return nil
   end
@@ -2140,6 +2160,7 @@ function ModLoader.isGameModeActive(id)
 end
 
 function ModLoader.setPendingGameMode(id)
+  pending_game_mode_set = true
   if id == nil or id == "" or id == "classic" then
     pending_game_mode = nil
   else
@@ -2870,6 +2891,7 @@ local function installCoreHooks()
       return
     end
     last_exited_world = world
+    last_active_game_mode_before_exit = active_game_mode
     deactivateCurrentGameMode(world, app and app.ui)
     clearMapOverlayCells()
     active_overlay_id = nil
@@ -2897,17 +2919,28 @@ local function installCoreHooks()
             closeTransientModWindows(self.ui)
           end
         end
+        last_active_game_mode_before_exit = nil
+        pending_game_mode = nil
+        pending_game_mode_set = false
         return orig(self, ...)
       end)
     end
 
     ModLoader.wrapMethod(App, "_loadLevel", function(orig, self, ...)
       local prev_world = self.world
+      local prev_mode = active_game_mode or last_active_game_mode_before_exit
       local results = table.pack(orig(self, ...))
       if self.world and self.ui and self.world ~= prev_world then
         last_exited_world = nil
-        local launch_mode = pending_game_mode
+        local launch_mode = nil
+        if pending_game_mode_set then
+          launch_mode = pending_game_mode
+        elseif prev_world ~= nil then
+          launch_mode = prev_mode
+        end
         pending_game_mode = nil
+        pending_game_mode_set = false
+        last_active_game_mode_before_exit = nil
         if ModLoader.isMapEditor(self.ui) then
           active_game_mode = nil
           closeAllDockCards()
@@ -3029,11 +3062,16 @@ local function installCoreHooks()
       if prev_world then
         emitWorldExitedOnce(prev_world, app)
       end
+      last_active_game_mode_before_exit = nil
+      pending_game_mode = nil
+      pending_game_mode_set = false
       local results = table.pack(orig_load_game(...))
       app = rawget(_G, "TheApp")
       if app and app.world and app.ui and app.world ~= prev_world then
         last_exited_world = nil
         pending_game_mode = nil
+        pending_game_mode_set = false
+        last_active_game_mode_before_exit = nil
         if ModLoader.isMapEditor(app.ui) then
           active_game_mode = nil
           closeAllDockCards()

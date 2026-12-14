@@ -192,7 +192,7 @@ local function computeLevelKey(world)
   return lvl .. "|" .. name .. "|" .. hname
 end
 
-local function computeSnapshotKey(world, level_key)
+local function computeLegacySnapshotKey(world, level_key)
   local lk = level_key or computeLevelKey(world)
   if not lk then return nil end
   local w = world or (TheApp and TheApp.world)
@@ -202,6 +202,14 @@ local function computeSnapshotKey(world, level_key)
     return lk .. "@" .. tostring(m) .. ":" .. tostring(d)
   end
   return lk .. "@0:0"
+end
+
+local function computeSnapshotKey(world, level_key)
+  local w = world or (TheApp and TheApp.world)
+  if w and ModLoader and type(ModLoader.getWorldSnapshotKey) == "function" then
+    return ModLoader.getWorldSnapshotKey(w)
+  end
+  return computeLegacySnapshotKey(w, level_key)
 end
 
 local function pruneSnapshots()
@@ -719,7 +727,9 @@ function M.onWorldLoaded(world)
   if world and world.map and world.map.level_number ~= "MAP EDITOR" then
     current_level_key = computeLevelKey(world)
     local snap_key = computeSnapshotKey(world, current_level_key)
-    local saved = snap_key and store.snapshots[snap_key]
+    local legacy_key = computeLegacySnapshotKey(world, current_level_key)
+    local saved = (snap_key and store.snapshots[snap_key])
+      or (legacy_key and store.snapshots[legacy_key])
     if saved and saved.active == true then
       state = sanitizeState(saved)
       refreshWorldSpawnDates(world)
@@ -1295,7 +1305,11 @@ function M.installHooks()
           end
         end
         if eligible then
-          amount = math.max(0, math.floor(amount * (1.0 - discount)))
+          local discounted = math.max(0, math.floor(amount * (1.0 - discount)))
+          if changeValue == amount then
+            changeValue = discounted
+          end
+          amount = discounted
         end
       end
     end

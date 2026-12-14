@@ -847,10 +847,14 @@ function UIDirectorDashboard:handleRuleItemAction(item)
     architect.toggleEmergencies()
     self:refreshData()
   elseif item.action_kind == "unlock_all_rooms" then
-    local n = architect.unlockAllRooms(self.hospital)
+    local n, block_reason = architect.unlockAllRooms(self.hospital)
     self:refreshData()
-    if n > 0 and ModLoader and ModLoader.notify then
-      ModLoader.notify(self.ui, string.format("Sandbox: Unlocked %s on this level!", plural(n, "room")))
+    if ModLoader and ModLoader.notify then
+      if block_reason == "roguelite_locked" then
+        ModLoader.notify(self.ui, "Unlock All Rooms is disabled during Roguelite Draft mode (draft rooms with Ctrl+Shift+4).")
+      elseif n > 0 then
+        ModLoader.notify(self.ui, string.format("Sandbox: Unlocked %s on this level!", plural(n, "room")))
+      end
     end
   elseif item.policy_key then
     self:togglePolicyKey(item.policy_key)

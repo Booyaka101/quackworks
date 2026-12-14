@@ -184,7 +184,7 @@ local function computeLevelKey(world)
   return lvl .. "|" .. name .. "|" .. hname
 end
 
-local function computeSnapshotKey(world, level_key)
+local function computeLegacySnapshotKey(world, level_key)
   local lk = level_key or computeLevelKey(world)
   if not lk then return nil end
   local w = world or (rawget(_G, "TheApp") and TheApp.world)
@@ -197,6 +197,14 @@ local function computeSnapshotKey(world, level_key)
     return string.format("%s@%d:%d:%d:%d", lk, y, m, d, h)
   end
   return lk .. "@0:0:0:0"
+end
+
+local function computeSnapshotKey(world, level_key)
+  local w = world or (rawget(_G, "TheApp") and TheApp.world)
+  if w and ModLoader and type(ModLoader.getWorldSnapshotKey) == "function" then
+    return ModLoader.getWorldSnapshotKey(w)
+  end
+  return computeLegacySnapshotKey(w, level_key)
 end
 
 local function makeDefaultState()
@@ -894,7 +902,9 @@ function M.onActivate(world, hospital, ui, is_new_game)
     current_level_key = computeLevelKey(world)
     if not is_new_game then
       local snap_key = computeSnapshotKey(world, current_level_key)
-      local saved = snap_key and store.snapshots[snap_key]
+      local legacy_key = computeLegacySnapshotKey(world, current_level_key)
+      local saved = (snap_key and store.snapshots[snap_key])
+        or (legacy_key and store.snapshots[legacy_key])
       if saved and saved.active ~= false then
         state = sanitizeState(saved)
         restoreTraumaPatientRefs(world, saved.trauma_patient_refs)
