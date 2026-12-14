@@ -9,6 +9,28 @@ local th_string_proxy = (ok_th and type(TH) == "table") and TH.stringProxy or ni
 
 local M = {}
 
+local FALLBACK_THEME = {
+  bg          = { red = 154, green = 146, blue = 198 },
+  header      = { red = 174, green = 166, blue = 218 },
+  panel       = { red = 134, green = 126, blue = 178 },
+  row         = { red = 144, green = 136, blue = 188 },
+  row_alt     = { red = 133, green = 128, blue = 183 },
+  inset       = { red = 118, green = 110, blue = 162 },
+  btn         = { red = 154, green = 146, blue = 198 },
+  btn_primary = { red = 98,  green = 158, blue = 118 },
+  ok          = { red = 94,  green = 164, blue = 112 },
+  warn        = { red = 204, green = 152, blue = 68  },
+  danger      = { red = 198, green = 84,  blue = 90  },
+  neutral     = { red = 127, green = 123, blue = 149 },
+  accent      = { red = 104, green = 148, blue = 192 },
+  close_btn   = { red = 186, green = 96,  blue = 102 },
+}
+
+-- Shared QuackWorks theme helper with clean fallback if ModLoader.THEME is unavailable.
+function M.getTheme()
+  return (ModLoader and ModLoader.THEME) or FALLBACK_THEME
+end
+
 -- Safely unwrap CorsixTH v0.70.3 TH.stringProxy userdata into a plain Lua string.
 function M.unwrapStr(val, fallback)
   if ModLoader and ModLoader.unwrapString then

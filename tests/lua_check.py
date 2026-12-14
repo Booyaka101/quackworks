@@ -205,6 +205,121 @@ def strip_comments_and_strings(src: str) -> str:
     return "".join(out)
 
 
+def strip_comments_only(src: str) -> str:
+    """Replace Lua comments with spaces while preserving string literals and line numbers."""
+    out = []
+    i = 0
+    n = len(src)
+    while i < n:
+        ch = src[i]
+        # Long comment --[=[ ... ]=]
+        if ch == "-" and i + 1 < n and src[i + 1] == "-":
+            m = re.match(r"--\[(=*)\[", src[i:])
+            if m:
+                eq = m.group(1)
+                end_tok = f"]{eq}]"
+                j = src.find(end_tok, i + len(m.group(0)))
+                seg = src[i : n if j == -1 else j + len(end_tok)]
+                out.append(re.sub(r"[^\n]", " ", seg))
+                i = n if j == -1 else j + len(end_tok)
+                continue
+            j = src.find("\n", i)
+            if j == -1:
+                out.append(" " * (n - i))
+                break
+            out.append(" " * (j - i) + "\n")
+            i = j + 1
+            continue
+        # Preserve long string [=[ ... ]=]
+        if ch == "[":
+            m = re.match(r"\[(=*)\[", src[i:])
+            if m:
+                eq = m.group(1)
+                end_tok = f"]{eq}]"
+                j = src.find(end_tok, i + len(m.group(0)))
+                seg = src[i : n if j == -1 else j + len(end_tok)]
+                out.append(seg)
+                i = n if j == -1 else j + len(end_tok)
+                continue
+        # Preserve quoted string
+        if ch in ("'", '"'):
+            quote = ch
+            j = i + 1
+            while j < n:
+                if src[j] == "\\":
+                    j += 2
+                    continue
+                if src[j] == quote:
+                    j += 1
+                    break
+                if src[j] == "\n":
+                    break
+                j += 1
+            out.append(src[i:j])
+            i = j
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+UI_FONT01V_CALL_RE = re.compile(r"\b(?:setLabel|makeButton|drawWrapped|draw)\s*\(")
+UI_FONT01V_UNSAFE_RE = re.compile(r"[#\^|\[\]<>~/]")
+LUA_PATTERN_CALL_PREFIX_RE = re.compile(r"(?:[:.]\s*(?:gsub|find|match|gmatch))\s*\(\s*$")
+
+
+def check_font01v_ui_literals(path: Path, src: str):
+    """
+    Scan UI setLabel, makeButton, draw, and drawWrapped call arguments for Font01V-unsafe
+    characters (#, ^, |, [, ], <, >, ~, /). Ignores Lua pattern arguments to gsub/find/match.
+    """
+    errors = []
+    txt = strip_comments_only(src)
+    n = len(txt)
+    for m in UI_FONT01V_CALL_RE.finditer(txt):
+        open_idx = txt.find("(", m.start())
+        if open_idx == -1:
+            continue
+        depth = 0
+        end_idx = open_idx
+        in_q = None
+        i = open_idx
+        while i < n:
+            ch = txt[i]
+            if in_q:
+                if ch == "\\":
+                    i += 2
+                    continue
+                if ch == in_q:
+                    in_q = None
+            else:
+                if ch in ('"', "'"):
+                    in_q = ch
+                elif ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                    if depth == 0:
+                        end_idx = i + 1
+                        break
+            i += 1
+        snippet = txt[open_idx:end_idx]
+        base_line = txt[: m.start()].count("\n") + 1
+        for lm in re.finditer(r'"((?:\\.|[^"\\])*)"|\'((?:\\.|[^\'\\])*)\'', snippet):
+            lit = lm.group(1) if lm.group(1) is not None else lm.group(2)
+            if not UI_FONT01V_UNSAFE_RE.search(lit):
+                continue
+            # Skip Lua pattern string literals inside nested :gsub("...", ...), :find("..."), etc.
+            before = snippet[: lm.start()]
+            if LUA_PATTERN_CALL_PREFIX_RE.search(before):
+                continue
+            lineno = base_line + snippet[: lm.start()].count("\n")
+            errors.append(
+                f"{path}:{lineno}: UI Font01V-unsafe glyph in {m.group(0).strip()} literal: {lit!r}"
+            )
+    return errors
+
+
 def static_strict_and_safety_lint(path: Path):
     """
     Lightweight static checks for CorsixTH strict.lua and persistance.lua traps.
@@ -261,14 +376,8 @@ def static_strict_and_safety_lint(path: Path):
             f"{path}: uses --[[persistable:...]] comment (verify loader loads mod files via persist.dofile)"
         )
 
-    # Check setLabel string literals for Font01V-unsafe pipe character ('|' renders as a hand icon).
-    for lineno, raw_line in enumerate(src.splitlines(), start=1):
-        if "setLabel" in raw_line:
-            for lit in re.findall(r'setLabel\s*\(\s*"([^"]*)"', raw_line):
-                if "|" in lit or "[" in lit or "]" in lit:
-                    warnings.append(
-                        f"{path}:{lineno}: setLabel literal contains Font01V-unsafe char ('|', '[', or ']'): {lit!r}"
-                    )
+    # Check UI setLabel / makeButton / draw / drawWrapped string literals for Font01V-unsafe glyphs.
+    errors.extend(check_font01v_ui_literals(path, src))
 
     return errors, warnings
 

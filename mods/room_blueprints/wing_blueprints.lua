@@ -475,11 +475,11 @@ function M.capturePlot(parcel_id, world, hospital)
     end
   end
   if not found then
-    return nil, "Plot #" .. tostring(parcel_id) .. " is not owned."
+    return nil, "Plot " .. tostring(parcel_id) .. " is not owned."
   end
   local wing, err = M.captureBox(min_x, min_y, max_x, max_y, world, hospital)
   if wing then
-    wing.name = string.format("Plot #%d Wing (%dx%d)", parcel_id, wing.width, wing.height)
+    wing.name = string.format("Plot %d Wing (%dx%d)", parcel_id, wing.width, wing.height)
   end
   return wing, err
 end
@@ -514,6 +514,7 @@ function M.validateWingLayout(wing)
   end
 
   -- Check every room's exterior door tile(s) do not collide with another room in the wing
+  local door_outside = {}
   for _, entry in ipairs(wing.rooms) do
     local rbp = entry.blueprint
     local dg = Core.getDoorGeometry(rbp, entry.dx, entry.dy)
@@ -521,13 +522,15 @@ function M.validateWingLayout(wing)
     for _, off in ipairs(offs) do
       local ox = dg.out_x + dg.step_x * off
       local oy = dg.out_y + dg.step_y * off
-      if occupied_room[tk(ox, oy)] then
+      local ok_key = tk(ox, oy)
+      if occupied_room[ok_key] then
         return false, "Room door blocked by another room in wing"
       end
+      door_outside[ok_key] = true
     end
   end
 
-  -- Check corridor items are valid and outside wing room rectangles
+  -- Check corridor items are valid, outside wing room rectangles, and clear of room door entrances
   for _, item in ipairs(wing.corridor_items or {}) do
     local obj_def = TheApp and TheApp.objects and TheApp.objects[item.id]
     if not obj_def or not obj_def.orientations or not obj_def.orientations[item.direction] then
@@ -536,8 +539,12 @@ function M.validateWingLayout(wing)
     if item.dx < 0 or item.dy < 0 or item.dx >= W or item.dy >= H then
       return false, "Corridor item out of wing bounds"
     end
-    if occupied_room[tk(item.dx, item.dy)] then
+    local ik = tk(item.dx, item.dy)
+    if occupied_room[ik] then
       return false, "Corridor item overlaps room inside wing"
+    end
+    if door_outside[ik] then
+      return false, "Corridor item blocks room door in wing"
     end
   end
 
@@ -592,8 +599,10 @@ function M.validateWingPlacement(wing, tx, ty, world, hospital)
       end
     end
     if not rval.valid then
-      -- Note: ignore individual room's affordability since we check combined wing affordability
-      if rval.reason ~= "Not enough cash" then
+      -- Ignore individual room affordability-only rejection since we check combined wing affordability
+      local is_cash_only = (not rval.affordable) and type(rval.reason) == "string"
+          and rval.reason:sub(1, 6) == "Need $"
+      if not is_cash_only then
         all_ok = false
         if not first_reason then first_reason = rval.reason end
       end
@@ -661,7 +670,14 @@ function M.buildWing(wing, tx, ty, world, hospital, ui)
       cost = rcost,
     })
     if not room then
-      return built_rooms, 0, total_spent, "Wing room build failed: " .. tostring(err)
+      -- Atomic rollback: remove any previously built rooms and refund spent cash cleanly
+      for j = #built_rooms, 1, -1 do
+        Core.removeRoomClean(built_rooms[j], world, ui)
+      end
+      if total_spent > 0 and not world.free_build_mode and hospital and hospital.receiveMoney then
+        hospital:receiveMoney(total_spent, "Wing Build Refund", total_spent)
+      end
+      return nil, 0, 0, "Wing room build failed: " .. tostring(err)
     end
     built_rooms[#built_rooms + 1] = room
     total_spent = total_spent + rcost
@@ -921,12 +937,12 @@ local STARTER_WINGS = {
           door = { dx = 1, dy = 3, wall = "south" },
           windows = { { dx = 1, dy = 0, wall = "north" }, { dx = 0, dy = 1, wall = "west" } },
           objects = {
-            { id = "desk", dx = 2, dy = 2, direction = "north" },
+            { id = "desk", dx = 1, dy = 1, direction = "north" },
             { id = "cabinet", dx = 3, dy = 0, direction = "north" },
-            { id = "chair", dx = 3, dy = 2, direction = "north" },
-            { id = "plant", dx = 0, dy = 3, direction = "north" },
-            { id = "radiator", dx = 1, dy = 0, direction = "north" },
-            { id = "bin", dx = 3, dy = 3, direction = "north" },
+            { id = "chair", dx = 0, dy = 3, direction = "north" },
+            { id = "plant", dx = 3, dy = 3, direction = "north" },
+            { id = "radiator", dx = 0, dy = 1, direction = "west" },
+            { id = "bin", dx = 0, dy = 2, direction = "east" },
           },
         },
       },
@@ -995,8 +1011,8 @@ local STARTER_WINGS = {
           door = { dx = 2, dy = 4, wall = "south" },
           windows = { { dx = 2, dy = 0, wall = "north" }, { dx = 0, dy = 2, wall = "west" } },
           objects = {
-            { id = "crash_trolley", dx = 2, dy = 1, direction = "north" },
-            { id = "screen", dx = 4, dy = 1, direction = "north" },
+            { id = "crash_trolley", dx = 0, dy = 0, direction = "north" },
+            { id = "screen", dx = 2, dy = 2, direction = "north" },
             { id = "radiator", dx = 1, dy = 0, direction = "north" },
             { id = "plant", dx = 0, dy = 4, direction = "north" },
             { id = "bin", dx = 4, dy = 4, direction = "north" },
@@ -1014,8 +1030,8 @@ local STARTER_WINGS = {
           door = { dx = 1, dy = 4, wall = "south" },
           windows = { { dx = 2, dy = 0, wall = "north" } },
           objects = {
-            { id = "cardio", dx = 1, dy = 1, direction = "north" },
-            { id = "screen", dx = 3, dy = 3, direction = "north" },
+            { id = "cardio", dx = 1, dy = 0, direction = "north" },
+            { id = "screen", dx = 1, dy = 3, direction = "north" },
             { id = "radiator", dx = 2, dy = 0, direction = "north" },
             { id = "extinguisher", dx = 0, dy = 3, direction = "west" },
             { id = "bin", dx = 0, dy = 4, direction = "north" },
@@ -1034,8 +1050,8 @@ local STARTER_WINGS = {
           windows = { { dx = 0, dy = 2, wall = "west" } },
           objects = {
             { id = "couch", dx = 1, dy = 2, direction = "north" },
-            { id = "comfortable_chair", dx = 3, dy = 1, direction = "north" },
-            { id = "screen", dx = 4, dy = 4, direction = "north" },
+            { id = "comfortable_chair", dx = 0, dy = 0, direction = "north" },
+            { id = "screen", dx = 3, dy = 3, direction = "north" },
             { id = "bookcase", dx = 0, dy = 4, direction = "north" },
             { id = "radiator", dx = 3, dy = 0, direction = "north" },
             { id = "plant", dx = 4, dy = 0, direction = "north" },

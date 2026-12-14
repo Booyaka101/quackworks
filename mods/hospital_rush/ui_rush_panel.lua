@@ -1,4 +1,4 @@
--- Hospital Rush: Main Control & Status Window (F7) + Compact HUD Pill
+-- Hospital Rush: Main Control & Status Window (Ctrl+F7) + Compact HUD Pill
 -- Native CorsixTH UIResizable dialogs, safe at ui_scale = 3 on 4K & 640x480@1x.
 -- 100% strict.lua & persistance.lua compliant (no closures on buttons, mod_transient).
 
@@ -6,21 +6,37 @@ local Data = ModLoader.requireModFile("hospital_rush", "data.lua")
 local Engine = ModLoader.requireModFile("hospital_rush", "engine.lua")
 local UIRushPerkDraft = ModLoader.requireModFile("hospital_rush", "ui_perk_draft.lua")
 
--- Palette
-local col_bg = { red = 46, green = 54, blue = 78 }
-local col_header = { red = 70, green = 84, blue = 122 }
-local col_tile = { red = 58, green = 68, blue = 96 }
-local col_inset = { red = 38, green = 46, blue = 66 }
-local col_start = { red = 56, green = 138, blue = 82 }
-local col_pause = { red = 176, green = 128, blue = 48 }
-local col_reset = { red = 154, green = 66, blue = 66 }
-local col_draft = { red = 148, green = 112, blue = 44 }
-local col_draft_idle = { red = 84, green = 94, blue = 128 }
-local col_btn = { red = 76, green = 88, blue = 122 }
-local col_perk_off = { red = 52, green = 58, blue = 78 }
-local col_hud_bg = { red = 34, green = 42, blue = 62 }
-local col_hud_paused = { red = 128, green = 98, blue = 42 }
-local col_hud_draft = { red = 172, green = 132, blue = 38 }
+-- Cohesive QuackWorks theme palette (via ModLoader.THEME with clean fallback)
+local T = (ModLoader and ModLoader.THEME) or {}
+local col_bg = T.bg or { red = 154, green = 146, blue = 198 }
+local col_header = T.header or { red = 174, green = 166, blue = 218 }
+local col_tile = T.panel or { red = 134, green = 126, blue = 178 }
+local col_inset = T.inset or { red = 118, green = 110, blue = 162 }
+local col_start = T.btn_primary or { red = 98, green = 158, blue = 118 }
+local col_pause = T.warn or { red = 204, green = 152, blue = 68 }
+local col_reset = T.danger or { red = 198, green = 84, blue = 90 }
+local col_draft = T.warn or { red = 204, green = 152, blue = 68 }
+local col_draft_idle = T.accent or { red = 104, green = 148, blue = 192 }
+local col_btn = T.btn or { red = 154, green = 146, blue = 198 }
+local col_close = T.close_btn or { red = 186, green = 96, blue = 102 }
+local col_perk_off = T.neutral or { red = 127, green = 123, blue = 149 }
+local col_hud_bg = T.panel or { red = 134, green = 126, blue = 178 }
+local col_hud_paused = T.warn or { red = 204, green = 152, blue = 68 }
+local col_hud_draft = T.warn or { red = 204, green = 152, blue = 68 }
+
+local function hasOpenFullscreen(ui)
+  if not ui or not ui.windows then return false end
+  local UIFullscreen = rawget(_G, "UIFullscreen")
+  if not UIFullscreen then return false end
+  local wins = ui.windows
+  for i = 1, #wins do
+    local w = wins[i]
+    if w and not w.closed and w.visible ~= false and class.is(w, UIFullscreen) then
+      return true
+    end
+  end
+  return false
+end
 
 local function setPanelColor(panel, col)
   panel:setColour(col)
@@ -30,7 +46,7 @@ local function setPanelColor(panel, col)
 end
 
 --------------------------------------------------------------------------------
--- UIRushPanel: Main Control & Status Window (toggled via F7 or Mods menu)
+-- UIRushPanel: Main Control & Status Window (toggled via Ctrl+F7 or Mods menu)
 --------------------------------------------------------------------------------
 class "UIRushPanel" (UIResizable)
 
@@ -130,8 +146,8 @@ function UIRushPanel:UIRushPanel(ui)
   self.btn_hud = self.btn_hud_panel:makeButton(0, 0, 222, 28, nil, self.onToggleHud)
   self.btn_hud:setTooltip("Show or hide the compact top-right Hospital Rush status pill while active.")
 
-  local btn_close_panel = self:addBevelPanel(244, 370, 224, 28, col_btn)
-  btn_close_panel:setLabel("Close (F7 or Esc)", font, "center")
+  local btn_close_panel = self:addBevelPanel(244, 370, 224, 28, col_close)
+  btn_close_panel:setLabel("Close (Ctrl+F7 or Esc)", font, "center")
   btn_close_panel:makeButton(0, 0, 224, 28, nil, self.close)
     :setTooltip("Close the Hospital Rush control panel.")
 
@@ -298,7 +314,11 @@ class "UIRushHud" (UIResizable)
 local UIRushHud = _G["UIRushHud"]
 
 function UIRushHud:UIRushHud(ui)
-  self:UIResizable(ui, 296, 44, col_hud_bg)
+  self:UIResizable(ui, 268, 42, col_hud_bg)
+  if self.overrideMinSize and self.setSize then
+    self:overrideMinSize(160, 42)
+    self:setSize(268, 42)
+  end
 
   self.ui = ui
   self.mod_transient = true
@@ -312,19 +332,40 @@ function UIRushHud:UIRushHud(ui)
   )
   self.rush_font = font
 
-  self.top_panel = self:addBevelPanel(4, 3, 288, 18, col_header)
+  self.top_panel = self:addBevelPanel(4, 3, 260, 17, col_header)
   self.top_panel:setLabel("", font, "center"):setAutoClip(true)
 
-  self.bot_panel = self:addBevelPanel(4, 23, 288, 18, col_inset)
+  self.bot_panel = self:addBevelPanel(4, 22, 260, 17, col_inset)
   self.bot_panel:setLabel("", font, "center"):setAutoClip(true)
   self.bot_panel.lowered = true
 
   -- Clickable overlay button on the top banner opens Rush panel (right-click opens draft if pending)
-  self.open_btn = self.top_panel:makeButton(0, 0, 288, 38, nil, self.onClickHud, self, self.onRightClickHud)
-  self.open_btn:setTooltip("Hospital Rush HUD - Left-click to open Rush Panel (F7). Drag border to move.")
+  self.open_btn = self.top_panel:makeButton(0, 0, 260, 36, nil, self.onClickHud, self, self.onRightClickHud)
+  self.open_btn:setTooltip("Hospital Rush HUD - Left-click to open Rush Panel (Ctrl+F7). Drag border to move.")
 
-  self:setPosition(-16, 26)
+  self:setPosition(-12, 22)
   self:refresh()
+  if ModLoader and ModLoader.repositionDockCards then
+    ModLoader.repositionDockCards()
+  end
+end
+
+function UIRushHud:syncVisibility()
+  if self.closed then return end
+  local want_visible = not hasOpenFullscreen(self.ui)
+  if self.visible ~= want_visible then
+    self.visible = want_visible
+    if ModLoader and ModLoader.repositionDockCards then
+      ModLoader.repositionDockCards()
+    end
+  end
+end
+
+function UIRushHud:onTick()
+  if UIResizable.onTick then
+    UIResizable.onTick(self)
+  end
+  self:syncVisibility()
 end
 
 function UIRushHud:refresh()
@@ -344,6 +385,8 @@ function UIRushHud:refresh()
     return
   end
 
+  self:syncVisibility()
+
   if st.paused then
     setPanelColor(self.top_panel, col_hud_paused)
     self.top_panel:setLabel(string.format("PAUSED - W%d Q%d - %s", st.wave, st.quarter, mut and mut.short_tag or "NONE"))
@@ -354,13 +397,20 @@ function UIRushHud:refresh()
 
   if st.pending_drafts > 0 then
     setPanelColor(self.bot_panel, col_hud_draft)
-    self.bot_panel:setLabel(string.format("PERK DRAFT READY (%d)! Click (F7)", st.pending_drafts))
+    self.bot_panel:setLabel(string.format("PERK DRAFT READY (%d)!", st.pending_drafts))
   else
     setPanelColor(self.bot_panel, col_inset)
     self.bot_panel:setLabel(string.format(
-      "Score: %s - Perks: %d (F7)",
+      "Score: %s - Perks: %d",
       Data.formatNumber(st.score), Engine.getTotalPerkCount()
     ))
+  end
+end
+
+function UIRushHud:close()
+  UIResizable.close(self)
+  if ModLoader and ModLoader.repositionDockCards then
+    ModLoader.repositionDockCards()
   end
 end
 

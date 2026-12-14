@@ -12,6 +12,24 @@ local pathsep = package.config:sub(1, 1)
 strict_declare_global "ModLoader"
 ModLoader = {}
 
+-- Cohesive CorsixTH-harmonized UI theme palette shared across Quick-Bar, dialogs, and dock cards
+ModLoader.THEME = {
+  bg          = { red = 154, green = 146, blue = 198 }, -- Colours.PanelDefault
+  header      = { red = 174, green = 166, blue = 218 }, -- Colours.Title
+  panel       = { red = 134, green = 126, blue = 178 }, -- Colours.Caption
+  row         = { red = 144, green = 136, blue = 188 }, -- Standard list/card row
+  row_alt     = { red = 133, green = 128, blue = 183 }, -- Alternating row / hover
+  inset       = { red = 118, green = 110, blue = 162 }, -- Recessed content well / bar backing
+  btn         = { red = 154, green = 146, blue = 198 }, -- Raised bevel button
+  btn_primary = { red = 98,  green = 158, blue = 118 }, -- Primary action button
+  ok          = { red = 94,  green = 164, blue = 112 }, -- Active / healthy / ON
+  warn        = { red = 204, green = 152, blue = 68  }, -- Warning / amber / gold
+  danger      = { red = 198, green = 84,  blue = 90  }, -- Alert / critical / error
+  neutral     = { red = 127, green = 123, blue = 149 }, -- Muted / OFF / Colours.Disabled
+  accent      = { red = 104, green = 148, blue = 192 }, -- Selected / QuackWorks badge accent
+  close_btn   = { red = 186, green = 96,  blue = 102 }, -- Compact close button
+}
+
 -- Internal state (module-local: never serialized into CorsixTH savegames)
 local bootstrapped = false
 local user_data_dir = nil
@@ -40,6 +58,8 @@ local hud_pills = {}             -- array of registered HUD Quick-Bar pill specs
 local hud_pills_sorted = {}      -- cached sorted active pills
 local hud_pills_dirty = true
 local hud_bar_enabled = true     -- persisted in ModData\loader\settings.lua
+local hud_bar_expanded = false   -- persisted in ModData\loader\settings.lua (default collapsed/minimal)
+local dock_cards_enabled = true  -- persisted in ModData\loader\settings.lua
 local hud_bar_settings_loaded = false
 local hud_tick_counter = 0
 
@@ -531,10 +551,13 @@ function ModLoader.isMapEditor(ui)
 end
 
 --! Sanitizes a string (or TH.stringProxy userdata) so every character renders
---! cleanly in CorsixTH's bitmap Font01V (no |, /, [, ], \, <, >, ~, or non-ASCII).
+--! cleanly in CorsixTH's bitmap Font01V (no #, ^, |, /, [, ], \, <, >, ~, or non-ASCII).
 function ModLoader.sanitizeFont01V(str)
   local s = ModLoader.unwrapString(str, "")
   if s == "" then return "" end
+  s = s:gsub("#(%d)", "No. %1")
+  s = s:gsub("#", "")
+  s = s:gsub("%^", "")
   s = s:gsub("%-%>", " to ")
   s = s:gsub("<=", "max ")
   s = s:gsub(">=", "min ")
@@ -1028,6 +1051,38 @@ local function closeTransientModWindows(ui)
 end
 
 --------------------------------------------------------------------------------
+-- HUD Safe-Area Helpers
+--------------------------------------------------------------------------------
+
+--! Returns logical Y below UICorsixQuickBar if visible (bar.y + bar.height + 10), else 26.
+function ModLoader.getHudSafeTopY(ui)
+  local app = rawget(_G, "TheApp")
+  local target_ui = ui or (app and app.ui)
+  if target_ui and type(target_ui.getWindow) == "function" then
+    local UICorsixQuickBar = rawget(_G, "UICorsixQuickBar")
+    local bar = UICorsixQuickBar and target_ui:getWindow(UICorsixQuickBar)
+    if bar and not bar.closed and bar.visible ~= false then
+      return (bar.y or 22) + (bar.height or 26) + 10
+    end
+  end
+  return 26
+end
+
+--! Returns logical Y below UIRushHud if open and visible on right edge (hud.y + hud.height + 14), else 26.
+function ModLoader.getRightHudSafeTopY(ui)
+  local app = rawget(_G, "TheApp")
+  local target_ui = ui or (app and app.ui)
+  if target_ui and type(target_ui.getWindow) == "function" then
+    local UIRushHud = rawget(_G, "UIRushHud")
+    local hud = UIRushHud and target_ui:getWindow(UIRushHud)
+    if hud and not hud.closed and hud.visible ~= false then
+      return (hud.y or 22) + (hud.height or 90) + 14
+    end
+  end
+  return 26
+end
+
+--------------------------------------------------------------------------------
 -- Shared Dock Manager (ModLoader.attachDockCard)
 --------------------------------------------------------------------------------
 
@@ -1084,11 +1139,45 @@ local function positionDockCard(rec)
   end
 
   local cy = hy + (spec.y_offset or 0)
-  local top_bound = 22
-  local bottom_bound = sh - ch - 54
+  local top_bound = 26
+
+  -- Respect visible UICorsixQuickBar horizontal span [bar.x, bar.x + bar.width + 12]
+  local ui = rec.ui
+  if ui and type(ui.getWindow) == "function" then
+    local UICorsixQuickBar = rawget(_G, "UICorsixQuickBar")
+    local bar = UICorsixQuickBar and ui:getWindow(UICorsixQuickBar)
+    if bar and not bar.closed and bar.visible ~= false then
+      local bx = bar.x or 8
+      local br = bx + (bar.width or 0) + 12
+      if cx < br and (cx + cw) > bx then
+        local safe_top = ModLoader.getHudSafeTopY(ui)
+        if safe_top > top_bound then
+          top_bound = safe_top
+        end
+      end
+    end
+
+    -- Respect visible UIRushHud on the right edge
+    local UIRushHud = rawget(_G, "UIRushHud")
+    local rush = UIRushHud and ui:getWindow(UIRushHud)
+    if rush and not rush.closed and rush.visible ~= false then
+      local rx = (rush.x or (sw - 310)) - 12
+      local rr = (rush.x or sw) + (rush.width or 310) + 8
+      if (cx + cw) > rx and cx < rr then
+        local right_safe_top = ModLoader.getRightHudSafeTopY(ui)
+        if right_safe_top > top_bound then
+          top_bound = right_safe_top
+        end
+      end
+    end
+  end
+
+  local bottom_bound = sh - ch - 56
   if bottom_bound < top_bound then
-    top_bound = margin
     bottom_bound = math.max(margin, sh - ch - margin)
+    if bottom_bound < top_bound then
+      top_bound = bottom_bound
+    end
   end
   if cy < top_bound then cy = top_bound end
   if cy > bottom_bound then cy = bottom_bound end
@@ -1098,6 +1187,19 @@ local function positionDockCard(rec)
   rec.last_hy = hy
   rec.last_hw = hw
   rec.last_hh = hh
+end
+
+local function repositionAllActiveDocks()
+  for i = 1, #active_docks do
+    local rec = active_docks[i]
+    if rec and rec.host and not rec.host.closed and rec.card and not rec.card.closed then
+      positionDockCard(rec)
+    end
+  end
+end
+
+function ModLoader.repositionDockCards()
+  repositionAllActiveDocks()
 end
 
 local function closeDockRecord(idx)
@@ -1138,7 +1240,7 @@ end
 local function reconcileDocks(ui, force_sync)
   if reconciling_docks then return end
   local app = rawget(_G, "TheApp")
-  if not ui or not app or not app.world or ModLoader.isMapEditor(ui) then
+  if not ui or not app or not app.world or ModLoader.isMapEditor(ui) or not ModLoader.isDockCardsEnabled() then
     if #active_docks > 0 then
       closeAllDockCards()
     end
@@ -1329,16 +1431,34 @@ local function loadLoaderSettings()
   if hud_bar_settings_loaded then return end
   hud_bar_settings_loaded = true
   local data = ModLoader.loadData("loader", "settings.lua")
-  if type(data) == "table" and data.hud_bar_enabled ~= nil then
-    hud_bar_enabled = not not data.hud_bar_enabled
+  if type(data) == "table" then
+    if data.hud_bar_enabled ~= nil then
+      hud_bar_enabled = not not data.hud_bar_enabled
+    else
+      hud_bar_enabled = true
+    end
+    if data.hud_bar_expanded ~= nil then
+      hud_bar_expanded = not not data.hud_bar_expanded
+    else
+      hud_bar_expanded = false
+    end
+    if data.dock_cards_enabled ~= nil then
+      dock_cards_enabled = not not data.dock_cards_enabled
+    else
+      dock_cards_enabled = true
+    end
   else
     hud_bar_enabled = true
+    hud_bar_expanded = false
+    dock_cards_enabled = true
   end
 end
 
 local function saveLoaderSettings()
   ModLoader.saveData("loader", {
     hud_bar_enabled = hud_bar_enabled,
+    hud_bar_expanded = hud_bar_expanded,
+    dock_cards_enabled = dock_cards_enabled,
   }, "settings.lua")
 end
 
@@ -1377,6 +1497,39 @@ function ModLoader.setHudBarEnabled(enabled)
   hud_bar_enabled = not not enabled
   saveLoaderSettings()
   ModLoader.refreshHudBar()
+  repositionAllActiveDocks()
+end
+
+function ModLoader.isHudBarExpanded()
+  loadLoaderSettings()
+  return hud_bar_expanded
+end
+
+function ModLoader.setHudBarExpanded(expanded)
+  loadLoaderSettings()
+  hud_bar_expanded = not not expanded
+  saveLoaderSettings()
+  ModLoader.refreshHudBar()
+  repositionAllActiveDocks()
+end
+
+function ModLoader.isDockCardsEnabled()
+  loadLoaderSettings()
+  return dock_cards_enabled
+end
+
+function ModLoader.setDockCardsEnabled(enabled)
+  loadLoaderSettings()
+  dock_cards_enabled = not not enabled
+  saveLoaderSettings()
+  if not dock_cards_enabled then
+    closeAllDockCards()
+  else
+    local app = rawget(_G, "TheApp")
+    if app and app.world and app.ui and not ModLoader.isMapEditor(app.ui) then
+      reconcileDocks(app.ui, true)
+    end
+  end
 end
 
 function ModLoader.getHudPills()
@@ -2497,21 +2650,47 @@ local function installCoreHooks()
       if ModLoader.hasPendingRestart() then return "warn" end
       return false
     end,
-    tooltip = "Open QuackWorks Mod Manager (F9)",
+    tooltip = "Open QuackWorks Mod Manager (Ctrl+F9)",
     on_click = function(ui)
       ModLoader.openModManager(ui, "game")
     end,
   })
 
-  ModLoader.registerHotkey("b", { "ctrl", "shift" }, "Toggle HUD Quick-Bar", function()
-    ModLoader.setHudBarEnabled(not ModLoader.isHudBarEnabled())
+  ModLoader.registerHotkey("b", { "ctrl", "shift" }, "Expand or Collapse Quick-Bar", function()
+    if not ModLoader.isHudBarEnabled() then
+      ModLoader.setHudBarEnabled(true)
+      ModLoader.setHudBarExpanded(true)
+    else
+      ModLoader.setHudBarExpanded(not ModLoader.isHudBarExpanded())
+    end
   end, { ingame_only = true, mod_id = "loader" })
 
-  ModLoader.addMenuAction("Toggle Quick-Bar (Ctrl+Shift+B)", function()
+  ModLoader.addMenuAction("Show HUD Quick-Bar", function()
     ModLoader.setHudBarEnabled(not ModLoader.isHudBarEnabled())
   end, {
     check = true,
     condition = function() return ModLoader.isHudBarEnabled() end,
+    mod_id = "loader",
+  })
+
+  ModLoader.addMenuAction("Expand Quick-Bar (Ctrl+Shift+B)", function()
+    if not ModLoader.isHudBarEnabled() then
+      ModLoader.setHudBarEnabled(true)
+      ModLoader.setHudBarExpanded(true)
+    else
+      ModLoader.setHudBarExpanded(not ModLoader.isHudBarExpanded())
+    end
+  end, {
+    check = true,
+    condition = function() return ModLoader.isHudBarEnabled() and ModLoader.isHudBarExpanded() end,
+    mod_id = "loader",
+  })
+
+  ModLoader.addMenuAction("Auto Side Panels", function()
+    ModLoader.setDockCardsEnabled(not ModLoader.isDockCardsEnabled())
+  end, {
+    check = true,
+    condition = function() return ModLoader.isDockCardsEnabled() end,
     mod_id = "loader",
   })
 
@@ -2692,7 +2871,7 @@ local function installCoreHooks()
         self:addBevelPanel(20, insert_y + step, 160, btn_h, Colours.PanelDefault)
             :setLabel(mods_label)
             :makeButton(0, 0, 160, btn_h, nil, self.buttonMods)
-            :setTooltip("Manage QuackWorks mods (F9)")
+            :setTooltip("Manage QuackWorks mods (Ctrl+F9)")
 
         self.no_menu_entries = (self.no_menu_entries or 0) + 2
       else
@@ -2712,7 +2891,7 @@ local function installCoreHooks()
         self:addBevelPanel(102, insert_y, 78, btn_h, Colours.PanelDefault)
             :setLabel("Mods")
             :makeButton(0, 0, 78, btn_h, nil, self.buttonMods)
-            :setTooltip("Manage QuackWorks mods (F9)")
+            :setTooltip("Manage QuackWorks mods (Ctrl+F9)")
 
         self.no_menu_entries = (self.no_menu_entries or 0) + 1
       end
@@ -2723,7 +2902,7 @@ local function installCoreHooks()
     end)
   end
 
-  -- 2. In-game Menu Bar: add "Mod Manager (F9)" to Options + dedicated "Mods" menu
+  -- 2. In-game Menu Bar: add "Mod Manager (Ctrl+F9)" to Options + dedicated "Mods" menu
   local UIMenuBar = rawget(_G, "UIMenuBar")
   local UIMenu = rawget(_G, "UIMenu")
   if UIMenuBar and UIMenu then
@@ -2732,14 +2911,14 @@ local function installCoreHooks()
 
       -- Also add Mod Manager entry to Options menu (menus[2]) for discoverability
       if self.menus and self.menus[2] and self.menus[2].menu then
-        self.menus[2].menu:appendItem("  MOD MANAGER (F9)  ", function()
+        self.menus[2].menu:appendItem("  MOD MANAGER (Ctrl+F9)  ", function()
           ModLoader.openModManager(self.ui, "game")
         end)
       end
 
       -- Dedicated top-bar Mods menu
       local mods_menu = UIMenu()
-      mods_menu:appendItem("  MOD MANAGER (F9)  ", function()
+      mods_menu:appendItem("  MOD MANAGER (Ctrl+F9)  ", function()
         ModLoader.openModManager(self.ui, "game")
       end)
       for _, action in ipairs(registered_menu_actions) do
@@ -2756,7 +2935,7 @@ local function installCoreHooks()
       ModLoader.wrapMethod(UIMenuBar, "makeMapeditorMenu", function(orig, self, app)
         orig(self, app)
         if self.menus and self.menus[2] and self.menus[2].menu then
-          self.menus[2].menu:appendItem("  MOD MANAGER (F9)  ", function()
+          self.menus[2].menu:appendItem("  MOD MANAGER (Ctrl+F9)  ", function()
             ModLoader.openModManager(self.ui, "game")
           end)
         end
@@ -2764,7 +2943,7 @@ local function installCoreHooks()
     end
   end
 
-  -- 3. Keyboard dispatch: F9 Mod Manager + registered hotkeys + key_press event
+  -- 3. Keyboard dispatch: Ctrl+F9 Mod Manager + registered hotkeys + key_press event
   local UI = rawget(_G, "UI")
   if UI then
     ModLoader.wrapMethod(UI, "onKeyDown", function(orig, self, rawchar, modifiers, is_repeat)
@@ -2783,8 +2962,8 @@ local function installCoreHooks()
 
       local mods = normalizeModifiers(modifiers)
 
-      -- Built-in F9 hotkey (no modifiers) toggles Mod Manager
-      if not is_repeat and key == "f9" and next(mods) == nil then
+      -- Built-in Ctrl+F9 hotkey toggles Mod Manager (leaves unmodified F9 free for vanilla Policy)
+      if not is_repeat and key == "f9" and mods.ctrl and not mods.alt and not mods.shift then
         ModLoader.openModManager(self, (app and app.world) and "game" or "menu")
         self.key_press_handled = true
         return true
@@ -2976,12 +3155,25 @@ local function installCoreHooks()
         local world = self.world
         emitEvent("tick", self, world, ui)
         if world and ui and not ui.map_editor then
+          -- Smooth 55fps drag tracking for active dock cards (zero allocations per tick)
+          local dock_count = #active_docks
+          if dock_count > 0 then
+            for i = 1, dock_count do
+              local rec = active_docks[i]
+              local host = rec and rec.host
+              local card = rec and rec.card
+              if host and not host.closed and card and not card.closed then
+                if host.x ~= rec.last_hx or host.y ~= rec.last_hy or host.width ~= rec.last_hw or host.height ~= rec.last_hh then
+                  positionDockCard(rec)
+                end
+              end
+            end
+          end
+
           dock_tick_counter = dock_tick_counter + 1
           if dock_tick_counter >= 8 then
             dock_tick_counter = 0
             reconcileDocks(ui, true)
-          elseif #active_docks > 0 and (dock_tick_counter % 2 == 0) then
-            reconcileDocks(ui, false)
           end
 
           hud_tick_counter = hud_tick_counter + 1

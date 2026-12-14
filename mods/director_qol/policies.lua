@@ -402,17 +402,19 @@ function M.runAutoReplaceMachines(hospital)
             local rem = obj.getRemainingUses and obj:getRemainingUses() or (obj.strength - used)
             if (used / obj.strength) >= 0.80 or rem < 3 then
               local prog = res_prog and obj.object_type and res_prog[obj.object_type]
-              local cost = free_build and 0 or (prog and prog.cost or 0)
-              if free_build or ((hospital.balance or 0) >= cost + 500) then
-                obj:replaceMachine(cost)
-                replaced = replaced + 1
-                state.runtime.auto_replaced_count = (state.runtime.auto_replaced_count or 0) + 1
-                if ModLoader and ModLoader.emit then
-                  ModLoader.emit("floating_text", {
-                    entity = obj,
-                    text = "AUTO-REPLACED!",
-                    color = "cyan",
-                  })
+              if prog and prog.start_strength then
+                local cost = free_build and 0 or (prog.cost or 0)
+                if free_build or ((hospital.balance or 0) >= cost + 500) then
+                  obj:replaceMachine(cost)
+                  replaced = replaced + 1
+                  state.runtime.auto_replaced_count = (state.runtime.auto_replaced_count or 0) + 1
+                  if ModLoader and ModLoader.emit then
+                    ModLoader.emit("floating_text", {
+                      entity = obj,
+                      text = "AUTO-REPLACED!",
+                      color = "cyan",
+                    })
+                  end
                 end
               end
             end
@@ -544,7 +546,8 @@ function M.installHooks()
       if staff and auto_granted_staff[staff] then
         return
       end
-      if state.data.policies.auto_raise and staff and staff.profile and type(amount) == "number" and amount > 0 then
+      if state.data.policies.auto_raise and staff and not staff.fired and not staff.dead
+          and staff.profile and type(amount) == "number" and amount > 0 then
         local free_build = self.world and self.world.free_build_mode
         local min_cash_floor = math.max(1000, amount * 3)
         local cash_ok = free_build or ((self.balance or 0) >= min_cash_floor)

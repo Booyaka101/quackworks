@@ -6,12 +6,26 @@
 local Core = ModLoader.requireModFile("room_blueprints", "blueprint_core.lua")
 local Furnisher = ModLoader.requireModFile("room_blueprints", "corridor_furnisher.lua")
 
-local COL_BG     = { red = 138, green = 148, blue = 186 }
-local COL_HEADER = { red = 78,  green = 96,  blue = 142 }
-local COL_PANEL  = { red = 104, green = 116, blue = 154 }
-local COL_GREEN  = { red = 64,  green = 146, blue = 96  }
-local COL_BLUE   = { red = 78,  green = 118, blue = 172 }
-local COL_AMBER  = { red = 184, green = 128, blue = 56  }
+local T = (ModLoader and ModLoader.THEME) or {
+  bg          = { red = 154, green = 146, blue = 198 },
+  header      = { red = 174, green = 166, blue = 218 },
+  panel       = { red = 134, green = 126, blue = 178 },
+  btn_primary = { red = 98,  green = 158, blue = 118 },
+  ok          = { red = 94,  green = 164, blue = 112 },
+  warn        = { red = 204, green = 152, blue = 68  },
+  neutral     = { red = 127, green = 123, blue = 149 },
+  accent      = { red = 104, green = 148, blue = 192 },
+  close_btn   = { red = 186, green = 96,  blue = 102 },
+}
+
+local COL_BG     = T.bg
+local COL_HEADER = T.header
+local COL_PANEL  = T.panel
+local COL_GREEN  = T.btn_primary
+local COL_OK     = T.ok
+local COL_BLUE   = T.accent
+local COL_AMBER  = T.warn
+local COL_CLOSE  = T.close_btn
 
 local function clipLabel(str, max_len)
   local s = Core.unwrapString(str, "")
@@ -42,7 +56,7 @@ end
 local UIBuildRoomBlueprintsCard = _G["UIBuildRoomBlueprintsCard"]
 
 function UIBuildRoomBlueprintsCard:UIBuildRoomBlueprintsCard(ui, host_window, controller)
-  self:UIResizable(ui, 198, 250, COL_BG)
+  self:UIResizable(ui, 182, 192, COL_BG)
 
   self.ui = ui
   self.world = ui.app.world
@@ -61,44 +75,47 @@ function UIBuildRoomBlueprintsCard:UIBuildRoomBlueprintsCard(ui, host_window, co
   self.font = ui.app.gfx:loadFontAndSpriteTable(
       "QData", "Font01V", nil, nil, { ttf_shadow = true, apply_ui_scale = true })
 
-  -- Header
-  self:addBevelPanel(8, 8, 182, 22, COL_HEADER)
-      :setLabel("Blueprints & Starters", self.font, "center").lowered = true
+  -- Compact Header + X Close
+  self:addBevelPanel(8, 6, 144, 18, COL_HEADER)
+      :setLabel("Blueprints", self.font, "center").lowered = true
 
-  -- Summary
-  self.summary_panel = self:addBevelPanel(8, 34, 182, 34, COL_PANEL)
-      :setLabel({ "Saved: 0 - Starters: 8", "Stamp full rooms in 1 click" }, self.font, "center")
+  self:addBevelPanel(154, 6, 20, 18, COL_CLOSE)
+      :setLabel("X", self.font, "center")
+      :makeButton(0, 0, 20, 18, nil, self.close)
+      :setTooltip("Hide Blueprints card")
+
+  -- Compact 1-line summary
+  self.summary_panel = self:addBevelPanel(8, 28, 166, 18, COL_PANEL)
+      :setLabel("Saved: 0 - Starters: 8", self.font, "center")
+      :setAutoClip(true)
   self.summary_panel.lowered = true
 
-  -- Quick Stamp section
-  self:addBevelPanel(8, 72, 182, 18, COL_HEADER)
-      :setLabel("Quick Stamp", self.font, "center").lowered = true
-
-  self.quick1_panel = self:addBevelPanel(8, 94, 182, 24, COL_GREEN)
+  -- Quick Stamp buttons
+  self.quick1_panel = self:addBevelPanel(8, 50, 166, 22, COL_GREEN)
       :setLabel("Pro GP Office (4x4)", self.font, "center")
       :setAutoClip(true)
-  self.quick1_btn = self.quick1_panel:makeButton(0, 0, 182, 24, nil, self.onClickQuick1)
+  self.quick1_btn = self.quick1_panel:makeButton(0, 0, 166, 22, nil, self.onClickQuick1)
 
-  self.quick2_panel = self:addBevelPanel(8, 122, 182, 24, COL_GREEN)
+  self.quick2_panel = self:addBevelPanel(8, 76, 166, 22, COL_GREEN)
       :setLabel("Compact Pharmacy (4x4)", self.font, "center")
       :setAutoClip(true)
-  self.quick2_btn = self.quick2_panel:makeButton(0, 0, 182, 24, nil, self.onClickQuick2)
+  self.quick2_btn = self.quick2_panel:makeButton(0, 0, 166, 22, nil, self.onClickQuick2)
 
   -- Action buttons
-  self:addBevelPanel(8, 154, 182, 26, COL_BLUE)
-      :setLabel("Open Library (F6)", self.font, "center")
-      :makeButton(0, 0, 182, 26, nil, self.onClickOpenLibrary)
-      :setTooltip("Open the full Room Blueprints & Relocator library (F6)")
+  self:addBevelPanel(8, 104, 166, 24, COL_BLUE)
+      :setLabel("Library (Ctrl+F6)", self.font, "center")
+      :makeButton(0, 0, 166, 24, nil, self.onClickOpenLibrary)
+      :setTooltip("Open the full Room Blueprints & Relocator library (Ctrl+F6)")
 
-  self:addBevelPanel(8, 184, 182, 26, COL_AMBER)
+  self:addBevelPanel(8, 132, 166, 24, COL_AMBER)
       :setLabel("Pro Starters (8)", self.font, "center")
-      :makeButton(0, 0, 182, 26, nil, self.onClickOpenStarters)
+      :makeButton(0, 0, 166, 24, nil, self.onClickOpenStarters)
       :setTooltip("Browse all 8 built-in authentic Pro Starter room layouts")
 
-  self:addBevelPanel(8, 214, 182, 26, COL_BLUE)
+  self:addBevelPanel(8, 160, 166, 24, COL_BLUE)
       :setLabel("Import Share Code", self.font, "center")
-      :makeButton(0, 0, 182, 26, nil, self.onClickImportCode)
-      :setTooltip("Import a CTHBP1 blueprint share code from clipboard or text")
+      :makeButton(0, 0, 166, 24, nil, self.onClickImportCode)
+      :setTooltip("Import a CTHBP1 or CTHWP1 share code from clipboard or text")
 
   self:refreshContent(true)
 end
@@ -111,10 +128,8 @@ function UIBuildRoomBlueprintsCard:refreshContent(force)
   end
   self.last_bp_count = #bps
 
-  self.summary_panel:setLabel({
-    string.format("Saved: %d - Starters: %d", #bps, #starters),
-    "Stamp full rooms in 1 click",
-  }, self.font, "center")
+  self.summary_panel:setLabel(
+      string.format("Saved: %d - Starters: %d", #bps, #starters), self.font, "center")
 
   -- Pick top 2 quick-stamp blueprints (saved first, falling back to GP & Pharmacy starters)
   local picks = {}
@@ -141,7 +156,7 @@ function UIBuildRoomBlueprintsCard:refreshContent(force)
   local function bindQuick(pnl, btn, bp)
     if bp then
       local cost = Core.computeCost(bp, self.hospital, self.world)
-      pnl:setLabel(clipLabel(bp.name or bp.room_name, 22), self.font, "center")
+      pnl:setLabel(clipLabel(bp.name or bp.room_name, 20), self.font, "center")
       pnl:setColour(COL_GREEN)
       btn:enable(true)
       btn:setTooltip(string.format("Quick-stamp %s ($%d) - press R to rotate",
@@ -214,7 +229,7 @@ end
 local UIEditRoomActionsCard = _G["UIEditRoomActionsCard"]
 
 function UIEditRoomActionsCard:UIEditRoomActionsCard(ui, host_window, controller)
-  self:UIResizable(ui, 198, 198, COL_BG)
+  self:UIResizable(ui, 182, 174, COL_BG)
 
   self.ui = ui
   self.world = ui.app.world
@@ -233,35 +248,41 @@ function UIEditRoomActionsCard:UIEditRoomActionsCard(ui, host_window, controller
   self.font = ui.app.gfx:loadFontAndSpriteTable(
       "QData", "Font01V", nil, nil, { ttf_shadow = true, apply_ui_scale = true })
 
-  -- Header
-  self:addBevelPanel(8, 8, 182, 22, COL_HEADER)
+  -- Compact Header + X Close
+  self:addBevelPanel(8, 6, 144, 18, COL_HEADER)
       :setLabel("Room Blueprints", self.font, "center").lowered = true
 
+  self:addBevelPanel(154, 6, 20, 18, COL_CLOSE)
+      :setLabel("X", self.font, "center")
+      :makeButton(0, 0, 20, 18, nil, self.close)
+      :setTooltip("Hide Room Blueprints card")
+
   -- Room summary
-  self.info_panel = self:addBevelPanel(8, 34, 182, 40, COL_PANEL)
+  self.info_panel = self:addBevelPanel(8, 28, 166, 34, COL_PANEL)
       :setLabel({ "Editing Room", "" }, self.font, "center")
+      :setAutoClip(true)
   self.info_panel.lowered = true
 
   -- Copy Blueprint button
-  self.copy_panel = self:addBevelPanel(8, 80, 182, 28, COL_GREEN)
+  self.copy_panel = self:addBevelPanel(8, 66, 166, 24, COL_GREEN)
       :setLabel("Copy Blueprint", self.font, "center")
-  self.copy_btn = self.copy_panel:makeButton(0, 0, 182, 28, nil, self.onClickCopy)
+  self.copy_btn = self.copy_panel:makeButton(0, 0, 166, 24, nil, self.onClickCopy)
       :setTooltip("Save this room's layout directly to your Blueprints library")
 
   -- Move Room Intact button
-  self.move_panel = self:addBevelPanel(8, 112, 182, 28, COL_AMBER)
+  self.move_panel = self:addBevelPanel(8, 94, 166, 24, COL_AMBER)
       :setLabel("Move Room Intact", self.font, "center")
-  self.move_btn = self.move_panel:makeButton(0, 0, 182, 28, nil, self.onClickMove)
+  self.move_btn = self.move_panel:makeButton(0, 0, 166, 24, nil, self.onClickMove)
       :setTooltip("Finish edit and relocate this room with all items intact")
 
   -- Open Library button
-  self.lib_panel = self:addBevelPanel(8, 144, 182, 22, COL_BLUE)
-      :setLabel("Open Library (F6)", self.font, "center")
-  self.lib_btn = self.lib_panel:makeButton(0, 0, 182, 22, nil, self.onClickLibrary)
-      :setTooltip("Confirm edit and open Room Blueprints Library")
+  self.lib_panel = self:addBevelPanel(8, 122, 166, 22, COL_BLUE)
+      :setLabel("Library (Ctrl+F6)", self.font, "center")
+  self.lib_btn = self.lib_panel:makeButton(0, 0, 166, 22, nil, self.onClickLibrary)
+      :setTooltip("Confirm edit and open Room Blueprints Library (Ctrl+F6)")
 
   -- Status strip
-  self.status_panel = self:addBevelPanel(8, 170, 182, 20, COL_HEADER)
+  self.status_panel = self:addBevelPanel(8, 148, 166, 18, COL_HEADER)
       :setLabel("Ready to copy or move.", self.font, "center")
       :setAutoClip(true)
   self.status_panel.lowered = true
@@ -270,7 +291,7 @@ function UIEditRoomActionsCard:UIEditRoomActionsCard(ui, host_window, controller
 end
 
 function UIEditRoomActionsCard:setStatus(msg)
-  self.status_panel:setLabel(clipLabel(msg, 26), self.font, "center")
+  self.status_panel:setLabel(clipLabel(msg, 23), self.font, "center")
 end
 
 function UIEditRoomActionsCard:syncWithHost(host_win, force)
@@ -290,7 +311,7 @@ function UIEditRoomActionsCard:syncWithHost(host_win, force)
     local n_items = bp and #(bp.objects or {}) or 0
     local fee_str = (self.world and self.world.free_build_mode) and "FREE" or ("$" .. tostring(fee))
     self.info_panel:setLabel({
-      clipLabel(string.format("%s (%dx%d)", rname, room.width, room.height), 24),
+      clipLabel(string.format("%s (%dx%d)", rname, room.width, room.height), 22),
       string.format("Items: %d - Move: %s", n_items, fee_str),
     }, self.font, "center")
   else
@@ -372,7 +393,7 @@ end
 local UIFurnishCorridorPlusCard = _G["UIFurnishCorridorPlusCard"]
 
 function UIFurnishCorridorPlusCard:UIFurnishCorridorPlusCard(ui, host_window, controller)
-  self:UIResizable(ui, 198, 186, COL_BG)
+  self:UIResizable(ui, 182, 142, COL_BG)
 
   self.ui = ui
   self.world = ui.app.world
@@ -390,31 +411,37 @@ function UIFurnishCorridorPlusCard:UIFurnishCorridorPlusCard(ui, host_window, co
   self.font = ui.app.gfx:loadFontAndSpriteTable(
       "QData", "Font01V", nil, nil, { ttf_shadow = true, apply_ui_scale = true })
 
-  -- Header
-  self:addBevelPanel(8, 8, 182, 22, COL_HEADER)
+  -- Compact Header + X Close
+  self:addBevelPanel(8, 6, 144, 18, COL_HEADER)
       :setLabel("Corridor Helpers", self.font, "center").lowered = true
 
-  -- Warmth & Heat readout
-  self.warmth_panel = self:addBevelPanel(8, 34, 182, 42, COL_PANEL)
-      :setLabel({ "Heat: 50% - Warmth: --", "Ideal band: 0.24-0.34" }, self.font, "center")
+  self:addBevelPanel(154, 6, 20, 18, COL_CLOSE)
+      :setLabel("X", self.font, "center")
+      :makeButton(0, 0, 20, 18, nil, self.close)
+      :setTooltip("Hide Corridor Helpers card")
+
+  -- Compact Warmth & Heat readout
+  self.warmth_panel = self:addBevelPanel(8, 28, 166, 22, COL_PANEL)
+      :setLabel("Heat: 50% - Warmth: --", self.font, "center")
+      :setAutoClip(true)
   self.warmth_panel.lowered = true
 
   -- Auto-Furnish Plot button
-  self:addBevelPanel(8, 82, 182, 28, COL_GREEN)
+  self:addBevelPanel(8, 54, 166, 24, COL_GREEN)
       :setLabel("Auto-Furnish Plot", self.font, "center")
-      :makeButton(0, 0, 182, 28, nil, self.onClickAutoFurnish)
+      :makeButton(0, 0, 166, 24, nil, self.onClickAutoFurnish)
       :setTooltip("Preview & auto-place radiators, benches, bins, plants & drinks (Ctrl+Shift+F)")
 
   -- Auto-Thermostat toggle
-  self.thermo_panel = self:addBevelPanel(8, 114, 182, 28, COL_BLUE)
+  self.thermo_panel = self:addBevelPanel(8, 82, 166, 24, COL_BLUE)
       :setLabel("Thermostat: OFF", self.font, "center")
-  self.thermo_btn = self.thermo_panel:makeButton(0, 0, 182, 28, nil, self.onClickToggleThermostat)
+  self.thermo_btn = self.thermo_panel:makeButton(0, 0, 166, 24, nil, self.onClickToggleThermostat)
       :setTooltip("Smoothly adjust radiator heat to keep patient warmth in 0.24-0.34")
 
   -- Pick Plot on Map button
-  self:addBevelPanel(8, 146, 182, 28, COL_AMBER)
+  self:addBevelPanel(8, 110, 166, 24, COL_AMBER)
       :setLabel("Pick Plot on Map", self.font, "center")
-      :makeButton(0, 0, 182, 28, nil, self.onClickPickPlot)
+      :makeButton(0, 0, 166, 24, nil, self.onClickPickPlot)
       :setTooltip("Click any owned plot on the map to auto-furnish its corridors")
 
   self:refreshContent()
@@ -433,9 +460,9 @@ function UIFurnishCorridorPlusCard:refreshContent()
   else
     line1 = string.format("Heat: %d%% - Waiting", heat_pct)
   end
-  self.warmth_panel:setLabel({ line1, "Ideal band: 0.24-0.34" }, self.font, "center")
+  self.warmth_panel:setLabel(line1, self.font, "center")
   self.thermo_panel:setLabel(on and "Thermostat: ON" or "Thermostat: OFF", self.font, "center")
-  self.thermo_panel:setColour(on and COL_GREEN or COL_BLUE)
+  self.thermo_panel:setColour(on and COL_OK or COL_BLUE)
 end
 
 function UIFurnishCorridorPlusCard:syncWithHost(host_win)

@@ -5,14 +5,25 @@
 local Core = ModLoader.requireModFile("room_blueprints", "blueprint_core.lua")
 local Wing = ModLoader.requireModFile("room_blueprints", "wing_blueprints.lua")
 
-local COL_BG      = { red = 138, green = 148, blue = 186 }
-local COL_HEADER  = { red = 78,  green = 96,  blue = 142 }
-local COL_PANEL   = { red = 104, green = 116, blue = 154 }
-local COL_TEXTBOX = { red = 84,  green = 94,  blue = 128 }
-local COL_GREEN   = { red = 64,  green = 146, blue = 96  }
-local COL_BLUE    = { red = 78,  green = 118, blue = 172 }
-local COL_AMBER   = { red = 184, green = 128, blue = 56  }
-local COL_RED     = { red = 176, green = 74,  blue = 74  }
+local T = (ModLoader and ModLoader.THEME) or {
+  bg          = { red = 154, green = 146, blue = 198 },
+  header      = { red = 174, green = 166, blue = 218 },
+  panel       = { red = 134, green = 126, blue = 178 },
+  inset       = { red = 118, green = 110, blue = 162 },
+  btn_primary = { red = 98,  green = 158, blue = 118 },
+  warn        = { red = 204, green = 152, blue = 68  },
+  accent      = { red = 104, green = 148, blue = 192 },
+  close_btn   = { red = 186, green = 96,  blue = 102 },
+}
+
+local COL_BG      = T.bg
+local COL_HEADER  = T.header
+local COL_PANEL   = T.panel
+local COL_TEXTBOX = T.inset
+local COL_GREEN   = T.btn_primary
+local COL_BLUE    = T.accent
+local COL_AMBER   = T.warn
+local COL_CLOSE   = T.close_btn
 
 local function wrapFixed(str, width, max_lines)
   local lines = {}
@@ -64,7 +75,7 @@ function UIBlueprintShareDialog:UIBlueprintShareDialog(ui, controller, mode, blu
       :setLabel("Blueprint Share Code", self.font, "center")
   self.title_panel.lowered = true
 
-  self:addBevelPanel(418, 8, 32, 24, COL_RED)
+  self:addBevelPanel(418, 8, 32, 24, COL_CLOSE)
       :setLabel("X", self.font, "center")
       :makeButton(0, 0, 32, 24, nil, self.close)
       :setTooltip("Close Share Code dialog (Esc)")
@@ -219,7 +230,7 @@ function UIBlueprintShareDialog:onClickLeft()
     end
     if ok then
       self.ui:playSound("YesX.wav")
-      self:setStatus("Copied CTHBP1 share code to clipboard!")
+      self:setStatus("Copied share code to clipboard!")
     else
       self.ui:playSound("selectx.wav")
       self:setStatus("Clipboard unavailable - copy code from box above.")

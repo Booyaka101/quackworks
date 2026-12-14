@@ -5,18 +5,37 @@
 local Core = ModLoader.requireModFile("room_blueprints", "blueprint_core.lua")
 local Wing = ModLoader.requireModFile("room_blueprints", "wing_blueprints.lua")
 
-local COL_BG        = { red = 138, green = 148, blue = 186 }
-local COL_HEADER    = { red = 78,  green = 96,  blue = 142 }
-local COL_PANEL     = { red = 104, green = 116, blue = 154 }
-local COL_ROW       = { red = 122, green = 132, blue = 170 }
-local COL_ROW_SEL   = { red = 66,  green = 122, blue = 188 }
-local COL_TAB_ON    = { red = 72,  green = 112, blue = 166 }
-local COL_TAB_OFF   = { red = 116, green = 126, blue = 162 }
-local COL_GREEN     = { red = 64,  green = 146, blue = 96  }
-local COL_AMBER     = { red = 184, green = 128, blue = 56  }
-local COL_RED       = { red = 176, green = 74,  blue = 74  }
-local COL_BLUE      = { red = 78,  green = 118, blue = 172 }
-local COL_TEXTBOX   = { red = 84,  green = 94,  blue = 128 }
+local T = (ModLoader and ModLoader.THEME) or {
+  bg          = { red = 154, green = 146, blue = 198 },
+  header      = { red = 174, green = 166, blue = 218 },
+  panel       = { red = 134, green = 126, blue = 178 },
+  row         = { red = 144, green = 136, blue = 188 },
+  row_alt     = { red = 133, green = 128, blue = 183 },
+  inset       = { red = 118, green = 110, blue = 162 },
+  btn         = { red = 154, green = 146, blue = 198 },
+  btn_primary = { red = 98,  green = 158, blue = 118 },
+  ok          = { red = 94,  green = 164, blue = 112 },
+  warn        = { red = 204, green = 152, blue = 68  },
+  danger      = { red = 198, green = 84,  blue = 90  },
+  neutral     = { red = 127, green = 123, blue = 149 },
+  accent      = { red = 104, green = 148, blue = 192 },
+  close_btn   = { red = 186, green = 96,  blue = 102 },
+}
+
+local COL_BG        = T.bg
+local COL_HEADER    = T.header
+local COL_PANEL     = T.panel
+local COL_ROW       = T.row
+local COL_ROW_SEL   = T.accent
+local COL_TAB_ON    = T.accent
+local COL_TAB_OFF   = T.neutral
+local COL_GREEN     = T.btn_primary
+local COL_OK        = T.ok
+local COL_AMBER     = T.warn
+local COL_RED       = T.danger
+local COL_CLOSE     = T.close_btn
+local COL_BLUE      = T.accent
+local COL_TEXTBOX   = T.inset
 
 local NUM_ROWS = 10
 
@@ -101,7 +120,7 @@ function UIRoomBlueprints:UIRoomBlueprints(ui, controller, initial_tab, status_m
       :makeButton(0, 0, 98, 24, nil, self.onClickImportCode)
       :setTooltip("Import a CTHBP1 blueprint share code from clipboard or text")
 
-  self:addBevelPanel(520, 8, 30, 24, COL_RED)
+  self:addBevelPanel(520, 8, 30, 24, COL_CLOSE)
       :setLabel("X", self.font, "center")
       :makeButton(0, 0, 30, 24, nil, self.close)
       :setTooltip("Close Blueprints window (Esc)")
@@ -127,33 +146,33 @@ function UIRoomBlueprints:UIRoomBlueprints(ui, controller, initial_tab, status_m
   self.tab_wings_btn = self.tab_wings_panel:makeButton(0, 0, 64, 22, nil, self.onClickTabWings)
       :setTooltip("Multi-room Wing Blueprints & Pro Starter Wings (CTHWP1)")
 
-  -- Scrollable 10-row list (y = 66 .. 286, each h = 20, w = 240)
+  -- Scrollable 10-row list (y = 66 .. 286, each h = 20, w = 236)
   self.row_panels = {}
   self.row_buttons = {}
   for i = 1, NUM_ROWS do
     local ry = 66 + (i - 1) * 22
-    local pnl = self:addBevelPanel(10, ry, 240, 20, COL_ROW)
+    local pnl = self:addBevelPanel(10, ry, 236, 20, COL_ROW)
         :setLabel("", self.font, "left")
         :setAutoClip(true)
-    local btn = pnl:makeButton(0, 0, 240, 20, nil, self.onClickListRow)
+    local btn = pnl:makeButton(0, 0, 236, 20, nil, self.onClickListRow)
     btn.row_index = i
     self.row_panels[i] = pnl
     self.row_buttons[i] = btn
   end
 
-  -- Scroll Up / indicator / Down buttons (x = 254, w = 20)
-  self.scroll_up_btn = self:addBevelPanel(254, 66, 20, 24, COL_BLUE)
-      :setLabel("^", self.font, "center")
-      :makeButton(0, 0, 20, 24, nil, self.onScrollUp)
+  -- Scroll Up / indicator / Down buttons (x = 250, w = 24)
+  self.scroll_up_btn = self:addBevelPanel(250, 66, 24, 24, COL_BLUE)
+      :setLabel("Up", self.font, "center")
+      :makeButton(0, 0, 24, 24, nil, self.onScrollUp)
       :setTooltip("Scroll up")
 
-  self.scroll_info_panel = self:addBevelPanel(254, 92, 20, 166, COL_PANEL)
+  self.scroll_info_panel = self:addBevelPanel(250, 92, 24, 166, COL_PANEL)
       :setLabel("", self.font, "center")
   self.scroll_info_panel.lowered = true
 
-  self.scroll_down_btn = self:addBevelPanel(254, 260, 20, 24, COL_BLUE)
-      :setLabel("v", self.font, "center")
-      :makeButton(0, 0, 20, 24, nil, self.onScrollDown)
+  self.scroll_down_btn = self:addBevelPanel(250, 260, 24, 24, COL_BLUE)
+      :setLabel("Dn", self.font, "center")
+      :makeButton(0, 0, 24, 24, nil, self.onScrollDown)
       :setTooltip("Scroll down")
 
   -- Bottom-left utility bar: Corridor Auto-Furnisher + Auto-Thermostat (y = 292, h = 26)
@@ -170,7 +189,7 @@ function UIRoomBlueprints:UIRoomBlueprints(ui, controller, initial_tab, status_m
   -- Bottom-left compact hotkey hint box (y = 322, h = 50)
   self.hint_panel = self:addBevelPanel(10, 322, 264, 50, COL_PANEL)
       :setLabel({
-        "F6: Library - R: Rotate 90 deg",
+        "Ctrl+F6: Library - R: Rotate 90 deg",
         "Ctrl+Shift+C: Copy - Ctrl+Shift+F: Furnish",
         "Shift+Click: Stamp multiple copies",
       }, self.font, "left")
@@ -248,7 +267,7 @@ end
 function UIRoomBlueprints:refreshThermostatButton()
   local on = self.controller.isAutoThermostatEnabled and self.controller.isAutoThermostatEnabled() or false
   self.thermo_panel:setLabel(on and "Thermostat: ON" or "Thermostat: OFF", self.font, "center")
-  self.thermo_panel:setColour(on and COL_GREEN or COL_BLUE)
+  self.thermo_panel:setColour(on and COL_OK or COL_BLUE)
 end
 
 function UIRoomBlueprints:refreshData()
@@ -309,7 +328,7 @@ function UIRoomBlueprints:updateListRows()
           label = " " .. nm .. " " .. dim
         end
       else
-        label = string.format(" %s (%dx%d) #%d", Core.unwrapString(item.room_info.name, item.room_info.id),
+        label = string.format(" %s (%dx%d) (%d)", Core.unwrapString(item.room_info.name, item.room_info.id),
             item.width, item.height, item.id or idx)
       end
       pnl:setLabel(label, self.font, "left")
@@ -538,7 +557,7 @@ function UIRoomBlueprints:updateInspector()
     if sel then
       local bp = Core.captureRoom(sel, self.world, false)
       local rname = Core.unwrapString(sel.room_info.name, sel.room_info.id)
-      self.detail_title_panel:setLabel(string.format("%s #%d", rname, sel.id or 0), self.font, "center")
+      self.detail_title_panel:setLabel(string.format("%s (%d)", rname, sel.id or 0), self.font, "center")
 
       local occ = Core.countRoomOccupants(sel)
       local fee = bp and Core.computeMoveFee(bp, self.hospital, self.world) or 0

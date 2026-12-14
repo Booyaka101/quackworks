@@ -742,15 +742,30 @@ function M.applyPlan(world, hospital, plan)
   local placed_counts = {}
   for _, id in ipairs(FURNISH_IDS) do placed_counts[id] = 0 end
 
+  local map = world.map and world.map.th
+  local player_id = hospital.getPlayerIndex and hospital:getPlayerIndex() or 1
+  local live_flags = {}
+
   for _, item in ipairs(plan.items) do
     local obj_def = TheApp and TheApp.objects and TheApp.objects[item.id]
     local orient = obj_def and obj_def.orientations and obj_def.orientations[item.direction]
     if obj_def and orient then
       local cost = world.free_build_mode and 0 or (hospital:getObjectBuildCost(item.id) or 0)
       if world.free_build_mode or (hospital.balance or 0) >= cost then
-        -- Live safety re-check before spawning
+        -- Live safety re-check before spawning (handles unpaused map changes since preview)
         local ok_spawn = true
-        if obj_def.class ~= "SideObject" and world.wouldNonSideObjectBreakPathfindingIfSpawnedAt then
+        if map and map.getCellFlags then
+          map:getCellFlags(item.x, item.y, live_flags)
+          local thob = live_flags.thob or 0
+          local free_thob = (thob == 0 or thob == 62 or thob == 64)
+          if not live_flags.hospital or live_flags.owner ~= player_id
+              or live_flags.roomId ~= 0 or not live_flags.passable or not free_thob then
+            ok_spawn = false
+          elseif obj_def.class ~= "SideObject" and not live_flags.buildable then
+            ok_spawn = false
+          end
+        end
+        if ok_spawn and obj_def.class ~= "SideObject" and world.wouldNonSideObjectBreakPathfindingIfSpawnedAt then
           local blocks = world:wouldNonSideObjectBreakPathfindingIfSpawnedAt(
               item.x, item.y, obj_def, item.direction, 0)
           if blocks then

@@ -71,6 +71,7 @@ function UIRoomBlueprintOverlay:UIRoomBlueprintOverlay(ui, mode, payload, contro
   self.cursor_x = ui.cursor_x or 0
   self.cursor_y = ui.cursor_y or 0
   self.rotate_btn_rect = nil
+  self._cleaned_up = false
 
   self.white_font = ui.app.gfx:loadFontAndSpriteTable(
       "QData", "Font01V", nil, nil, { ttf_shadow = true, apply_ui_scale = true })
@@ -325,6 +326,7 @@ function UIRoomBlueprintOverlay:onMouseMove(x, y, dx, dy)
 end
 
 function UIRoomBlueprintOverlay:onMouseDown(button, x, y)
+  if self.closed then return false end
   if button == "right" then
     self.ui:playSound("no4.wav")
     self:close()
@@ -447,6 +449,7 @@ function UIRoomBlueprintOverlay:onMouseDown(button, x, y)
 end
 
 function UIRoomBlueprintOverlay:onMouseUp(button, x, y)
+  if self.closed then return false end
   if button == "left" and self.mode == "pick_wing" and self.drag_x1 and self.drag_y1 then
     self:refreshAtScreenPos(x, y)
     local x1, y1 = self.drag_x1, self.drag_y1
@@ -505,9 +508,9 @@ function UIRoomBlueprintOverlay:draw(canvas, x, y)
   elseif self.mode == "pick_plot" then
     title_line = "CORRIDOR AUTO-FURNISHER - Click an owned plot"
     if self.hovered_parcel_id then
-      sub_line = string.format("Plot #%d highlighted - Left-click to preview layout, Right-click or Esc cancel",
+      sub_line = string.format("Plot %d highlighted - Left-click to preview layout, Right-click or Esc cancel",
           self.hovered_parcel_id)
-      badge_text = string.format("Furnish Plot #%d", self.hovered_parcel_id)
+      badge_text = string.format("Furnish Plot %d", self.hovered_parcel_id)
       border_r, border_g, border_b = 46, 204, 113
     else
       sub_line = "Hover over an owned hospital plot - Right-click or Esc to cancel"
@@ -632,22 +635,30 @@ function UIRoomBlueprintOverlay:draw(canvas, x, y)
   Window.draw(self, canvas, x, y)
 end
 
-function UIRoomBlueprintOverlay:close()
-  if self.closed then return end
+function UIRoomBlueprintOverlay:cleanup()
+  if self._cleaned_up then return end
+  self._cleaned_up = true
   self:clearPreview()
   self.rotate_btn_rect = nil
   if ModLoader and ModLoader.resumeMapOverlay then
     ModLoader.resumeMapOverlay(OVERLAY_PAUSE_TOKEN)
   end
   if self.ui then
-    self.ui:setWorldHitTest(true)
-    if self.ui.default_cursor then
+    if self.ui.setWorldHitTest then
+      self.ui:setWorldHitTest(true)
+    end
+    if self.ui.default_cursor and self.ui.setCursor then
       self.ui:setCursor(self.ui.default_cursor)
     end
   end
   if self.controller and self.controller.onOverlayClosed then
     self.controller.onOverlayClosed(self)
   end
+end
+
+function UIRoomBlueprintOverlay:close()
+  self:cleanup()
+  if self.closed then return end
   return Window.close(self)
 end
 

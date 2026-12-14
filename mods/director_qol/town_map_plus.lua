@@ -1,23 +1,45 @@
 -- Live Town Map (UITownMap) Tactical Upgrade & Docked Town Logistics Card.
 -- Verified against CorsixTH v0.70.3 Lua/dialogs/fullscreen/town_map.lua.
--- 100% closure-free callbacks, Font01V-safe ASCII, save-safe (mod_transient = true).
+-- Uses ModLoader.THEME, header X dismiss button, sorted Plot 1/2/3 rows,
+-- zero empty vertical gap, 100% closure-free callbacks, Font01V-safe ASCII.
 
 local state = ModLoader.requireModFile("director_qol", "state.lua")
 local analytics = ModLoader.requireModFile("director_qol", "analytics.lua")
 
-local col_bg = { red = 154, green = 146, blue = 198 }
-local col_caption = { red = 114, green = 106, blue = 162 }
-local col_panel = { red = 138, green = 130, blue = 182 }
-local col_row = { red = 148, green = 140, blue = 192 }
-local col_btn = { red = 96, green = 136, blue = 194 }
-local col_ok = { red = 52, green = 148, blue = 78 }
-local col_warn = { red = 196, green = 142, blue = 36 }
-local col_crit = { red = 198, green = 58, blue = 58 }
-local col_neutral = { red = 112, green = 112, blue = 144 }
-
 -- Weak-keyed cache of parcel centroids per world.map (never attaches fields to Map)
 local plot_centroid_cache = setmetatable({}, { __mode = "k" })
 local open_dashboard_fn = nil
+
+local function getSortedOwnedPlots(hospital)
+  local plots = {}
+  if hospital and hospital.ownedPlots then
+    for _, pid in ipairs(hospital.ownedPlots) do
+      plots[#plots + 1] = pid
+    end
+  end
+  if #plots == 0 then
+    plots[1] = 1
+  else
+    table.sort(plots)
+  end
+  return plots
+end
+
+local function formatPlotWorkload(pid, hm_n, wl)
+  if not wl or (wl.total or 0) == 0 then
+    return string.format("Plot %d: %d HM (All Clear)", pid, hm_n),
+      string.format("Plot %d: %d handyman coverage, zero pending repair, plant, or litter tasks", pid, hm_n)
+  end
+  local parts = {}
+  if (wl.repairing or 0) > 0 then parts[#parts + 1] = tostring(wl.repairing) .. " Rep" end
+  if (wl.watering or 0) > 0 then parts[#parts + 1] = tostring(wl.watering) .. " Plt" end
+  if (wl.cleaning or 0) > 0 then parts[#parts + 1] = tostring(wl.cleaning) .. " Lit" end
+  local summary = table.concat(parts, ", ")
+  local label = string.format("Plot %d: %d HM - %s", pid, hm_n, summary)
+  local tip = string.format("Plot %d: %d handyman coverage - %d repair, %d plant, %d litter open",
+    pid, hm_n, wl.repairing or 0, wl.watering or 0, wl.cleaning or 0)
+  return label, tip
+end
 
 local function getPlotCentroids(map)
   if not map or not map.th then
@@ -83,7 +105,6 @@ local function isRoomMissingStaff(room)
 end
 
 local function getRoomOutlineColor(canvas, room, pulse_on)
-  -- Check smoking/critical machine or unstaffed room first
   local has_smoking = false
   if room.objects then
     for obj, _ in pairs(room.objects) do
@@ -128,7 +149,6 @@ local function drawLiveTownMapOverlay(self, canvas, x, y)
   local oy = self.y * s + y + 25 * s
   local pulse_on = ((world.tick_count or 0) % 24) < 12
 
-  -- 1. Colored tactical room outlines & smoking/worn machine warning dots
   local warn_dot_col = pulse_on and canvas:mapRGB(255, 224, 48) or canvas:mapRGB(255, 48, 48)
   local warn_border_col = canvas:mapRGB(32, 12, 18)
 
@@ -147,7 +167,6 @@ local function drawLiveTownMapOverlay(self, canvas, x, y)
         canvas:drawRect(col, rx, ry, t, rh)
         canvas:drawRect(col, rx + rw - t, ry, t, rh)
 
-        -- Smoking / critically worn machine warning dots (<40% or <4 uses)
         if room.objects then
           for obj, _ in pairs(room.objects) do
             if obj.isMachine and obj:isMachine() and not obj.master
@@ -167,12 +186,11 @@ local function drawLiveTownMapOverlay(self, canvas, x, y)
     end
   end
 
-  -- 2. Owned plot numbers (P1, P2, ...) at cached plot centroids
   local centroids = getPlotCentroids(map)
   local pill_bg = canvas:mapRGB(24, 22, 42)
   local font = self.info_font
   if hospital.ownedPlots and font and font.draw then
-    for _, pid in ipairs(hospital.ownedPlots) do
+    for _, pid in ipairs(getSortedOwnedPlots(hospital)) do
       local c = centroids[pid]
       if c then
         local px = ox + (c.x - 1) * 3 * s
@@ -202,57 +220,76 @@ class "UITownLogisticsCard" (UIResizable)
 local UITownLogisticsCard = _G["UITownLogisticsCard"]
 
 function UITownLogisticsCard:UITownLogisticsCard(ui, host_win)
-  self:UIResizable(ui, 212, 314, col_bg)
+  local T = state.getTheme()
+  local hosp = ui and ui.hospital or nil
+  local init_plots = getSortedOwnedPlots(hosp)
+  self.visible_plot_rows = math.min(4, math.max(1, #init_plots))
+  local plot_block_h = self.visible_plot_rows * 22
+  local mach_y = 30 + plot_block_h + 2
+  local hm_hdr_y = mach_y + 24
+  local hm_grid_y = hm_hdr_y + 22
+  local footer_y = hm_grid_y + 3 * 24 + 4
+  local total_h = footer_y + 24 + 6
+
+  self:UIResizable(ui, 206, total_h, T.bg)
   self.ui = ui
   self.host_win = host_win
-  self.hospital = ui and ui.hospital or nil
+  self.hospital = hosp
   self.default_button_sound = "selectx.wav"
   self.esc_closes = false
   self.resizable = false
   self.draggable = false
   self.mod_transient = true
 
-  -- Header (y = 8, h = 22)
-  self:addBevelPanel(8, 8, 196, 22, col_caption)
+  -- Header (y = 6, h = 18) + X dismiss button
+  self:addBevelPanel(6, 6, 170, 18, T.header)
     :setLabel("Town Logistics"):setAutoClip(true).lowered = true
+  self:addBevelPanel(180, 6, 20, 18, T.close_btn):setLabel("X")
+    :makeButton(0, 0, 20, 18, nil, self.close)
+    :setTooltip("Dismiss Town Logistics card for this window")
 
-  -- Per-plot Handyman Coverage rows (4 slots: y = 36 .. 124)
-  self.plot_panels = {}
-  for i = 1, 4 do
-    local py = 36 + (i - 1) * 24
-    local p = self:addBevelPanel(8, py, 196, 20, col_row):setAutoClip(true)
+  -- Dynamically sized Per-plot Handyman Coverage rows (zero empty gap!)
+  self.plot_rows = {}
+  for i = 1, self.visible_plot_rows do
+    local py = 30 + (i - 1) * 22
+    local p = self:addBevelPanel(6, py, 194, 19, T.row):setAutoClip(true)
     p.lowered = true
-    self.plot_panels[i] = p
+    local b = p:makeButton(0, 0, 194, 19, nil, self.onNoOp)
+    b:enable(false)
+    self.plot_rows[i] = { panel = p, btn = b }
   end
 
-  -- Active Machine Warnings strip (y = 134, h = 22)
-  self.mach_panel = self:addBevelPanel(8, 134, 196, 22, col_ok):setAutoClip(true)
+  -- Active Machine Warnings strip
+  self.mach_panel = self:addBevelPanel(6, mach_y, 194, 20, T.ok):setAutoClip(true)
   self.mach_panel.lowered = true
 
-  -- Floor Heatmap section header (y = 162, h = 20)
-  self:addBevelPanel(8, 162, 196, 20, col_caption)
+  -- Floor Heatmap section header
+  self:addBevelPanel(6, hm_hdr_y, 194, 18, T.header)
     :setLabel("Floor Heatmaps"):setAutoClip(true).lowered = true
 
-  -- 2-column grid of heatmap buttons (y = 186 .. 274)
+  -- 2-column grid of heatmap buttons
   self.hm_widgets = {}
   for idx, spec in ipairs(HEATMAP_BUTTONS) do
     local row = math.floor((idx - 1) / 2)
     local col = (idx - 1) % 2
-    local bx = 8 + col * 100
-    local by = 186 + row * 28
-    local bw = (idx == #HEATMAP_BUTTONS and col == 0) and 196 or 96
-    local p = self:addBevelPanel(bx, by, bw, 24, col_btn):setLabel(spec.label):setAutoClip(true)
-    local b = p:makeButton(0, 0, bw, 24, nil, self.onHeatmapClick):setTooltip(spec.tip)
+    local bx = 6 + col * 99
+    local by = hm_grid_y + row * 24
+    local bw = (idx == #HEATMAP_BUTTONS and col == 0) and 194 or 95
+    local p = self:addBevelPanel(bx, by, bw, 20, T.btn):setLabel(spec.label):setAutoClip(true)
+    local b = p:makeButton(0, 0, bw, 20, nil, self.onHeatmapClick):setTooltip(spec.tip)
     b.overlay_id = spec.id
     self.hm_widgets[idx] = { id = spec.id, panel = p, btn = b }
   end
 
-  -- Bottom button: Director F8 (y = 280, h = 26)
-  self:addBevelPanel(8, 280, 196, 26, col_btn):setLabel("Director Panel (F8)"):setAutoClip(true)
-    :makeButton(0, 0, 196, 26, nil, self.onOpenDashboardClick)
-    :setTooltip("Close Town Map and open Hospital Director Dashboard (F8)")
+  -- Bottom button: Director (Ctrl+F8)
+  self:addBevelPanel(6, footer_y, 194, 24, T.accent):setLabel("Director (Ctrl+F8)"):setAutoClip(true)
+    :makeButton(0, 0, 194, 24, nil, self.onOpenDashboardClick)
+    :setTooltip("Close Town Map and open Hospital Director Dashboard (Ctrl+F8)")
 
   self:refresh()
+end
+
+function UITownLogisticsCard:onNoOp()
 end
 
 function UITownLogisticsCard:refresh()
@@ -260,8 +297,8 @@ function UITownLogisticsCard:refresh()
   if not hosp then
     return
   end
+  local T = state.getTheme()
 
-  -- Count handymen per assigned parcel
   local Handyman = rawget(_G, "Handyman")
   local hm_per_plot = { [0] = 0 }
   if Handyman and hosp.staff then
@@ -273,33 +310,37 @@ function UITownLogisticsCard:refresh()
     end
   end
   local workloads = analytics.getHandymanPlotWorkloads(hosp)
-  local plots = hosp.ownedPlots or { 1 }
+  local plots = getSortedOwnedPlots(hosp)
 
-  for i = 1, 4 do
-    local p = self.plot_panels[i]
+  local slot_count = #self.plot_rows
+  for i = 1, slot_count do
+    local rw = self.plot_rows[i]
     local pid = plots[i]
-    if pid then
-      p:setVisible(true)
+    if i == slot_count and #plots > slot_count then
+      rw.panel:setVisible(true)
+      local extra = #plots - (slot_count - 1)
+      rw.panel:setLabel(string.format("+%d more owned plots", extra))
+      rw.panel:setColour(T.panel)
+      rw.btn:setTooltip("Open Handymen tab in Director (Ctrl+F8) to manage all plots")
+    elseif pid then
+      rw.panel:setVisible(true)
       local wl = workloads[pid] or { repairing = 0, watering = 0, cleaning = 0, total = 0 }
       local hm_n = (hm_per_plot[pid] or 0) + (hm_per_plot[0] or 0)
-      p:setLabel(string.format("P%d: %d HM - %dr %dp %dl", pid, hm_n, wl.repairing, wl.watering, wl.cleaning))
-      if hm_n == 0 and wl.total > 0 then
-        p:setColour(col_crit)
-      elseif wl.repairing > 0 then
-        p:setColour(col_warn)
+      local lbl, tip = formatPlotWorkload(pid, hm_n, wl)
+      rw.panel:setLabel(lbl)
+      rw.btn:setTooltip(tip)
+      if hm_n == 0 and (wl.total or 0) > 0 then
+        rw.panel:setColour(T.danger)
+      elseif (wl.repairing or 0) > 0 then
+        rw.panel:setColour(T.warn)
       else
-        p:setColour(col_row)
+        rw.panel:setColour((i % 2 == 1) and T.row or T.row_alt)
       end
-    elseif i == 4 and #plots > 4 then
-      p:setVisible(true)
-      p:setLabel(string.format("+%d more owned plots", #plots - 3))
-      p:setColour(col_panel)
     else
-      p:setVisible(false)
+      rw.panel:setVisible(false)
     end
   end
 
-  -- Count worn / smoking machines
   local worn_n = 0
   local smoking_n = 0
   if hosp.world and hosp.world.rooms then
@@ -322,20 +363,19 @@ function UITownLogisticsCard:refresh()
   end
   if smoking_n > 0 then
     self.mach_panel:setLabel(string.format("%d Smoking, %d Worn!", smoking_n, worn_n))
-    self.mach_panel:setColour(col_crit)
+    self.mach_panel:setColour(T.danger)
   elseif worn_n > 0 then
     self.mach_panel:setLabel(string.format("Worn Machines: %d", worn_n))
-    self.mach_panel:setColour(col_warn)
+    self.mach_panel:setColour(T.warn)
   else
     self.mach_panel:setLabel("All Machines Healthy")
-    self.mach_panel:setColour(col_ok)
+    self.mach_panel:setColour(T.ok)
   end
 
-  -- Highlight active floor heatmap button
   local active_ov = ModLoader and ModLoader.getActiveMapOverlay and ModLoader.getActiveMapOverlay() or nil
   for _, w in ipairs(self.hm_widgets) do
     local is_sel = (w.id == "off" and active_ov == nil) or (w.id == active_ov)
-    w.panel:setColour(is_sel and col_ok or col_btn)
+    w.panel:setColour(is_sel and T.ok or T.btn)
   end
 end
 

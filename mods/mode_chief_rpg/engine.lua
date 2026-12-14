@@ -891,7 +891,7 @@ local function tickCooldownsAndTimers(world)
       state.active_timers[id] = val - 1
     end
   end
-  -- Keep Chief happiness stable so they stay dedicated to the hospital
+  -- Keep Chief alive & happiness stable so they stay dedicated to the hospital
   local chief = M.getChief()
   if M.isChiefAlive(chief) then
     if (chief:getAttribute("happiness") or 1) < 0.35 then
@@ -978,15 +978,15 @@ function M.installHooks()
     -- Speed upgrades for 24-Hour Shift (+50% Chief speed) & Mentor Aura (+15/+25/+35% doc speed)
     if type(Staff.updateSpeed) == "function" then
       ModLoader.wrapMethod(Staff, "updateSpeed", function(orig, self, ...)
-        orig(self, ...)
-        if not isModeActive() then return end
+        local r1, r2 = orig(self, ...)
+        if not isModeActive() then return r1, r2 end
         local DoctorClass = rawget(_G, "Doctor")
-        if DoctorClass and not class.is(self, DoctorClass) then return end
+        if DoctorClass and not class.is(self, DoctorClass) then return r1, r2 end
         if M.isChief(self) then
           if state and state.active_timers and (state.active_timers.shift_24h or 0) > 0 then
             self.speed = "fast"
             self.slow_animation = false
-            return
+            return r1, r2
           end
         end
         local aura_pct = M.getMentorAuraBonusPct()
@@ -997,6 +997,7 @@ function M.installHooks()
           self.speed = "normal"
           self.slow_animation = false
         end
+        return r1, r2
       end, MOD_ID)
     end
   end
@@ -1047,11 +1048,12 @@ function M.installHooks()
           return orig(self, consultant, room_factor, student_count, ...)
         end
         mentor_training_depth = mentor_training_depth + 1
-        local ok, err = pcall(orig, self, consultant, room_factor, student_count, ...)
-        mentor_training_depth = mentor_training_depth - 1
-        if not ok then
-          error(err, 0)
+        local res = table.pack(pcall(orig, self, consultant, room_factor, student_count, ...))
+        mentor_training_depth = math.max(0, mentor_training_depth - 1)
+        if not res[1] then
+          error(res[2], 0)
         end
+        return table.unpack(res, 2, res.n)
       end, MOD_ID)
     end
 
@@ -1069,14 +1071,14 @@ function M.installHooks()
 
     if type(Doctor.tick) == "function" then
       ModLoader.wrapMethod(Doctor, "tick", function(orig, self, ...)
-        orig(self, ...)
-        if speed_extra_tick_guard or not isModeActive() or not state then return end
-        if self.fired or self.pickup or not self.hospital or self.dead then return end
+        local r1, r2 = orig(self, ...)
+        if speed_extra_tick_guard or not isModeActive() or not state then return r1, r2 end
+        if self.fired or self.pickup or not self.hospital or self.dead then return r1, r2 end
         local bonus = M.getMentorAuraBonusPct() / 100
         if M.isChief(self) and (state.active_timers.shift_24h or 0) > 0 then
           bonus = bonus + 0.50
         end
-        if bonus <= 0 then return end
+        if bonus <= 0 then return r1, r2 end
         local acc = (speed_accumulators[self] or 0) + bonus
         if acc >= 1.0 then
           acc = acc - 1.0
@@ -1087,6 +1089,7 @@ function M.installHooks()
           end
         end
         speed_accumulators[self] = acc
+        return r1, r2
       end, MOD_ID)
     end
   end
@@ -1173,14 +1176,16 @@ function M.installHooks()
     -- Curing a patient (+35 XP for non-surgery rooms)
     if type(Patient.treatDisease) == "function" then
       ModLoader.wrapMethod(Patient, "treatDisease", function(orig, self, ...)
-        local room = isModeActive() and self:getRoom() or nil
+        local room = isModeActive() and (self.getRoom and self:getRoom()) or nil
         local has_chief = room and roomHasChief(room) or false
         local is_op = room and room.room_info and room.room_info.id == "operating_theatre" or false
-        orig(self, ...)
-        if isModeActive() and state and has_chief and self.cured and not is_op then
+        local was_cured = (self.cured == true)
+        local r1, r2 = orig(self, ...)
+        if isModeActive() and state and has_chief and not was_cured and self.cured and not is_op then
           state.stats.cured = (state.stats.cured or 0) + 1
           M.grantXP(35, "Cure")
         end
+        return r1, r2
       end, MOD_ID)
     end
   end
@@ -1193,11 +1198,12 @@ function M.installHooks()
       local valid_patient = p and p.hospital and not p.going_home
       local is_op = self.room_info and self.room_info.id == "operating_theatre"
       local has_chief = isModeActive() and valid_patient and is_op and roomHasChief(self)
-      orig(self, patient, ...)
+      local r1, r2 = orig(self, patient, ...)
       if has_chief and state then
         state.stats.surgeries = (state.stats.surgeries or 0) + 1
         M.grantXP(50, "Surgery")
       end
+      return r1, r2
     end, MOD_ID)
   end
 
@@ -1219,7 +1225,7 @@ function M.installHooks()
         base_price = (patient.pay_amount and patient.pay_amount > 0) and patient.pay_amount
           or (self.getTreatmentPrice and self:getTreatmentPrice(disease_id)) or 0
       end
-      orig(self, patient, ...)
+      local r1, r2 = orig(self, patient, ...)
       local bonus = math.floor(base_price * 0.20 + 0.5)
       if bonus > 0 and self.receiveMoney then
         self:receiveMoney(bonus, "Golden Scalpel Bonus (+20%)")
@@ -1227,6 +1233,7 @@ function M.installHooks()
         emitFloating("+$" .. tostring(bonus) .. " SCALPEL!", "green", patient, false)
         notifyUIChange()
       end
+      return r1, r2
     end, MOD_ID)
   end
 
@@ -1234,10 +1241,11 @@ function M.installHooks()
   local World = rawget(_G, "World")
   if World and type(World.onEndDay) == "function" then
     ModLoader.wrapMethod(World, "onEndDay", function(orig, self, ...)
-      orig(self, ...)
+      local r1, r2 = orig(self, ...)
       if isModeActive() then
         tickCooldownsAndTimers(self)
       end
+      return r1, r2
     end, MOD_ID)
   end
 end
@@ -1250,6 +1258,7 @@ function M.onActivate(world, hospital, ui, is_new_game)
   chief_staff = nil
   last_teach_xp_day = nil
   last_research_xp_day = nil
+  speed_accumulators = setmetatable({}, { __mode = "k" })
 
   if is_new_game then
     state = makeDefaultState()
@@ -1277,16 +1286,30 @@ function M.onDeactivate(world, ui)
   current_level_key = nil
   last_teach_xp_day = nil
   last_research_xp_day = nil
+  speed_accumulators = setmetatable({}, { __mode = "k" })
   if ui_callbacks.onClosePanel then
     pcall(ui_callbacks.onClosePanel, ui)
   end
+end
+
+local function hasFullscreenOpen(ui)
+  if not ui or not ui.windows then return false end
+  local UIFullscreen = rawget(_G, "UIFullscreen")
+  if not UIFullscreen then return false end
+  for i = 1, #ui.windows do
+    local w = ui.windows[i]
+    if w and not w.closed and class.is(w, UIFullscreen) then
+      return true
+    end
+  end
+  return false
 end
 
 function M.onTick(app, world, ui)
   if not isModeActive() or not state or not world or not ui or ModLoader.isMapEditor(ui) then
     return
   end
-  if follow_camera and not ui.drag_mouse_move then
+  if follow_camera and not ui.drag_mouse_move and not hasFullscreenOpen(ui) then
     M.jumpToChief(ui)
   end
 end

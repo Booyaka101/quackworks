@@ -46,7 +46,8 @@ local function findUrgentRepairIndex(hospital, handyman, allow_cross_parcel)
     local obj = task and task.object
     local obj_room = obj and obj.getRoom and obj:getRoom() or nil
     local obj_alive = obj and obj.tile_x and obj.tile_y and (not obj_room or not obj_room.crashed)
-    if obj_alive and M.isUrgentRepairTask(task) then
+    local has_call = task and task.call ~= nil
+    if obj_alive and has_call and M.isUrgentRepairTask(task) then
       if not task.parcelId and task.tile_x and task.tile_y then
         task.parcelId = world.map.th:getCellFlags(task.tile_x, task.tile_y).parcelId
       end
@@ -115,12 +116,22 @@ local function findUrgentRepairIndex(hospital, handyman, allow_cross_parcel)
   return best_idx
 end
 
--- Cycle a handyman's assigned parcel through All Plots (0) and hospital.ownedPlots.
+-- Cycle a handyman's assigned parcel through All Plots (0) and sorted hospital.ownedPlots.
 function M.cycleHandymanParcel(hospital, handyman)
   if not hospital or not handyman then
     return 0
   end
-  local plots = hospital.ownedPlots or { 1 }
+  local plots = {}
+  if hospital.ownedPlots then
+    for _, pid in ipairs(hospital.ownedPlots) do
+      plots[#plots + 1] = pid
+    end
+  end
+  if #plots == 0 then
+    plots[1] = 1
+  else
+    table.sort(plots)
+  end
   local current = handyman.parcelNr or 0
   local next_parcel = 0
 
@@ -144,10 +155,11 @@ function M.cycleHandymanParcel(hospital, handyman)
   handyman.parcelNr = next_parcel
   state.setHandymanZone(hospital, handyman, next_parcel)
 
-  -- If currently heading to a non-urgent task outside their new parcel, reassign cleanly
+  -- If currently walking in corridor to a non-urgent task outside their new parcel, reassign cleanly
+  -- (never interrupt mid-door-entry so room door reservation stays intact)
   if next_parcel ~= 0 and handyman.task and handyman.task.parcelId and handyman.task.parcelId ~= next_parcel then
-    local act = handyman:getCurrentAction()
-    if act and act.name == "walk" and not M.isUrgentRepairTask(handyman.task) then
+    local act = handyman.getCurrentAction and handyman:getCurrentAction() or nil
+    if act and act.name == "walk" and not act.is_entering and not M.isUrgentRepairTask(handyman.task) then
       handyman:releaseHandymanFromTask(true)
     end
   end
@@ -174,7 +186,11 @@ function M.installHooks()
       if state.data.policies.urgent_repair_priority and self.hospital and self:getPriority("repairing") > 0 then
         local urgent_idx = findUrgentRepairIndex(self.hospital, self, false)
         if urgent_idx ~= -1 then
-          self.task = nil
+          if self.unassignTask then
+            self:unassignTask()
+          else
+            self.task = nil
+          end
           self:assignHandymanTask(urgent_idx, "repairing")
           return true
         end

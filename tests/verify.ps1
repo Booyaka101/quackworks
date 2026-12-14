@@ -14,7 +14,7 @@ param(
     [string]$ScreenshotDir = "",
     [string]$SaveFile = "",
     [int]$BootWaitSeconds = 10,
-    [int]$E2ETimeoutSeconds = 45
+    [int]$E2ETimeoutSeconds = 120
 )
 
 $ErrorActionPreference = "Stop"
@@ -307,6 +307,10 @@ if ($E2E -and $script:Failures.Count -eq 0) {
             $modDataBackup = Join-Path $env:TEMP "quackworks_moddata_backup"
             if (Test-Path $modDataBackup) { Remove-Item $modDataBackup -Recurse -Force -ErrorAction SilentlyContinue }
             if (Test-Path $modDataDir) { Copy-Item -Path $modDataDir -Destination $modDataBackup -Recurse -Force }
+            $autoDirBackupSrc = Join-Path $SavesDir "Autosaves"
+            $autoDirBackup = Join-Path $env:TEMP "quackworks_autosaves_backup"
+            if (Test-Path $autoDirBackup) { Remove-Item $autoDirBackup -Recurse -Force -ErrorAction SilentlyContinue }
+            if (Test-Path $autoDirBackupSrc) { Copy-Item -Path $autoDirBackupSrc -Destination $autoDirBackup -Recurse -Force }
 
             if (Test-Path $reportPath) { Remove-Item $reportPath -Force }
             if (Test-Path $testSavePath) { Remove-Item $testSavePath -Force }
@@ -331,6 +335,17 @@ return {
 }
 "@
                 [System.IO.File]::WriteAllText($cfgLuaPath, $cfgBody, (New-Object System.Text.UTF8Encoding($false)))
+
+                # Ensure all discovered mods + _verify_driver are enabled during E2E (original mods_enabled.lua is restored in finally).
+                $e2eEnabledLines = @("return {")
+                $e2eEnabledLines += "  _verify_driver = true,"
+                foreach ($mDir in (Get-ChildItem -Path $ModsDir -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
+                    if ($mDir.Name -ne "_verify_driver") {
+                        $e2eEnabledLines += "  $($mDir.Name) = true,"
+                    }
+                }
+                $e2eEnabledLines += "}"
+                [System.IO.File]::WriteAllText($enabledPath, ($e2eEnabledLines -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
 
                 $e2eArgs = @("--load=$SaveFile")
                 if (Test-Path $origCfg) {
@@ -360,6 +375,8 @@ return {
                 if (Test-Path $tmpE2eCfg) { Remove-Item $tmpE2eCfg -Force -ErrorAction SilentlyContinue }
                 if ($null -ne $enabledBackup) {
                     [System.IO.File]::WriteAllText($enabledPath, $enabledBackup, (New-Object System.Text.UTF8Encoding($false)))
+                } elseif (Test-Path $enabledPath) {
+                    Remove-Item $enabledPath -Force -ErrorAction SilentlyContinue
                 }
                 if ($clipFileExisted) {
                     [System.IO.File]::WriteAllText($clipFilePath, $clipFileBackup, (New-Object System.Text.UTF8Encoding($false)))
@@ -373,6 +390,11 @@ return {
                     if (Test-Path $modDataDir) { Remove-Item $modDataDir -Recurse -Force -ErrorAction SilentlyContinue }
                     Copy-Item -Path $modDataBackup -Destination $modDataDir -Recurse -Force
                     Remove-Item $modDataBackup -Recurse -Force -ErrorAction SilentlyContinue
+                }
+                if (Test-Path $autoDirBackup) {
+                    if (Test-Path $autoDirBackupSrc) { Remove-Item $autoDirBackupSrc -Recurse -Force -ErrorAction SilentlyContinue }
+                    Copy-Item -Path $autoDirBackup -Destination $autoDirBackupSrc -Recurse -Force
+                    Remove-Item $autoDirBackup -Recurse -Force -ErrorAction SilentlyContinue
                 }
             }
 

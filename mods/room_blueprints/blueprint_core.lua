@@ -403,6 +403,82 @@ function M.validateBlueprintLayout(bp)
     local _2 = max_y
   end
 
+  -- BFS reachability from room door interior: guarantees no object's use_position or
+  -- required passable footprint tile is sealed off (prevents findObjectNear -> nil crashes).
+  local visited = {}
+  local queue = {}
+  local q_head = 1
+  local function enqueue(gx, gy)
+    if gx < 0 or gy < 0 or gx >= w or gy >= h then return end
+    local k = tileKey(gx, gy)
+    if not visited[k] and not occupied_solid[k] then
+      visited[k] = true
+      queue[#queue + 1] = { gx, gy }
+    end
+  end
+
+  if bp.swing_doors then
+    local sx = (d.wall == "north" or d.wall == "south") and 1 or 0
+    local sy = (d.wall == "west" or d.wall == "east") and 1 or 0
+    for off = -1, 1 do
+      enqueue(d.dx + sx * off, d.dy + sy * off)
+    end
+  else
+    enqueue(d.dx, d.dy)
+  end
+
+  while q_head <= #queue do
+    local cur = queue[q_head]
+    q_head = q_head + 1
+    local cx, cy = cur[1], cur[2]
+    enqueue(cx, cy - 1)
+    enqueue(cx + 1, cy)
+    enqueue(cx, cy + 1)
+    enqueue(cx - 1, cy)
+  end
+
+  for _, item in ipairs(bp.objects or {}) do
+    local obj_def = TheApp.objects and TheApp.objects[item.id]
+    local orient = obj_def and obj_def.orientations and obj_def.orientations[item.direction]
+    if orient then
+      local has_passable_fp = false
+      for _, pt in ipairs(orient.footprint or {}) do
+        if pt.only_passable then
+          has_passable_fp = true
+          if not pt.optional then
+            local ux, uy = item.dx + pt[1], item.dy + pt[2]
+            if ux < 0 or uy < 0 or ux >= w or uy >= h or not visited[tileKey(ux, uy)] then
+              return false, "Item blocked or unreachable (press R)"
+            end
+          end
+        end
+      end
+      if has_passable_fp then
+        for _, field in ipairs({ "use_position", "use_position_secondary", "handyman_position" }) do
+          local up = orient[field]
+          if type(up) == "table" then
+            local list = (type(up[1]) == "table") and up or { up }
+            local checked_any = false
+            local any_reachable = false
+            for _, u in ipairs(list) do
+              if type(u[1]) == "number" and type(u[2]) == "number" then
+                checked_any = true
+                local ux, uy = item.dx + u[1], item.dy + u[2]
+                if ux >= 0 and uy >= 0 and ux < w and uy < h and visited[tileKey(ux, uy)] then
+                  any_reachable = true
+                  break
+                end
+              end
+            end
+            if checked_any and not any_reachable then
+              return false, "Item blocked or unreachable (press R)"
+            end
+          end
+        end
+      end
+    end
+  end
+
   return true, nil
 end
 
@@ -1044,12 +1120,21 @@ function M.validatePlacement(bp, tx, ty, world, hospital, ignore_room, rotation_
       break
     end
     if flags.roomId == 0 then
-      if flags.thob ~= 0 and flags.thob ~= 62 and flags.thob ~= 64 then
+      local thob = flags.thob or 0
+      local blocked_by_obj = thob ~= 0 and thob ~= 62 and thob ~= 64
+      if blocked_by_obj and not (ignore_room and isTileOnlyIgnoreRoomObjects(ox, oy, world, ignore_room)) then
         door_ok = false
         door_reason = "Door entrance blocked by object"
         break
       end
-      if flags.passable and not isTileFreeOfOtherObjects(ox, oy, world, ignore_room) then
+      if not flags.passable then
+        if not (ignore_room and isIgnoreRoomDoorTile(ox, oy, ignore_room)
+            and isTileFreeOfOtherObjects(ox, oy, world, ignore_room)) then
+          door_ok = false
+          door_reason = "Door entrance blocked"
+          break
+        end
+      elseif not isTileFreeOfOtherObjects(ox, oy, world, ignore_room) then
         door_ok = false
         door_reason = "Door blocked by nearby object"
         break
@@ -1647,6 +1732,12 @@ function M.buildRoomFromBlueprint(bp, tx, ty, world, hospital, ui, opts)
 
   local door, door2
   local suffixes = { "_left", "_right" }
+  local painted_walls = {}
+
+  local function setWallRecorded(x, y, layer, block_id)
+    painted_walls[#painted_walls + 1] = { x, y, layer, map:getCell(x, y, layer) }
+    map:setCell(x, y, layer, block_id)
+  end
 
   local function placeWallSegment(x, y, dir, is_inside)
     local layer = (dir == "north") and 2 or 3
@@ -1697,11 +1788,11 @@ function M.buildRoomFromBlueprint(bp, tx, ty, world, hospital, ui, opts)
       door = world:newObject("swing_door_right", x, y, dir)
     elseif tag == "swing_slave" then
       door2 = world:newObject("swing_door_left", x, y, dir)
-      map:setCell(x, y, layer, flag + wall_type[tiles][dir .. suffixes[2 - num]])
+      setWallRecorded(x, y, layer, flag + wall_type[tiles][dir .. suffixes[2 - num]])
     elseif tag == "nothing" then
-      map:setCell(x, y, layer, flag + wall_type[tiles][dir .. suffixes[num + 1]])
+      setWallRecorded(x, y, layer, flag + wall_type[tiles][dir .. suffixes[num + 1]])
     else
-      map:setCell(x, y, layer, flag + wall_type[tiles][dir])
+      setWallRecorded(x, y, layer, flag + wall_type[tiles][dir])
     end
   end
 
@@ -1717,6 +1808,14 @@ function M.buildRoomFromBlueprint(bp, tx, ty, world, hospital, ui, opts)
   end
 
   if not door then
+    -- Roll back any walls or swing slave door constructed before failure
+    if door2 then
+      world:destroyEntity(door2)
+    end
+    for i = #painted_walls, 1, -1 do
+      local pw = painted_walls[i]
+      map:setCell(pw[1], pw[2], pw[3], pw[4])
+    end
     return nil, "Failed to construct room door"
   end
 

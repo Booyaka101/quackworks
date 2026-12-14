@@ -61,22 +61,7 @@ local GOSSIP_TEMPLATES = {
   },
 }
 
-local function trimFit(s, max_len)
-  s = Rivals.safeFontText(s or "")
-  if #s <= max_len then return s end
-  local cut = s:sub(1, max_len)
-  local last_sp = cut:match("^(.*)%s+%S*$")
-  if last_sp and #last_sp >= math.floor(max_len * 0.55) then
-    last_sp = last_sp:gsub("%s+$", "")
-    local tail = last_sp:sub(-1)
-    while tail == "-" or tail == "," or tail == ":" or tail == ";" or tail == " " do
-      last_sp = last_sp:sub(1, -2)
-      tail = last_sp:sub(-1)
-    end
-    return last_sp
-  end
-  return cut
-end
+local trimFit = Rivals.trimFit
 
 local function ensureGazette(world)
   local st = Rivals.getState(world)
@@ -157,7 +142,7 @@ function M.refreshDynamicLead(world)
   local roy = Rivals.getTotalMonthlyRoyalties()
 
   if rank == 1 and cured >= 20 then
-    g.lead_headline = trimFit(hname:upper() .. " TOPS REGIONAL CHARTS!", 54)
+    g.lead_headline = trimFit(hname:upper() .. " TOPS REGIONAL CHARTS!", 72)
     g.lead_body = trimFit(string.format(
       "%s leads all 4 rivals with %d cures and %d reputation!", hname, cured, rep), 74)
     g.lead_tag = "RANK 1"
@@ -174,7 +159,7 @@ function M.refreshDynamicLead(world)
   else
     local leader = st.rivals and st.rivals[1]
     local lname = (leader and leader.name) or "Rivals"
-    g.lead_headline = trimFit(string.format("%s FACES FIERCE RIVALRY FROM %s!", hname:upper(), lname:upper()), 54)
+    g.lead_headline = trimFit(string.format("%s FACES FIERCE RIVALRY FROM %s!", hname:upper(), lname:upper()), 72)
     g.lead_body = trimFit(string.format(
       "Regional clinics battle for reputation (%d) and cures (%d) this month.", rep, cured), 74)
     g.lead_tag = "MARKET"
@@ -189,10 +174,11 @@ local function normalizeTag(raw_tag, raw_source)
   if t:find("WING") or t:find("BLUEPRINT") or t:find("EXPAN") then return "WING" end
   if t:find("BOSS") or t:find("RUSH") then return "BOSS" end
   if t:find("SCOOP") or t:find("PR") then return "SCOOP" end
-  if t:find("ALLY") or t:find("DIPLO") then return "ALLY" end
+  if t:find("ALLY") or t:find("DIPLO") or t:find("ALLIAN") then return "ALLY" end
   if t:find("TRIAL") then return "TRIAL" end
   if t:find("TV") then return "TV CREW" end
   if t:find("PATENT") then return "PATENT" end
+  if t:find("CHIEF") or t:find("RPG") then return "CHIEF" end
   if t:find("ROGUELI") or t:find("DRAFT") then return "DRAFT" end
   if t:find("TRAUMA") or t:find("911") then return "TRAUMA" end
   if t:find("SYNDIC") or t:find("BLACK") then return "SYNDIC" end
@@ -242,7 +228,7 @@ function M.recordNews(payload, world)
 
   if is_major then
     g.edition = (g.edition or 1) + 1
-    g.lead_headline = trimFit(headline, 54)
+    g.lead_headline = trimFit(headline, 72)
     g.lead_body = trimFit(body, 74)
     g.lead_tag = tag
   end

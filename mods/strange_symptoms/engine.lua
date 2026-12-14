@@ -286,6 +286,7 @@ function M.formatRoomName(room_id)
     scanner = "Scanner",
     x_ray = "X-Ray",
     blood_machine = "Blood Machine",
+    ultrascan = "Ultrascan",
     psych = "Psychiatry",
     ward = "Ward",
     pharmacy = "Pharmacy",
@@ -396,9 +397,26 @@ function M.getCodexSummary(world, hospital)
     local status_kind
     if not on_level then
       if #missing_rooms > 0 then
-        status_label = "Needs " .. M.formatRoomName(missing_rooms[1])
+        status_label = "Needs " .. M.formatShortRoomName(missing_rooms[1])
       else
-        status_label = "Level Locked"
+        local roguelite_active = ModLoader and ModLoader.isGameModeActive and ModLoader.isGameModeActive("roguelite_draft")
+        local undrafted_room = nil
+        if roguelite_active and hosp and type(hosp.room_discoveries) == "table" then
+          for _, rid in ipairs(d.treatment_rooms or {}) do
+            local disc = hosp.room_discoveries[rid]
+            if not (disc and disc.is_discovered) then
+              undrafted_room = rid
+              break
+            end
+          end
+        end
+        if undrafted_room then
+          status_label = "Draft " .. M.formatShortRoomName(undrafted_room)
+        elseif roguelite_active then
+          status_label = "Draft Locked"
+        else
+          status_label = "Level Locked"
+        end
       end
       status_kind = "locked"
     elseif not enabled then

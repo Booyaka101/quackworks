@@ -13,19 +13,20 @@ class "UIGameModesMenu" (UIResizable)
 ---@type UIGameModesMenu
 local UIGameModesMenu = _G["UIGameModesMenu"]
 
+local T = ModLoader and ModLoader.THEME or {}
 local COL = {
-  bg            = Colours.PanelDefault,
-  title         = Colours.Title,
-  caption       = Colours.Caption,
+  bg            = T.bg          or Colours.PanelDefault,
+  title         = T.header      or Colours.Title,
+  caption       = T.panel       or Colours.Caption,
   scrollbar     = { red = 164, green = 156, blue = 208 },
-  row_normal    = { red = 144, green = 136, blue = 188 },
-  row_selected  = { red = 112, green = 104, blue = 172 },
-  row_active    = { red = 98,  green = 156, blue = 118 },
-  desc_bg       = { red = 132, green = 124, blue = 174 },
-  button        = Colours.PanelDefault,
-  btn_launch    = { red = 92,  green = 166, blue = 112 },
-  btn_selected  = { red = 108, green = 156, blue = 192 },
-  btn_warn      = { red = 188, green = 138, blue = 88  },
+  row_normal    = T.row         or { red = 144, green = 136, blue = 188 },
+  row_selected  = T.inset       or { red = 112, green = 104, blue = 172 },
+  row_active    = T.ok          or { red = 98,  green = 156, blue = 118 },
+  desc_bg       = T.row_alt     or { red = 132, green = 124, blue = 174 },
+  button        = T.btn         or Colours.PanelDefault,
+  btn_launch    = T.btn_primary or { red = 92,  green = 166, blue = 112 },
+  btn_selected  = T.accent      or { red = 108, green = 156, blue = 192 },
+  btn_warn      = T.warn        or { red = 188, green = 138, blue = 88  },
 }
 
 local WIN_W = 580
@@ -209,7 +210,7 @@ function UIGameModesMenu:UIGameModesMenu(ui, mode)
     self.btn_mods = self:addBevelPanel(15, by, 146, bh, COL.button)
       :setLabel("Mod Manager")
       :makeButton(0, 0, 146, bh, nil, self.onOpenModManager)
-      :setTooltip("Open QuackWorks Mod Manager (F9)")
+      :setTooltip("Open QuackWorks Mod Manager (Ctrl+F9)")
 
     self.launch_panel = self:addBevelPanel(266, by, 174, bh, COL.btn_launch)
     self.launch_panel:setLabel("Launch Mode!")

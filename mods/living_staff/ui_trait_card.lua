@@ -1,14 +1,15 @@
--- Living Staff: Docked Trait, Bio, Career & Action Companion Card
+-- Living Staff: Sleek Compact Docked Trait, Bio, Career & Action Companion Card
 -- Supports three native CorsixTH dialogs:
---   1. UIHireStaff ("hire") - candidate bio, traits & bargain wage notice
---   2. UIStaff ("staff") - live profile, career stats & class-specific 1-click actions
---   3. UIStaffManagement ("management", F3) - live inspector tracking selected_staff
+--   1. UIHireStaff ("hire", 224x182) - candidate bio, traits & bargain wage notice
+--   2. UIStaff ("staff", 226x256) - live profile, career stats & 1-click actions
+--   3. UIStaffManagement ("management", F3, 226x248) - live inspector tracking selected_staff
 --
 -- 100% strict.lua & persistance.lua compliant:
 --   - mod_transient = true, zero closures on buttons/panels
+--   - Uses ModLoader.THEME (with clean fallback) + header X dismiss button
 --   - Works cleanly with ModLoader.attachDockCard (and standalone fallback)
 --   - Crisp at 640x480@1x and 3840x2160@3x (ui_scale = 3)
---   - Strictly Font01V-safe ASCII (no |, /, [, ], <, >)
+--   - Strictly Font01V-safe ASCII (no #, /, |, [, ], <, >, ~, ^)
 
 local Traits = ModLoader.requireModFile("living_staff", "traits.lua")
 local Career = ModLoader.requireModFile("living_staff", "career.lua")
@@ -22,21 +23,33 @@ function M.setOpenHallOfFameHandler(fn)
   open_hall_of_fame_fn = fn
 end
 
--- Palette
-local col_bg = { red = 48, green = 62, blue = 84 }
-local col_header = { red = 66, green = 88, blue = 122 }
-local col_sub = { red = 58, green = 74, blue = 102 }
-local col_bio = { red = 44, green = 56, blue = 78 }
-local col_tile = { red = 40, green = 52, blue = 72 }
-local col_muted = { red = 70, green = 78, blue = 96 }
-local col_btn = { red = 78, green = 116, blue = 166 }
-local col_btn_alt = { red = 62, green = 136, blue = 128 }
-local col_btn_dim = { red = 64, green = 72, blue = 90 }
-local col_ok = { red = 52, green = 144, blue = 86 }
-local col_bargain = { red = 152, green = 106, blue = 44 }
-local col_legacy = { red = 122, green = 82, blue = 156 }
-local col_synergy = { red = 46, green = 114, blue = 110 }
-local col_gold_btn = { red = 176, green = 132, blue = 38 }
+-- Cohesive CorsixTH-harmonized palette via ModLoader.THEME (with clean fallback)
+local FALLBACK_THEME = {
+  bg          = { red = 154, green = 146, blue = 198 },
+  header      = { red = 174, green = 166, blue = 218 },
+  panel       = { red = 134, green = 126, blue = 178 },
+  row         = { red = 144, green = 136, blue = 188 },
+  row_alt     = { red = 133, green = 128, blue = 183 },
+  inset       = { red = 118, green = 110, blue = 162 },
+  btn         = { red = 154, green = 146, blue = 198 },
+  btn_primary = { red = 98,  green = 158, blue = 118 },
+  ok          = { red = 94,  green = 164, blue = 112 },
+  warn        = { red = 204, green = 152, blue = 68  },
+  danger      = { red = 198, green = 84,  blue = 90  },
+  neutral     = { red = 127, green = 123, blue = 149 },
+  accent      = { red = 104, green = 148, blue = 192 },
+  close_btn   = { red = 186, green = 96,  blue = 102 },
+}
+
+local function getTheme()
+  if ModLoader and type(ModLoader.THEME) == "table" then
+    return ModLoader.THEME
+  end
+  return FALLBACK_THEME
+end
+
+local col_legacy  = { red = 128, green = 92,  blue = 168 }
+local col_synergy = { red = 62,  green = 132, blue = 128 }
 
 -- Handyman priority presets (Font01V-safe, zero slashes)
 local HANDYMAN_MODES = {
@@ -119,7 +132,7 @@ local function getManagementSelectedStaff(mgmt_win)
     return nil
   end
   local staff = list[idx]
-  if type(staff) ~= "table" or staff.fired or staff.dead then
+  if type(staff) ~= "table" or staff.fired or staff.dead or staff.going_home then
     return nil
   end
   return staff
@@ -193,7 +206,7 @@ local function findBestTrainingRoom(staff)
 end
 
 function M.sendDoctorToTraining(staff, ui)
-  if not staff or staff.fired or staff.dead or staff.pickup then
+  if not staff or staff.fired or staff.dead or staff.going_home or staff.pickup then
     return false, "Staff unavailable"
   end
   local cur_room = staff.getRoom and staff:getRoom() or staff.in_room
@@ -205,7 +218,7 @@ function M.sendDoctorToTraining(staff, ui)
       return false, "Busy in Operating Theatre"
     end
   end
-  if staff.dealing_with_patient then
+  if staff.dealing_with_patient or (cur_room and cur_room.getPatient and cur_room:getPatient()) then
     return false, "Finish current patient first"
   end
 
@@ -219,6 +232,7 @@ function M.sendDoctorToTraining(staff, ui)
   end
 
   if cur_room and type(cur_room.createLeaveAction) == "function" then
+    cur_room.staff_leaving = true
     staff:setNextAction(cur_room:createLeaveAction())
     staff:queueAction(room:createEnterAction(staff))
   else
@@ -237,7 +251,7 @@ function M.sendDoctorToTraining(staff, ui)
 end
 
 function M.sendStaffToRest(staff, ui)
-  if not staff or staff.fired or staff.dead or staff.pickup then
+  if not staff or staff.fired or staff.dead or staff.going_home or staff.pickup then
     return false, "Staff unavailable"
   end
   local cls = Traits.normalizeClass(staff.profile and staff.profile.humanoid_class)
@@ -254,22 +268,31 @@ function M.sendStaffToRest(staff, ui)
   if cur_room and cur_room.room_info and cur_room.room_info.id == "operating_theatre" then
     return false, "Busy in Operating Theatre"
   end
-  if staff.dealing_with_patient then
+  if staff.dealing_with_patient or (cur_room and cur_room.getPatient and cur_room:getPatient()) then
     return false, "Finish current patient first"
   end
 
   local world = staff.world or (staff.hospital and staff.hospital.world)
-  local has_sr = false
-  if world and type(world.findRoomNear) == "function" then
-    local ok, sr = pcall(world.findRoomNear, world, staff, "staff_room")
-    has_sr = ok and sr ~= nil
-  elseif world and type(world.rooms) == "table" then
+  local built_sr = false
+  if world and type(world.rooms) == "table" then
     for _, r in pairs(world.rooms) do
       if r and r.hospital == staff.hospital and r.built and r.is_active
           and not r.crashed and r.room_info and r.room_info.id == "staff_room" then
-        has_sr = true
+        built_sr = true
         break
       end
+    end
+  end
+
+  local has_sr = built_sr
+  if world and type(world.findRoomNear) == "function" then
+    local ok, sr = pcall(world.findRoomNear, world, staff, "staff_room")
+    if ok and sr ~= nil then
+      has_sr = true
+    elseif built_sr then
+      return false, "Staff Room unreachable"
+    else
+      has_sr = false
     end
   end
   if not has_sr then
@@ -287,7 +310,11 @@ function M.sendStaffToRest(staff, ui)
 end
 
 function M.cycleHandymanPriority(staff)
-  if not staff or staff.fired or staff.dead then
+  if not staff or staff.fired or staff.dead or staff.going_home then
+    return nil
+  end
+  local cls = Traits.normalizeClass(staff.profile and staff.profile.humanoid_class)
+  if cls ~= "Handyman" then
     return nil
   end
   local cur_idx = getHandymanModeIndex(staff)
@@ -315,18 +342,19 @@ class "UIStaffTraitCard" (UIResizable)
 local UIStaffTraitCard = _G["UIStaffTraitCard"]
 
 function UIStaffTraitCard:UIStaffTraitCard(ui, mode, host_window, managed_by_loader)
+  local T = getTheme()
   local is_staff = (mode == "staff")
   local is_mgmt = (mode == "management")
-  local w = (is_staff or is_mgmt) and 268 or 264
+  local w = (is_staff or is_mgmt) and 226 or 224
   local h
   if is_staff then
-    h = 378
+    h = 256
   elseif is_mgmt then
-    h = 364
+    h = 248
   else
-    h = 236
+    h = 182
   end
-  self:UIResizable(ui, w, h, col_bg)
+  self:UIResizable(ui, w, h, T.bg)
 
   self.ui = ui
   self.mode = is_staff and "staff" or (is_mgmt and "management" or "hire")
@@ -349,178 +377,162 @@ function UIStaffTraitCard:UIStaffTraitCard(ui, mode, host_window, managed_by_loa
 
   local inner_w = w - 16
   local half_w = math.floor((inner_w - 4) / 2)
+  local close_w = 20
+  local hdr_w = inner_w - close_w - 4
+
+  -- Shared Header + Compact X Dismiss Button (zero closures!)
+  self.hdr_panel = self:addBevelPanel(8, 6, hdr_w, 18, T.header)
+  self.hdr_panel:setLabel(
+    is_staff and "STAFF PROFILE" or (is_mgmt and "STAFF INSPECTOR" or "APPLICANT TRAITS"),
+    font, "center"
+  ):setAutoClip(true)
+  self.hdr_panel.lowered = true
+
+  local close_panel = self:addBevelPanel(8 + hdr_w + 4, 6, close_w, 18, T.close_btn)
+  close_panel:setLabel("X", font, "center")
+  self.close_btn = close_panel:makeButton(0, 0, close_w, 18, nil, self.close)
+  self.close_btn:setTooltip("Dismiss Living Staff side card")
 
   if is_staff then
-    -- Header (shows custom honorific when assigned)
-    self.hdr_panel = self:addBevelPanel(8, 6, inner_w, 20, col_header)
-    self.hdr_panel:setLabel("LIVING STAFF PROFILE", font, "center"):setAutoClip(true)
-    self.hdr_panel.lowered = true
-
-    -- Medal badge bar
-    self.medal_panel = self:addBevelPanel(8, 28, inner_w, 22, col_sub)
+    -- Medal badge bar (y = 27, h = 18)
+    self.medal_panel = self:addBevelPanel(8, 27, inner_w, 18, T.panel)
     self.medal_panel:setLabel("", font, "center"):setAutoClip(true)
     self.medal_panel.lowered = true
 
-    -- Personality Bio
-    self.bio_panel = self:addBevelPanel(8, 52, inner_w, 20, col_bio)
+    -- Compact Bio strip (y = 48, h = 18)
+    self.bio_panel = self:addBevelPanel(8, 48, inner_w, 18, T.inset)
     self.bio_panel:setLabel("", font, "center"):setAutoClip(true)
     self.bio_panel.lowered = true
 
-    -- Mentor Legacy / Chemistry / Synergy strip
-    self.legacy_panel = self:addBevelPanel(8, 74, inner_w, 20, col_sub)
+    -- Mentor Legacy / Chemistry / Synergy strip (y = 69, h = 18)
+    self.legacy_panel = self:addBevelPanel(8, 69, inner_w, 18, T.panel)
     self.legacy_panel:setLabel("", font, "center"):setAutoClip(true)
     self.legacy_panel.lowered = true
 
-    -- Trait 1
-    self.trait1_title = self:addBevelPanel(8, 98, inner_w, 20, col_muted)
-    self.trait1_title:setLabel("", font, "center"):setAutoClip(true)
-    self.trait1_desc = self:addBevelPanel(8, 120, inner_w, 30, col_tile)
-    self.trait1_desc:setLabel({ "", "" }, font, "center")
-    self.trait1_desc.lowered = true
+    -- Single-Row Color-Coded Trait Badges (y = 91, y = 114, h = 20; full text on hover tooltip)
+    self.trait1_panel = self:addBevelPanel(8, 91, inner_w, 20, T.neutral)
+    self.trait1_panel:setLabel("", font, "center"):setAutoClip(true)
+    self.trait1_panel.lowered = true
+    self.trait1_title = self.trait1_panel
 
-    -- Trait 2
-    self.trait2_title = self:addBevelPanel(8, 154, inner_w, 20, col_muted)
-    self.trait2_title:setLabel("", font, "center"):setAutoClip(true)
-    self.trait2_desc = self:addBevelPanel(8, 176, inner_w, 30, col_tile)
-    self.trait2_desc:setLabel({ "", "" }, font, "center")
-    self.trait2_desc.lowered = true
+    self.trait2_panel = self:addBevelPanel(8, 114, inner_w, 20, T.neutral)
+    self.trait2_panel:setLabel("", font, "center"):setAutoClip(true)
+    self.trait2_panel.lowered = true
+    self.trait2_title = self.trait2_panel
 
-    -- Career stats section
-    local shdr = self:addBevelPanel(8, 210, inner_w, 18, col_header)
-    shdr:setLabel("CAREER STATS", font, "center"):setAutoClip(true)
-    shdr.lowered = true
-
+    -- Compact 2-Row Career Summary (y = 138, y = 160, h = 19)
     self.stat_tiles = {}
-    self.stat_tiles[1] = self:addBevelPanel(8, 230, half_w, 24, col_tile)
-    self.stat_tiles[2] = self:addBevelPanel(8 + half_w + 4, 230, half_w, 24, col_tile)
-    self.stat_tiles[3] = self:addBevelPanel(8, 256, half_w, 24, col_tile)
-    self.stat_tiles[4] = self:addBevelPanel(8 + half_w + 4, 256, half_w, 24, col_tile)
+    self.stat_tiles[1] = self:addBevelPanel(8, 138, half_w, 19, T.inset)
+    self.stat_tiles[2] = self:addBevelPanel(8 + half_w + 4, 138, half_w, 19, T.inset)
+    self.stat_tiles[3] = self:addBevelPanel(8, 160, half_w, 19, T.inset)
+    self.stat_tiles[4] = self:addBevelPanel(8 + half_w + 4, 160, half_w, 19, T.inset)
     for i = 1, 4 do
       self.stat_tiles[i]:setLabel("", font, "center"):setAutoClip(true)
       self.stat_tiles[i].lowered = true
     end
 
-    -- Class-Specific Action Row (y = 284, h = 26): zero closures!
-    -- Full-width status bar (used by Receptionist desk status) + 2 half buttons (Doctor/Nurse/Handyman)
-    self.status_full_panel = self:addBevelPanel(8, 284, inner_w, 26, col_sub)
+    -- Class-Specific Action Row (y = 184, h = 21): zero closures!
+    self.status_full_panel = self:addBevelPanel(8, 184, inner_w, 21, T.panel)
     self.status_full_panel:setLabel("", font, "center"):setAutoClip(true)
     self.status_full_panel.lowered = true
     self.status_full_panel:setVisible(false)
 
-    self.act1_panel = self:addBevelPanel(8, 284, half_w, 26, col_btn_alt)
+    self.act1_panel = self:addBevelPanel(8, 184, half_w, 21, T.accent)
     self.act1_panel:setLabel("", font, "center"):setAutoClip(true)
-    self.act1_btn = self.act1_panel:makeButton(0, 0, half_w, 26, nil, self.onPrimaryAction)
+    self.act1_btn = self.act1_panel:makeButton(0, 0, half_w, 21, nil, self.onPrimaryAction)
 
-    self.act2_panel = self:addBevelPanel(8 + half_w + 4, 284, half_w, 26, col_btn)
+    self.act2_panel = self:addBevelPanel(8 + half_w + 4, 184, half_w, 21, T.btn)
     self.act2_panel:setLabel("Send Rest", font, "center"):setAutoClip(true)
-    self.act2_btn = self.act2_panel:makeButton(0, 0, half_w, 26, nil, self.onRestAction)
+    self.act2_btn = self.act2_panel:makeButton(0, 0, half_w, 21, nil, self.onRestAction)
     self.act2_btn:setTooltip("Send this employee to rest in a built Staff Room")
 
-    -- Commendation & Honorific Row (y = 314, h = 26): zero closures!
-    self.bonus_panel = self:addBevelPanel(8, 314, half_w, 26, col_gold_btn)
+    -- Commendation & Honorific Row (y = 208, h = 21): zero closures!
+    self.bonus_panel = self:addBevelPanel(8, 208, half_w, 21, T.warn)
     self.bonus_panel:setLabel("Bonus $250", font, "center"):setAutoClip(true)
-    self.bonus_btn = self.bonus_panel:makeButton(0, 0, half_w, 26, nil, self.onAwardCommendation)
+    self.bonus_btn = self.bonus_panel:makeButton(0, 0, half_w, 21, nil, self.onAwardCommendation)
     self.bonus_btn:setTooltip("Award $250 Gold Bonus & Commendation (+35% happiness, logs in career)")
 
-    self.title_panel = self:addBevelPanel(8 + half_w + 4, 314, half_w, 26, col_btn_alt)
+    self.title_panel = self:addBevelPanel(8 + half_w + 4, 208, half_w, 21, T.accent)
     self.title_panel:setLabel("Title: None", font, "center"):setAutoClip(true)
-    self.title_btn = self.title_panel:makeButton(0, 0, half_w, 26, nil, self.onCycleHonorific)
+    self.title_btn = self.title_panel:makeButton(0, 0, half_w, 21, nil, self.onCycleHonorific)
     self.title_btn:setTooltip("Cycle custom honorific nickname shown on profile and Hall of Fame")
 
-    -- Open Hall of Fame button (y = 344, h = 26)
-    local btn_panel = self:addBevelPanel(8, 344, inner_w, 26, col_btn)
+    -- Hall of Fame Button (y = 232, h = 19)
+    local btn_panel = self:addBevelPanel(8, 232, inner_w, 19, T.btn_primary)
     btn_panel:setLabel("Hall of Fame (Ctrl+Shift+T)", font, "center"):setAutoClip(true)
-    btn_panel:makeButton(0, 0, inner_w, 26, nil, self.onOpenHallOfFame)
+    btn_panel:makeButton(0, 0, inner_w, 19, nil, self.onOpenHallOfFame)
       :setTooltip("Open the Living Staff Roster and Hall of Fame window")
 
   elseif is_mgmt then
-    -- UIStaffManagement (F3) Live Inspector Layout
-    local hdr = self:addBevelPanel(8, 8, inner_w, 20, col_header)
-    hdr:setLabel("LIVING STAFF INSPECTOR", font, "center"):setAutoClip(true)
-    hdr.lowered = true
-
-    self.name_panel = self:addBevelPanel(8, 32, inner_w, 20, col_sub)
+    -- UIStaffManagement (F3) Compact Live Inspector Layout (226x248)
+    self.name_panel = self:addBevelPanel(8, 27, inner_w, 18, T.panel)
     self.name_panel:setLabel("Select an employee", font, "center"):setAutoClip(true)
     self.name_panel.lowered = true
 
-    self.medal_panel = self:addBevelPanel(8, 56, inner_w, 22, col_sub)
+    self.medal_panel = self:addBevelPanel(8, 48, inner_w, 18, T.panel)
     self.medal_panel:setLabel("", font, "center"):setAutoClip(true)
     self.medal_panel.lowered = true
 
-    self.bio_panel = self:addBevelPanel(8, 82, inner_w, 20, col_bio)
+    self.bio_panel = self:addBevelPanel(8, 69, inner_w, 18, T.inset)
     self.bio_panel:setLabel("Click any row to inspect traits.", font, "center"):setAutoClip(true)
     self.bio_panel.lowered = true
 
-    self.legacy_panel = self:addBevelPanel(8, 106, inner_w, 20, col_sub)
-    self.legacy_panel:setLabel("Mentor Legacy & Staff Chemistry", font, "center"):setAutoClip(true)
+    self.legacy_panel = self:addBevelPanel(8, 90, inner_w, 18, T.panel)
+    self.legacy_panel:setLabel("Mentor Legacy & Chemistry", font, "center"):setAutoClip(true)
     self.legacy_panel.lowered = true
 
-    -- Trait 1
-    self.trait1_title = self:addBevelPanel(8, 130, inner_w, 20, col_muted)
-    self.trait1_title:setLabel("", font, "center"):setAutoClip(true)
-    self.trait1_desc = self:addBevelPanel(8, 152, inner_w, 30, col_tile)
-    self.trait1_desc:setLabel({ "", "" }, font, "center")
-    self.trait1_desc.lowered = true
+    -- Single-Row Color-Coded Trait Badges (y = 112, y = 135, h = 20)
+    self.trait1_panel = self:addBevelPanel(8, 112, inner_w, 20, T.neutral)
+    self.trait1_panel:setLabel("", font, "center"):setAutoClip(true)
+    self.trait1_panel.lowered = true
+    self.trait1_title = self.trait1_panel
 
-    -- Trait 2
-    self.trait2_title = self:addBevelPanel(8, 186, inner_w, 20, col_muted)
-    self.trait2_title:setLabel("", font, "center"):setAutoClip(true)
-    self.trait2_desc = self:addBevelPanel(8, 208, inner_w, 30, col_tile)
-    self.trait2_desc:setLabel({ "", "" }, font, "center")
-    self.trait2_desc.lowered = true
+    self.trait2_panel = self:addBevelPanel(8, 135, inner_w, 20, T.neutral)
+    self.trait2_panel:setLabel("", font, "center"):setAutoClip(true)
+    self.trait2_panel.lowered = true
+    self.trait2_title = self.trait2_panel
 
-    -- Career Stats
-    local shdr = self:addBevelPanel(8, 242, inner_w, 18, col_header)
-    shdr:setLabel("CAREER STATS", font, "center"):setAutoClip(true)
-    shdr.lowered = true
-
+    -- Compact 2-Row Career Summary (y = 160, y = 185, h = 22)
     self.stat_tiles = {}
-    self.stat_tiles[1] = self:addBevelPanel(8, 264, half_w, 26, col_tile)
-    self.stat_tiles[2] = self:addBevelPanel(8 + half_w + 4, 264, half_w, 26, col_tile)
-    self.stat_tiles[3] = self:addBevelPanel(8, 294, half_w, 26, col_tile)
-    self.stat_tiles[4] = self:addBevelPanel(8 + half_w + 4, 294, half_w, 26, col_tile)
+    self.stat_tiles[1] = self:addBevelPanel(8, 160, half_w, 22, T.inset)
+    self.stat_tiles[2] = self:addBevelPanel(8 + half_w + 4, 160, half_w, 22, T.inset)
+    self.stat_tiles[3] = self:addBevelPanel(8, 185, half_w, 22, T.inset)
+    self.stat_tiles[4] = self:addBevelPanel(8 + half_w + 4, 185, half_w, 22, T.inset)
     for i = 1, 4 do
       self.stat_tiles[i]:setLabel("", font, "center"):setAutoClip(true)
       self.stat_tiles[i].lowered = true
     end
 
-    -- Open Hall of Fame button (y = 326, h = 28)
-    local btn_panel = self:addBevelPanel(8, 326, inner_w, 28, col_btn)
-    btn_panel:setLabel("Open Hall of Fame (Ctrl+Shift+T)", font, "center"):setAutoClip(true)
-    btn_panel:makeButton(0, 0, inner_w, 28, nil, self.onOpenHallOfFame)
+    -- Open Hall of Fame button (y = 214, h = 24)
+    local btn_panel = self:addBevelPanel(8, 214, inner_w, 24, T.btn_primary)
+    btn_panel:setLabel("Hall of Fame (Ctrl+Shift+T)", font, "center"):setAutoClip(true)
+    btn_panel:makeButton(0, 0, inner_w, 24, nil, self.onOpenHallOfFame)
       :setTooltip("Close Staff List and open the Living Staff Hall of Fame")
 
   else
-    -- Hire mode layout
-    local hdr = self:addBevelPanel(8, 8, inner_w, 20, col_header)
-    hdr:setLabel("LIVING STAFF - TRAITS", font, "center"):setAutoClip(true)
-    hdr.lowered = true
-
-    self.candidate_panel = self:addBevelPanel(8, 32, inner_w, 20, col_sub)
+    -- Compact Hire Mode Layout (224x182)
+    self.candidate_panel = self:addBevelPanel(8, 28, inner_w, 18, T.panel)
     self.candidate_panel:setLabel("Select a staff category", font, "center"):setAutoClip(true)
     self.candidate_panel.lowered = true
 
-    self.bio_panel = self:addBevelPanel(8, 56, inner_w, 22, col_bio)
+    self.bio_panel = self:addBevelPanel(8, 49, inner_w, 18, T.inset)
     self.bio_panel:setLabel("Pick a role to meet applicants.", font, "center"):setAutoClip(true)
     self.bio_panel.lowered = true
 
-    -- Trait 1
-    self.trait1_title = self:addBevelPanel(8, 82, inner_w, 20, col_muted)
-    self.trait1_title:setLabel("", font, "center"):setAutoClip(true)
-    self.trait1_desc = self:addBevelPanel(8, 104, inner_w, 30, col_tile)
-    self.trait1_desc:setLabel({ "", "" }, font, "center")
-    self.trait1_desc.lowered = true
+    -- Single-Row Color-Coded Trait Badges (y = 72, y = 98, h = 22)
+    self.trait1_panel = self:addBevelPanel(8, 72, inner_w, 22, T.neutral)
+    self.trait1_panel:setLabel("", font, "center"):setAutoClip(true)
+    self.trait1_panel.lowered = true
+    self.trait1_title = self.trait1_panel
 
-    -- Trait 2
-    self.trait2_title = self:addBevelPanel(8, 138, inner_w, 20, col_muted)
-    self.trait2_title:setLabel("", font, "center"):setAutoClip(true)
-    self.trait2_desc = self:addBevelPanel(8, 160, inner_w, 30, col_tile)
-    self.trait2_desc:setLabel({ "", "" }, font, "center")
-    self.trait2_desc.lowered = true
+    self.trait2_panel = self:addBevelPanel(8, 98, inner_w, 22, T.neutral)
+    self.trait2_panel:setLabel("", font, "center"):setAutoClip(true)
+    self.trait2_panel.lowered = true
+    self.trait2_title = self.trait2_panel
 
-    -- Footer note
-    self.footer_panel = self:addBevelPanel(8, 196, inner_w, 30, col_sub)
-    self.footer_panel:setLabel({ "Browse candidates to inspect", "class-authentic traits & bios" }, font, "center")
+    -- Compact Bargain / Summary Footer (y = 126, h = 46)
+    self.footer_panel = self:addBevelPanel(8, 126, inner_w, 46, T.inset)
+    self.footer_panel:setLabel({ "Hover trait badges for details", "Traits persist across saves" }, font, "center")
     self.footer_panel.lowered = true
   end
 
@@ -534,9 +546,9 @@ function UIStaffTraitCard:syncPosition()
   local host = self.host_window
   local sw, sh = getLogicalScreenSize(self.ui)
   local margin = 12
-  local top_margin = 24
-  local bottom_margin = 54
-  local gap = 14
+  local top_margin = (ModLoader and ModLoader.getHudSafeTopY and ModLoader.getHudSafeTopY(self.ui)) or 26
+  local bottom_margin = 56
+  local gap = 10
   local x, y
 
   if host and type(host.x) == "number" and type(host.y) == "number" then
@@ -573,7 +585,7 @@ function UIStaffTraitCard:syncPosition()
     self.last_host_y = host.y
   else
     x = math.floor((sw - self.width) / 2)
-    y = 60
+    y = top_margin + 12
   end
 
   if x < margin then x = margin end
@@ -586,30 +598,34 @@ function UIStaffTraitCard:syncPosition()
   self:setPosition(x, y)
 end
 
-local function applyTraitSlot(title_panel, desc_panel, def, empty_title, empty_line1, empty_line2)
+local function applyTraitBadge(panel, def, empty_label, empty_tip)
+  local T = getTheme()
   if def then
-    setPanelColor(title_panel, def.accent)
-    local suffix = def.drawback and " (Quirk)" or ""
-    title_panel:setLabel(def.name .. suffix)
-    local lines = def.card_lines or { def.short_effect or "", "" }
-    desc_panel:setLabel(lines)
+    setPanelColor(panel, def.accent or T.accent)
+    local badge = def.badge_label or (def.name .. ": " .. (def.compact_effect or def.short_effect or ""))
+    panel:setLabel(badge)
+    local kind = def.drawback and " (Quirk)" or ""
+    panel:setTooltip(def.name .. kind .. " - " .. (def.detail or def.short_effect or ""))
   else
-    setPanelColor(title_panel, col_muted)
-    title_panel:setLabel(empty_title)
-    desc_panel:setLabel({ empty_line1, empty_line2 })
+    setPanelColor(panel, T.neutral)
+    panel:setLabel(empty_label)
+    panel:setTooltip(empty_tip or "")
   end
 end
 
 local function populateLegacyBanner(panel, staff, rec)
   if not panel then return end
+  local T = getTheme()
   if rec and rec.is_protege and rec.trained_by then
     setPanelColor(panel, col_legacy)
     panel:setLabel("Trained by " .. rec.trained_by .. " (+15%)")
+    panel:setTooltip("Mentor Protege: permanent +15% diagnosis certainty and cure confidence.")
     return
   end
   if rec and rec.chemistry_note and rec.chemistry_note ~= "" then
     setPanelColor(panel, col_synergy)
     panel:setLabel(rec.chemistry_note)
+    panel:setTooltip("Staff Chemistry Note: " .. rec.chemistry_note)
     return
   end
   if staff and staff.hospital then
@@ -618,6 +634,7 @@ local function populateLegacyBanner(panel, staff, rec)
         and (Traits.hasTrait(staff, "bedside_manner") or Traits.hasTrait(staff, "angel_of_mercy")) then
       setPanelColor(panel, col_synergy)
       panel:setLabel("Synergy: Bedside Dream Team!")
+      panel:setTooltip("Bedside Manner Doctor + Angel of Mercy Nurse: extra patient happiness on cures & wards.")
       return
     end
     if Traits.hasTrait(staff, "caffeine_fiend") then
@@ -625,12 +642,14 @@ local function populateLegacyBanner(panel, staff, rec)
       if Chemistry.hasDrinksMachineSynergy(staff, day_stamp) then
         setPanelColor(panel, col_synergy)
         panel:setLabel("Synergy: Caffeine Rush Active!")
+        panel:setTooltip("Nearby Drinks Machine grants extra speed and daily morale to Caffeine Fiends.")
         return
       end
     end
   end
-  setPanelColor(panel, col_sub)
-  panel:setLabel("Chemistry: Building shift rapport")
+  setPanelColor(panel, T.panel)
+  panel:setLabel("Shift Rapport: Building")
+  panel:setTooltip("Staff develop chemistry notes in Staff Rooms and earn Protege bonuses via training.")
 end
 
 local function populateCareerTiles(tiles, staff, rec, score)
@@ -643,13 +662,13 @@ local function populateCareerTiles(tiles, staff, rec, score)
     local res_pts = rec and rec.research_pts or 0
     local taught = rec and rec.trainees_taught or 0
     if res_pts > 0 and surg == 0 then
-      tiles[3]:setLabel("Research: " .. Career.formatResearchPts(res_pts))
+      tiles[3]:setLabel("Res: " .. Career.formatResearchPts(res_pts))
     elseif taught > 0 and surg == 0 and res_pts == 0 then
       tiles[3]:setLabel("Trained: " .. tostring(taught))
     elseif surg > 0 and res_pts > 0 then
       tiles[3]:setLabel(string.format("S:%d R:%s", surg, Career.formatResearchPts(res_pts)))
     else
-      tiles[3]:setLabel("Surgeries: " .. tostring(surg))
+      tiles[3]:setLabel("Surg: " .. tostring(surg))
     end
     tiles[4]:setLabel("Served: " .. years_str)
   elseif cls == "Nurse" then
@@ -663,7 +682,7 @@ local function populateCareerTiles(tiles, staff, rec, score)
     tiles[3]:setLabel("Plants: " .. tostring(rec and rec.plants_watered or 0))
     tiles[4]:setLabel("Served: " .. years_str)
   else
-    tiles[1]:setLabel("Check-ins: " .. tostring(rec and rec.patients_checked_in or 0))
+    tiles[1]:setLabel("Desk: " .. tostring(rec and rec.patients_checked_in or 0))
     tiles[2]:setLabel("VIPs: " .. tostring(rec and rec.vips_greeted or 0))
     tiles[3]:setLabel("Score: " .. tostring(score))
     tiles[4]:setLabel("Served: " .. years_str)
@@ -671,6 +690,7 @@ local function populateCareerTiles(tiles, staff, rec, score)
 end
 
 function UIStaffTraitCard:refreshStaffActionRow(staff)
+  local T = getTheme()
   local cls = Traits.normalizeClass(staff.profile.humanoid_class)
   if cls == "Receptionist" then
     self.act1_panel:setVisible(false)
@@ -681,13 +701,13 @@ function UIStaffTraitCard:refreshStaffActionRow(staff)
 
     local desk = staff.associated_desk
     if desk and desk.receptionist == staff then
-      setPanelColor(self.status_full_panel, col_ok)
+      setPanelColor(self.status_full_panel, T.ok)
       self.status_full_panel:setLabel("Desk Status: Staffed")
     elseif desk and desk.reserved_for == staff then
-      setPanelColor(self.status_full_panel, col_btn)
-      self.status_full_panel:setLabel("Desk Status: Walking to Desk")
+      setPanelColor(self.status_full_panel, T.accent)
+      self.status_full_panel:setLabel("Desk Status: Walking")
     else
-      setPanelColor(self.status_full_panel, col_bargain)
+      setPanelColor(self.status_full_panel, T.warn)
       self.status_full_panel:setLabel("Desk Status: Needs Desk")
     end
     return
@@ -701,15 +721,15 @@ function UIStaffTraitCard:refreshStaffActionRow(staff)
   local resting = staff.isResting and staff:isResting()
   local going_sr = staff.going_to_staffroom == true
   if resting then
-    setPanelColor(self.act2_panel, col_btn_dim)
+    setPanelColor(self.act2_panel, T.neutral)
     self.act2_panel:setLabel("Resting")
     self.act2_btn:enable(false)
   elseif going_sr then
-    setPanelColor(self.act2_panel, col_btn_dim)
+    setPanelColor(self.act2_panel, T.neutral)
     self.act2_panel:setLabel("To Lounge")
     self.act2_btn:enable(false)
   else
-    setPanelColor(self.act2_panel, col_btn)
+    setPanelColor(self.act2_panel, T.btn)
     self.act2_panel:setLabel("Send Rest")
     self.act2_btn:enable(true)
   end
@@ -720,26 +740,26 @@ function UIStaffTraitCard:refreshStaffActionRow(staff)
     local in_train = cur_room and cur_room.room_info and cur_room.room_info.id == "training"
     if staff.profile.is_consultant then
       if in_train then
-        setPanelColor(self.act1_panel, col_ok)
+        setPanelColor(self.act1_panel, T.ok)
         self.act1_panel:setLabel("Teaching")
         self.act1_btn:enable(false)
         self.act1_btn:setTooltip("Currently teaching junior doctors in Training Room")
       else
         local tr = findBestTrainingRoom(staff)
-        setPanelColor(self.act1_panel, tr and col_btn_alt or col_btn_dim)
+        setPanelColor(self.act1_panel, tr and T.accent or T.neutral)
         self.act1_panel:setLabel("Teach Class")
         self.act1_btn:enable(tr ~= nil)
         self.act1_btn:setTooltip(tr and "Send Consultant to teach in Training Room" or "No Training Room needs a Consultant")
       end
     else
       if in_train then
-        setPanelColor(self.act1_panel, col_ok)
+        setPanelColor(self.act1_panel, T.ok)
         self.act1_panel:setLabel("In Training")
         self.act1_btn:enable(false)
         self.act1_btn:setTooltip("Currently training in the Training Room")
       else
         local tr = findBestTrainingRoom(staff)
-        setPanelColor(self.act1_panel, tr and col_btn_alt or col_btn_dim)
+        setPanelColor(self.act1_panel, tr and T.accent or T.neutral)
         self.act1_panel:setLabel("Send Train")
         self.act1_btn:enable(tr ~= nil)
         self.act1_btn:setTooltip(tr and "Send doctor to an active Training Room" or "Build a Training Room with open seats")
@@ -747,7 +767,7 @@ function UIStaffTraitCard:refreshStaffActionRow(staff)
     end
   elseif cls == "Handyman" then
     local mode = HANDYMAN_MODES[getHandymanModeIndex(staff)]
-    setPanelColor(self.act1_panel, col_btn_alt)
+    setPanelColor(self.act1_panel, T.accent)
     self.act1_panel:setLabel(mode.label)
     self.act1_btn:enable(true)
     self.act1_btn:setTooltip(mode.tooltip)
@@ -755,7 +775,7 @@ function UIStaffTraitCard:refreshStaffActionRow(staff)
     -- Nurse: live Energy readout on left tile
     local fat = (staff.getAttribute and staff:getAttribute("fatigue")) or 0
     local energy = math.max(0, math.min(100, math.floor((1 - fat) * 100 + 0.5)))
-    setPanelColor(self.act1_panel, energy < 35 and col_bargain or col_sub)
+    setPanelColor(self.act1_panel, energy < 35 and T.warn or T.panel)
     self.act1_panel:setLabel(string.format("Energy: %d%%", energy))
     self.act1_panel.lowered = true
     self.act1_btn:enable(false)
@@ -767,6 +787,7 @@ function UIStaffTraitCard:refreshContent()
   if self.closed then
     return
   end
+  local T = getTheme()
 
   if self.mode == "hire" then
     local profile = getHireCandidateProfile(self.host_window)
@@ -775,19 +796,21 @@ function UIStaffTraitCard:refreshContent()
       self.last_profile_key = cat and ("__empty_" .. tostring(cat)) or nil
       if cat then
         local cat_label = (cat == "Handyman") and "Handymen" or (tostring(cat) .. "s")
-        self.candidate_panel:setLabel("No " .. cat_label .. " Available")
-        self.bio_panel:setLabel("Check back next month for recruits.")
-        applyTraitSlot(self.trait1_title, self.trait1_desc, nil, "Pool Currently Empty", "All applicants in this group", "have been hired this month.")
-        applyTraitSlot(self.trait2_title, self.trait2_desc, nil, "New Applicants Next Month", "Check other staff categories", "or wait for monthly refresh.")
-        setPanelColor(self.footer_panel, col_sub)
-        self.footer_panel:setLabel({ "Switch category on the left", "to inspect other candidates" })
+        self.candidate_panel:setLabel("No " .. cat_label .. " Left")
+        self.bio_panel:setLabel("Check back next month.")
+        self.bio_panel:setTooltip("New applicants arrive each month.")
+        applyTraitBadge(self.trait1_panel, nil, "Pool Empty This Month", "All applicants in this role were hired.")
+        applyTraitBadge(self.trait2_panel, nil, "Try Another Category", "Switch roles on the left panel.")
+        setPanelColor(self.footer_panel, T.inset)
+        self.footer_panel:setLabel({ "Switch category on the left", "or wait for monthly refresh" })
       else
         self.candidate_panel:setLabel("Select a staff category")
-        self.bio_panel:setLabel("Pick a role to meet applicants.")
-        applyTraitSlot(self.trait1_title, self.trait1_desc, nil, "No Candidate Selected", "Pick Doctor, Nurse, Handyman,", "or Receptionist on the left.")
-        applyTraitSlot(self.trait2_title, self.trait2_desc, nil, "1 to 2 Class Traits Each", "Every trait matches their real", "role and persists on save.")
-        setPanelColor(self.footer_panel, col_sub)
-        self.footer_panel:setLabel({ "Browse candidates to inspect", "class-authentic traits & bios" })
+        self.bio_panel:setLabel("Pick a role to inspect traits.")
+        self.bio_panel:setTooltip("Click Doctor, Nurse, Handyman, or Receptionist.")
+        applyTraitBadge(self.trait1_panel, nil, "1 to 2 Class Traits Each", "Every candidate rolls authentic traits for their role.")
+        applyTraitBadge(self.trait2_panel, nil, "Hover Badges for Details", "Full trait descriptions appear on hover.")
+        setPanelColor(self.footer_panel, T.inset)
+        self.footer_panel:setLabel({ "Browse applicants on the left", "Traits persist across saves" })
       end
       return
     end
@@ -798,20 +821,23 @@ function UIStaffTraitCard:refreshContent()
 
     local name = Traits.getFullName(profile)
     local cls = Traits.normalizeClass(profile.humanoid_class)
-    self.candidate_panel:setLabel(name .. " (" .. cls .. ")")
-    self.bio_panel:setLabel(Traits.getBio(profile))
+    local bio = Traits.getBio(profile)
+    local full_cand = name .. " (" .. cls .. ")"
+    self.candidate_panel:setLabel(#full_cand <= 28 and full_cand or (name .. " (" .. Traits.getShortClassLabel(cls) .. ")"))
+    self.bio_panel:setLabel(bio)
+    self.bio_panel:setTooltip(bio)
 
     local defs = Traits.getTraits(profile)
-    applyTraitSlot(self.trait1_title, self.trait1_desc, defs[1], "Trait 1", "No trait assigned", "")
-    applyTraitSlot(self.trait2_title, self.trait2_desc, defs[2], "Single Trait Specialist", "Focused on one core trait", "")
+    applyTraitBadge(self.trait1_panel, defs[1], "No Trait Assigned", "")
+    applyTraitBadge(self.trait2_panel, defs[2], "Single-Trait Specialist", "Focused on one core class trait.")
 
     local quirk = Traits.getWageDiscountTrait(profile)
     if quirk then
-      setPanelColor(self.footer_panel, col_bargain)
-      self.footer_panel:setLabel({ "Bargain Wage: -15% off base pay", quirk.quirk_hint or quirk.short_effect })
+      setPanelColor(self.footer_panel, T.warn)
+      self.footer_panel:setLabel({ "Bargain Wage: -15% off pay", quirk.quirk_hint or quirk.short_effect })
     else
-      setPanelColor(self.footer_panel, col_sub)
-      self.footer_panel:setLabel({ "Traits active immediately on hire", "Earn medals via career milestones" })
+      setPanelColor(self.footer_panel, T.inset)
+      self.footer_panel:setLabel({ "Traits active on hire", "Earn medals via career stats" })
     end
     return
   end
@@ -824,13 +850,14 @@ function UIStaffTraitCard:refreshContent()
       local list = self.host_window and self.host_window.staff_members and self.host_window.staff_members[cat]
       local count = type(list) == "table" and #list or 0
       self.name_panel:setLabel(string.format("%s Roster (%d)", tostring(cat), count))
-      setPanelColor(self.medal_panel, col_sub)
+      setPanelColor(self.medal_panel, T.panel)
       self.medal_panel:setLabel("Select an employee row")
-      self.bio_panel:setLabel("Click any row to inspect traits.")
-      setPanelColor(self.legacy_panel, col_sub)
-      self.legacy_panel:setLabel("Mentor Legacy & Staff Chemistry")
-      applyTraitSlot(self.trait1_title, self.trait1_desc, nil, "Living Staff Traits", "Select an employee on the left", "to view traits and bio.")
-      applyTraitSlot(self.trait2_title, self.trait2_desc, nil, "Career & Medals", "Tracks cures, surgeries, repairs,", "research, and check-ins live.")
+      self.bio_panel:setLabel("Click a row to inspect traits.")
+      self.bio_panel:setTooltip("Click any employee row in Staff Management.")
+      setPanelColor(self.legacy_panel, T.panel)
+      self.legacy_panel:setLabel("Mentor Legacy & Chemistry")
+      applyTraitBadge(self.trait1_panel, nil, "Living Staff Traits", "Select an employee on the left to inspect traits.")
+      applyTraitBadge(self.trait2_panel, nil, "Hover Badges for Details", "Full trait effects appear on hover.")
       for i = 1, 4 do
         self.stat_tiles[i]:setLabel("--")
       end
@@ -842,25 +869,28 @@ function UIStaffTraitCard:refreshContent()
     local medal = Career.getMedalForScore(score)
     local next_medal = Career.getNextMedal(medal)
     local cls = Traits.normalizeClass(staff.profile.humanoid_class)
+    local bio = Traits.getBio(staff.profile)
 
     if rec and rec.honorific then
       self.name_panel:setLabel(Traits.getFullName(staff.profile) .. " - " .. rec.honorific)
     else
-      self.name_panel:setLabel(Traits.getFullName(staff.profile) .. " (" .. cls .. ")")
+      local full_name = Traits.getFullName(staff.profile) .. " (" .. cls .. ")"
+      self.name_panel:setLabel(#full_name <= 28 and full_name or (Traits.getFullName(staff.profile) .. " (" .. Traits.getShortClassLabel(cls) .. ")"))
     end
     setPanelColor(self.medal_panel, medal.accent)
     if next_medal then
-      self.medal_panel:setLabel(string.format("%s - Score %d (Next: %d)", medal.name:upper(), score, next_medal.min_score))
+      self.medal_panel:setLabel(string.format("%s - %d pts (Next %d)", medal.short, score, next_medal.min_score))
     else
-      self.medal_panel:setLabel(string.format("%s - Score %d (MAX TIER)", medal.name:upper(), score))
+      self.medal_panel:setLabel(string.format("%s - %d pts (MAX)", medal.short, score))
     end
 
-    self.bio_panel:setLabel(Traits.getBio(staff.profile))
+    self.bio_panel:setLabel(bio)
+    self.bio_panel:setTooltip(bio)
     populateLegacyBanner(self.legacy_panel, staff, rec)
 
     local defs = Traits.getTraits(staff.profile)
-    applyTraitSlot(self.trait1_title, self.trait1_desc, defs[1], "Trait 1", "No trait assigned", "")
-    applyTraitSlot(self.trait2_title, self.trait2_desc, defs[2], "Single Trait Specialist", "Focused on one core trait", "")
+    applyTraitBadge(self.trait1_panel, defs[1], "No Trait Assigned", "")
+    applyTraitBadge(self.trait2_panel, defs[2], "Single-Trait Specialist", "Focused on one core class trait.")
     populateCareerTiles(self.stat_tiles, staff, rec, score)
     return
   end
@@ -876,28 +906,30 @@ function UIStaffTraitCard:refreshContent()
   local score = Career.computeScore(rec)
   local medal = Career.getMedalForScore(score)
   local next_medal = Career.getNextMedal(medal)
+  local bio = Traits.getBio(staff.profile)
 
   if self.hdr_panel then
     if rec and rec.honorific then
       self.hdr_panel:setLabel("PROFILE - " .. rec.honorific:upper())
     else
-      self.hdr_panel:setLabel("LIVING STAFF PROFILE")
+      self.hdr_panel:setLabel("STAFF PROFILE")
     end
   end
 
   setPanelColor(self.medal_panel, medal.accent)
   if next_medal then
-    self.medal_panel:setLabel(string.format("%s - Score %d (Next: %d)", medal.name:upper(), score, next_medal.min_score))
+    self.medal_panel:setLabel(string.format("%s - %d pts (Next %d)", medal.short, score, next_medal.min_score))
   else
-    self.medal_panel:setLabel(string.format("%s - Score %d (MAX TIER)", medal.name:upper(), score))
+    self.medal_panel:setLabel(string.format("%s - %d pts (MAX)", medal.short, score))
   end
 
-  self.bio_panel:setLabel(Traits.getBio(staff.profile))
+  self.bio_panel:setLabel(bio)
+  self.bio_panel:setTooltip(bio)
   populateLegacyBanner(self.legacy_panel, staff, rec)
 
   local defs = Traits.getTraits(staff.profile)
-  applyTraitSlot(self.trait1_title, self.trait1_desc, defs[1], "Trait 1", "No trait assigned", "")
-  applyTraitSlot(self.trait2_title, self.trait2_desc, defs[2], "Single Trait Specialist", "Focused on one core trait", "")
+  applyTraitBadge(self.trait1_panel, defs[1], "No Trait Assigned", "")
+  applyTraitBadge(self.trait2_panel, defs[2], "Single-Trait Specialist", "Focused on one core class trait.")
   populateCareerTiles(self.stat_tiles, staff, rec, score)
   self:refreshStaffActionRow(staff)
 
@@ -908,11 +940,11 @@ function UIStaffTraitCard:refreshContent()
     local can_afford = free_build or (hosp and (hosp.balance or 0) >= Career.COMMENDATION_COST)
     local comms = (rec and rec.commendations) or 0
     if free_build then
-      self.bonus_panel:setLabel(comms > 0 and string.format("Commend (x%d)", comms) or "Commend Free")
+      self.bonus_panel:setLabel(comms > 0 and string.format("Commend x%d", comms) or "Commend Free")
     else
       self.bonus_panel:setLabel(comms > 0 and string.format("Bonus $250 x%d", comms) or "Bonus $250")
     end
-    setPanelColor(self.bonus_panel, can_afford and col_gold_btn or col_btn_dim)
+    setPanelColor(self.bonus_panel, can_afford and T.warn or T.neutral)
     self.bonus_btn:enable(can_afford == true)
   end
   if self.title_panel then
@@ -1019,7 +1051,7 @@ function UIStaffTraitCard:onTick()
 
   if self.mode == "staff" then
     local st = host.staff
-    if not st or st.fired or st.dead then
+    if not st or st.fired or st.dead or st.going_home then
       self:close()
       return
     end
@@ -1116,7 +1148,9 @@ end
 
 function M.openForStaff(ui, staff_window)
   if not ui or not staff_window or staff_window.closed then return nil end
-  if not staff_window.staff or staff_window.staff.fired or staff_window.staff.dead then return nil end
+  if not staff_window.staff or staff_window.staff.fired or staff_window.staff.dead or staff_window.staff.going_home then
+    return nil
+  end
   if ModLoader and ModLoader.isMapEditor and ModLoader.isMapEditor(ui) then return nil end
   M.closeAll(ui, "staff")
   local card = UIStaffTraitCard(ui, "staff", staff_window, false)

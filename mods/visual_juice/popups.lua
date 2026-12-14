@@ -5,7 +5,9 @@
 
 local MOD_ID = "visual_juice"
 local SETTINGS_FILE = "settings.lua"
-local MAX_POPUPS = 20
+local MAX_POPUPS = 8
+local MAX_SCREEN_POPUPS = 2
+local DEDUP_TICKS = 35
 local TICK_SECONDS = 0.018 -- CorsixTH ticks at ~55 Hz (18ms per tick)
 
 local M = {}
@@ -31,7 +33,7 @@ local DURATION_PRESETS = {
 }
 
 local SCALE_PRESETS = {
-  { id = "compact", label = "Compact", pad_x = 6,  pad_y = 2, rise_px = 24, accent_w = 3 },
+  { id = "compact", label = "Compact", pad_x = 5,  pad_y = 2, rise_px = 24, accent_w = 3 },
   { id = "normal",  label = "Normal",  pad_x = 9,  pad_y = 4, rise_px = 34, accent_w = 4 },
   { id = "large",   label = "Large",   pad_x = 13, pad_y = 6, rise_px = 44, accent_w = 5 },
 }
@@ -44,14 +46,17 @@ local settings = {
   show_staff_vip = true,
   show_cross_mod = true,
   duration_idx = 2, -- Normal (1.4s)
-  scale_idx = 2,    -- Normal
+  scale_idx = 1,    -- Compact
 }
 
 -- Transient runtime state (cleared on world_exited & save_pre)
 local popups = {}
+local recent_texts = {}
+local tick_counter = 0
 local cached_font = nil
 local cached_font_scale = nil
 local turbo_5x_active = false
+local turbo_paused = false
 local turbo_restore_after_save = false
 local internal_speed_change = false
 
@@ -95,7 +100,7 @@ function M.loadSettings()
     if loaded.show_cross_mod ~= nil then settings.show_cross_mod = loaded.show_cross_mod == true end
     local d = math.floor(tonumber(loaded.duration_idx) or 2)
     settings.duration_idx = math.max(1, math.min(#DURATION_PRESETS, d))
-    local sc = math.floor(tonumber(loaded.scale_idx) or 2)
+    local sc = math.floor(tonumber(loaded.scale_idx) or 1)
     settings.scale_idx = math.max(1, math.min(#SCALE_PRESETS, sc))
   end
 end
@@ -124,7 +129,7 @@ function M.getDurationPreset()
 end
 
 function M.getScalePreset()
-  return SCALE_PRESETS[settings.scale_idx] or SCALE_PRESETS[2]
+  return SCALE_PRESETS[settings.scale_idx] or SCALE_PRESETS[1]
 end
 
 function M.cycleDuration()
@@ -222,8 +227,37 @@ function M.spawn(opts)
   if text:match("^[+-]?%$0$") or text:match("^[+-]?%$0%s") then return false end
 
   local tx, ty, is_screen = resolveAnchor(opts)
+  -- Deduplicate identical popup text within DEDUP_TICKS (~0.6s)
+  local prev_tick = recent_texts[text]
+  if prev_tick and (tick_counter - prev_tick) < DEDUP_TICKS then
+    return false
+  end
+  recent_texts[text] = tick_counter
+
   local duration_sec = tonumber(opts.duration) or M.getDurationPreset().seconds
   local max_ticks = math.max(20, math.floor(duration_sec / TICK_SECONDS + 0.5))
+
+  -- Cap concurrent screen-banner popups at MAX_SCREEN_POPUPS (drop oldest screen banner)
+  if is_screen then
+    local screen_count = 0
+    for i = 1, #popups do
+      if popups[i].is_screen then
+        screen_count = screen_count + 1
+      end
+    end
+    while screen_count >= MAX_SCREEN_POPUPS do
+      local removed = false
+      for i = 1, #popups do
+        if popups[i].is_screen then
+          table.remove(popups, i)
+          screen_count = screen_count - 1
+          removed = true
+          break
+        end
+      end
+      if not removed then break end
+    end
+  end
 
   -- Compute stack offset so simultaneous popups near the same anchor don't overlap
   local stack_slot = 0
@@ -269,9 +303,11 @@ end
 
 function M.clearPopups()
   popups = {}
+  recent_texts = {}
 end
 
 function M.onTick()
+  tick_counter = tick_counter + 1
   if #popups == 0 then return end
   for i = #popups, 1, -1 do
     local p = popups[i]
@@ -337,7 +373,7 @@ function M.draw(ui, canvas)
   local rise_total = preset.rise_px * s
   local gap_x = 8 * s
   local gap_y = 8 * s
-  local min_y = 24 * s
+  local min_y = ((ModLoader and ModLoader.getHudSafeTopY and ModLoader.getHudSafeTopY(ui)) or 26) * s
   local max_y = scr_h - 62 * s
 
   -- Track placed screen rects during this frame so simultaneous popups NEVER overlap
@@ -478,33 +514,25 @@ function M.getSpeedMode()
   return "normal"
 end
 
-function M.setSpeedMode(mode, ui)
+function M.setSpeedMode(mode, _ui)
   local world = TheApp and TheApp.world
   if not world or (world.mustPause and world:mustPause()) then
     return false
   end
   internal_speed_change = true
+  turbo_paused = false
   if mode == "turbo" then
     world:setSpeed("And then some more")
     world.prev_speed = "And then some more"
     world.hours_per_tick = 2
     world.tick_rate = 1
     turbo_5x_active = true
-    if ui then
-      ModLoader.notify(ui, "Visual Juice: TURBO 5x speed enabled!")
-    end
   elseif mode == "slow" then
     turbo_5x_active = false
     world:setSpeed("Slower")
-    if ui then
-      ModLoader.notify(ui, "Visual Juice: Tactical Slow speed enabled.")
-    end
   else
     turbo_5x_active = false
     world:setSpeed("Normal")
-    if ui then
-      ModLoader.notify(ui, "Visual Juice: Normal speed restored.")
-    end
   end
   internal_speed_change = false
   if ModLoader and ModLoader.refreshHudBar then
@@ -513,17 +541,39 @@ function M.setSpeedMode(mode, ui)
   return true
 end
 
-function M.onExternalSetSpeed()
-  if not internal_speed_change then
-    turbo_5x_active = false
+function M.onExternalSetSpeed(world, new_speed)
+  if internal_speed_change then return end
+  if new_speed == "Pause" then
+    if turbo_5x_active then
+      turbo_paused = true
+      turbo_5x_active = false
+      if world then
+        -- World:getCurrentSpeed() returns nil for custom {2, 1}, so restore prev_speed after orig()
+        world.prev_speed = "And then some more"
+      end
+    end
+    return
   end
+  if turbo_paused and new_speed == "And then some more" then
+    turbo_paused = false
+    if world then
+      world.prev_speed = "And then some more"
+      world.hours_per_tick = 2
+      world.tick_rate = 1
+      turbo_5x_active = true
+    end
+    return
+  end
+  turbo_paused = false
+  turbo_5x_active = false
 end
 
 function M.onSavePre()
   M.clearPopups()
   -- Restore vanilla tick_rate entry before persist.dump so savegame stays 100% vanilla-clean
   local world = TheApp and TheApp.world
-  if turbo_5x_active and world then
+  local is_paused = world and world.isPaused and world:isPaused()
+  if turbo_5x_active and world and not is_paused then
     turbo_restore_after_save = true
     internal_speed_change = true
     world.hours_per_tick = 1
@@ -536,7 +586,9 @@ end
 
 function M.onSavePost()
   local world = TheApp and TheApp.world
-  if turbo_restore_after_save and turbo_5x_active and world and not (world.mustPause and world:mustPause()) then
+  local is_paused = world and world.isPaused and world:isPaused()
+  if turbo_restore_after_save and turbo_5x_active and world and not is_paused
+      and not (world.mustPause and world:mustPause()) then
     world.hours_per_tick = 2
     world.tick_rate = 1
   end
@@ -546,6 +598,7 @@ end
 function M.onWorldExited()
   M.clearPopups()
   turbo_5x_active = false
+  turbo_paused = false
   turbo_restore_after_save = false
 end
 

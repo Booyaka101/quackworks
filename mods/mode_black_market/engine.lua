@@ -90,6 +90,7 @@ local hooks_installed = false
 -- Transient weak-keyed entity trackers (never serialized into CorsixTH saves)
 local bribed_vips = setmetatable({}, { __mode = "k" })
 local offbook_patients = setmetatable({}, { __mode = "k" })
+local pending_free_replaces = {}
 
 -- UI callbacks registered by init.lua
 local ui_callbacks = {
@@ -462,6 +463,9 @@ local function clearTransientTrackers()
   for k in pairs(offbook_patients) do
     offbook_patients[k] = nil
   end
+  for k in pairs(pending_free_replaces) do
+    pending_free_replaces[k] = nil
+  end
 end
 
 local function rebindOffBookPatientAfterLoad(world)
@@ -469,7 +473,9 @@ local function rebindOffBookPatientAfterLoad(world)
   local hosp = world.getLocalPlayerHospital and world:getLocalPlayerHospital()
   if not hosp or type(hosp.patients) ~= "table" then return end
   local target_did = state.offbook_contract.disease_id
-  for _, p in ipairs(hosp.patients) do
+  -- Prefer the most recently arrived matching uncured patient
+  for i = #hosp.patients, 1, -1 do
+    local p = hosp.patients[i]
     if p and not p.cured and not p.dead and not p.going_home and not p.going_to_die then
       if p.disease and p.disease.id == target_did then
         offbook_patients[p] = true
@@ -479,6 +485,15 @@ local function rebindOffBookPatientAfterLoad(world)
   end
 end
 
+local function hasLiveOffBookPatient()
+  for p, active in pairs(offbook_patients) do
+    if active and p and not p.cured and not p.dead and not p.going_home and not p.going_to_die then
+      return true
+    end
+  end
+  return false
+end
+
 local function isOffBookPatient(patient)
   if not patient or not state or not state.offbook_contract then
     return false
@@ -486,8 +501,8 @@ local function isOffBookPatient(patient)
   if offbook_patients[patient] then
     return true
   end
-  -- Fallback match if patient was restored without weak-table reference
-  if patient.disease and patient.disease.id == state.offbook_contract.disease_id then
+  -- Fallback match ONLY if no live off-book patient reference is currently tracked (e.g. post-load)
+  if not hasLiveOffBookPatient() and patient.disease and patient.disease.id == state.offbook_contract.disease_id then
     offbook_patients[patient] = true
     return true
   end
@@ -715,14 +730,14 @@ function M.bribeVip(ui)
   M.addHeat(M.BRIBE_VIP_HEAT, world, "Bribe VIP")
 
   if flipped > 0 then
-    emitFloating("VIP BRIBED! RATING 1", "gold", world)
+    emitFloating("VIP BRIBED! TOP RATING", "gold", world)
     if u then
-      ModLoader.notify(u, string.format("Bribed %d active VIP(s) to Rating 1 (glowing review!) and cooled -25%% Heat!", flipped))
+      ModLoader.notify(u, string.format("Bribed %d active VIP(s) to Top VIP Rating (glowing review!) and cooled -25%% Heat!", flipped))
     end
   else
     emitFloating("INSPECTOR BRIBED! -25% HEAT", "gold", world)
     if u then
-      ModLoader.notify(u, "Bribed Ministry Inspector (-25% Heat)! Next VIP visit is locked to Rating 1.")
+      ModLoader.notify(u, "Bribed Ministry Inspector (-25% Heat)! Next VIP visit gets Top VIP Rating.")
     end
   end
   if u and u.playSound then pcall(u.playSound, u, "YesX.wav") end
@@ -1198,6 +1213,42 @@ function M.installHooks()
   local WorldCls = rawget(_G, "World")
   local MachineCls = rawget(_G, "Machine")
   local VipCls = rawget(_G, "Vip")
+  local UIPlaceObjectsCls = rawget(_G, "UIPlaceObjects")
+  local UIEditRoomCls = rawget(_G, "UIEditRoom")
+
+  -- 0. Track room-edit saved machines so re-placing an existing machine does not add +5% Heat
+  if UIPlaceObjectsCls and type(UIPlaceObjectsCls.addObjects) == "function" then
+    ModLoader.wrapMethod(UIPlaceObjectsCls, "addObjects", function(orig, self, object_list, pay_for, ...)
+      if M.isModeActive() and not pay_for and type(object_list) == "table" then
+        for _, item in ipairs(object_list) do
+          if type(item) == "table" and item.state ~= nil and item.object
+              and item.object.default_strength and item.object.id then
+            pending_free_replaces[item.object.id] =
+              (pending_free_replaces[item.object.id] or 0) + (tonumber(item.qty) or 1)
+          end
+        end
+      end
+      return orig(self, object_list, pay_for, ...)
+    end, MOD_ID)
+  end
+
+  if UIPlaceObjectsCls and type(UIPlaceObjectsCls.close) == "function" then
+    ModLoader.wrapMethod(UIPlaceObjectsCls, "close", function(orig, self, ...)
+      for k in pairs(pending_free_replaces) do
+        pending_free_replaces[k] = nil
+      end
+      return orig(self, ...)
+    end, MOD_ID)
+  end
+
+  if UIEditRoomCls and type(UIEditRoomCls.close) == "function" then
+    ModLoader.wrapMethod(UIEditRoomCls, "close", function(orig, self, ...)
+      for k in pairs(pending_free_replaces) do
+        pending_free_replaces[k] = nil
+      end
+      return orig(self, ...)
+    end, MOD_ID)
+  end
 
   -- 1. Hospital:spendMoney -> Smuggled Gear (-40% machines) + Fake Diplomas (-30% hire & wages)
   if HospitalCls and type(HospitalCls.spendMoney) == "function" then
@@ -1244,6 +1295,11 @@ function M.installHooks()
   if MachineCls and type(MachineCls.Machine) == "function" then
     ModLoader.wrapMethod(MachineCls, "Machine", function(orig, self, hospital, object_type, ...)
       orig(self, hospital, object_type, ...)
+      local free_cnt = object_type and object_type.id and pending_free_replaces[object_type.id]
+      if free_cnt and free_cnt > 0 then
+        pending_free_replaces[object_type.id] = (free_cnt > 1) and (free_cnt - 1) or nil
+        return
+      end
       if M.isModeActive() and state and state.smuggled_gear
           and self.hospital and self.hospital:isPlayerHospital()
           and object_type and object_type.default_strength and self.strength then

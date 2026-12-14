@@ -1,20 +1,32 @@
 -- Rival Hospitals & Medical Market: Native Docked Cards for UIProgressReport & UIResearch
+-- Harmonized with ModLoader.THEME + compact header X dismiss buttons + 1-frame host sync.
 -- 100% strict.lua, persistance.lua (mod_transient = true, zero closures), and Font01V-safe ASCII.
 
 local Rivals = ModLoader.requireModFile("rival_market", "rivals.lua")
 local UIRivalMarket = ModLoader.requireModFile("rival_market", "ui_market.lua")
 
-local col_bg = { red = 44, green = 52, blue = 76 }
-local col_header = { red = 66, green = 80, blue = 118 }
-local col_panel = { red = 52, green = 62, blue = 90 }
-local col_row = { red = 60, green = 70, blue = 102 }
-local col_row_alt = { red = 52, green = 62, blue = 90 }
-local col_player = { red = 46, green = 98, blue = 112 }
-local col_btn = { red = 76, green = 116, blue = 176 }
-local col_ok = { red = 52, green = 142, blue = 82 }
-local col_purple = { red = 118, green = 82, blue = 162 }
-local col_warn = { red = 182, green = 132, blue = 42 }
-local col_neutral = { red = 84, green = 92, blue = 118 }
+local DEFAULT_THEME = {
+  bg          = { red = 154, green = 146, blue = 198 },
+  header      = { red = 174, green = 166, blue = 218 },
+  panel       = { red = 134, green = 126, blue = 178 },
+  row         = { red = 144, green = 136, blue = 188 },
+  row_alt     = { red = 133, green = 128, blue = 183 },
+  inset       = { red = 118, green = 110, blue = 162 },
+  btn         = { red = 154, green = 146, blue = 198 },
+  btn_primary = { red = 98,  green = 158, blue = 118 },
+  ok          = { red = 94,  green = 164, blue = 112 },
+  warn        = { red = 204, green = 152, blue = 68  },
+  danger      = { red = 198, green = 84,  blue = 90  },
+  neutral     = { red = 127, green = 123, blue = 149 },
+  accent      = { red = 104, green = 148, blue = 192 },
+  close_btn   = { red = 186, green = 96,  blue = 102 },
+}
+
+local function getTheme()
+  return (ModLoader and type(ModLoader.THEME) == "table") and ModLoader.THEME or DEFAULT_THEME
+end
+
+local col_purple = { red = 132, green = 96, blue = 172 }
 
 local function setPanelColor(panel, col)
   if not panel or not col then return end
@@ -25,11 +37,7 @@ local function setPanelColor(panel, col)
   end
 end
 
-local function trimFit(s, max_len)
-  s = Rivals.safeFontText(s or "")
-  if #s <= max_len then return s end
-  return s:sub(1, max_len)
-end
+local trimFit = Rivals.trimFit
 
 local function findRivalByHospitalIndex(world, hosp_index)
   local st = Rivals.getState(world)
@@ -39,7 +47,6 @@ local function findRivalByHospitalIndex(world, hosp_index)
       return rv
     end
   end
-  -- Fallback by slot index (hosp_index 2 -> rival 1, etc.)
   return st.rivals[hosp_index - 1]
 end
 
@@ -52,7 +59,8 @@ class "UIRivalProgressCard" (UIResizable)
 local UIRivalProgressCard = _G["UIRivalProgressCard"]
 
 function UIRivalProgressCard:UIRivalProgressCard(ui, host_win)
-  self:UIResizable(ui, 228, 296, col_bg)
+  local T = getTheme()
+  self:UIResizable(ui, 220, 266, T.bg)
 
   self.ui = ui
   self.host_win = host_win
@@ -67,49 +75,54 @@ function UIRivalProgressCard:UIRivalProgressCard(ui, host_win)
   )
   self.card_font = font
 
-  -- Header (y = 8, h = 22)
-  local hdr = self:addBevelPanel(8, 8, 212, 22, col_header)
+  -- Header + Dismiss X (y = 6, h = 20)
+  local hdr = self:addBevelPanel(6, 6, 184, 20, T.header)
   hdr:setLabel("RIVAL INTELLIGENCE", font, "center"):setAutoClip(true)
   hdr.lowered = true
 
-  -- Hospital Name & Archetype (y = 34, 58)
-  self.name_panel = self:addBevelPanel(8, 34, 212, 22, col_player)
+  local btn_x = self:addBevelPanel(194, 6, 20, 20, T.close_btn)
+  btn_x:setLabel("X", font, "center")
+  btn_x:makeButton(0, 0, 20, 20, nil, self.close)
+    :setTooltip("Dismiss side panel (reopens with Progress Report)")
+
+  -- Hospital Name & Archetype (y = 30, 52)
+  self.name_panel = self:addBevelPanel(6, 30, 208, 20, T.accent)
   self.name_panel:setLabel("", font, "center"):setAutoClip(true)
 
-  self.arch_panel = self:addBevelPanel(8, 58, 212, 20, col_panel)
+  self.arch_panel = self:addBevelPanel(6, 52, 208, 18, T.inset)
   self.arch_panel:setLabel("", font, "center"):setAutoClip(true)
   self.arch_panel.lowered = true
 
-  -- 5 Live Metric Rows (y = 84 .. 190)
-  self.rank_panel = self:addBevelPanel(8, 84, 212, 20, col_row)
+  -- 5 Live Metric Rows (y = 74 .. 177)
+  self.rank_panel = self:addBevelPanel(6, 74, 208, 19, T.row)
   self.rank_panel:setLabel("", font, "left"):setAutoClip(true)
 
-  self.rep_panel = self:addBevelPanel(8, 106, 212, 20, col_row_alt)
+  self.rep_panel = self:addBevelPanel(6, 95, 208, 19, T.row_alt)
   self.rep_panel:setLabel("", font, "left"):setAutoClip(true)
 
-  self.cash_panel = self:addBevelPanel(8, 128, 212, 20, col_row)
+  self.cash_panel = self:addBevelPanel(6, 116, 208, 19, T.row)
   self.cash_panel:setLabel("", font, "left"):setAutoClip(true)
 
-  self.cured_panel = self:addBevelPanel(8, 150, 212, 20, col_row_alt)
+  self.cured_panel = self:addBevelPanel(6, 137, 208, 19, T.row_alt)
   self.cured_panel:setLabel("", font, "left"):setAutoClip(true)
 
-  self.patents_panel = self:addBevelPanel(8, 172, 212, 20, col_row)
+  self.patents_panel = self:addBevelPanel(6, 158, 208, 19, T.row)
   self.patents_panel:setLabel("", font, "left"):setAutoClip(true)
 
-  -- Hint strip (y = 198, h = 20)
-  self.hint_panel = self:addBevelPanel(8, 198, 212, 20, col_panel)
-  self.hint_panel:setLabel("Click rival names to inspect", font, "center"):setAutoClip(true)
+  -- Hint strip (y = 181, h = 18)
+  self.hint_panel = self:addBevelPanel(6, 181, 208, 18, T.inset)
+  self.hint_panel:setLabel("Click a rival name on left", font, "center"):setAutoClip(true)
   self.hint_panel.lowered = true
 
-  -- Action Buttons (y = 224, 256)
-  self.btn_market_p = self:addBevelPanel(8, 224, 212, 26, col_btn)
+  -- Action Buttons (y = 204, 232)
+  self.btn_market_p = self:addBevelPanel(6, 204, 208, 24, T.accent)
   self.btn_market_p:setLabel("Open Medical Market", font, "center")
-  self.btn_market = self.btn_market_p:makeButton(0, 0, 212, 26, nil, self.onOpenMarket)
+  self.btn_market = self.btn_market_p:makeButton(0, 0, 208, 24, nil, self.onOpenMarket)
     :setTooltip("Open Rival Hospitals & Medical Market (Ctrl+Shift+M)")
 
-  self.btn_contracts_p = self:addBevelPanel(8, 256, 212, 26, col_ok)
+  self.btn_contracts_p = self:addBevelPanel(6, 232, 208, 24, T.btn_primary)
   self.btn_contracts_p:setLabel("Contracts & Offers", font, "center")
-  self.btn_contracts = self.btn_contracts_p:makeButton(0, 0, 212, 26, nil, self.onOpenContracts)
+  self.btn_contracts = self.btn_contracts_p:makeButton(0, 0, 208, 24, nil, self.onOpenContracts)
     :setTooltip("View active side contracts and rival market offers")
 
   self:syncWithHost(host_win, ui)
@@ -117,6 +130,7 @@ end
 
 function UIRivalProgressCard:syncWithHost(host_win, ui)
   if self.closed then return end
+  local T = getTheme()
   self.host_win = host_win or self.host_win
   local u = ui or self.ui
   local app = rawget(_G, "TheApp")
@@ -141,7 +155,7 @@ function UIRivalProgressCard:syncWithHost(host_win, ui)
     local pct = math.floor((hosp and hosp.percentage_cured) or 0)
     local roy = Rivals.getTotalMonthlyRoyalties()
 
-    setPanelColor(self.name_panel, col_player)
+    setPanelColor(self.name_panel, T.accent)
     self.name_panel:setLabel(trimFit(hname .. " (You)", 26))
     self.name_panel:setTooltip("Your Hospital - click competitor names on left to compare")
     self.arch_panel:setLabel("Your Hospital")
@@ -149,7 +163,7 @@ function UIRivalProgressCard:syncWithHost(host_win, ui)
     self.rep_panel:setLabel(string.format("Reputation: %d", rep))
     self.cash_panel:setLabel("Cash: " .. Rivals.formatCash(cash))
     self.cured_panel:setLabel(string.format("Cured: %d (%d%%)", cured, pct))
-    self.patents_panel:setLabel(string.format("Patents: %d (+%s)", #st.patents, Rivals.formatCash(roy)))
+    self.patents_panel:setLabel(trimFit(string.format("Patents: %d (+%s)", #st.patents, Rivals.formatCash(roy)), 26))
     self.patents_panel:setTooltip(string.format(
       "%d of %d active cure patents paying +%s per month.",
       #st.patents, Rivals.MAX_ACTIVE_PATENTS, Rivals.formatCash(roy)
@@ -159,6 +173,7 @@ function UIRivalProgressCard:syncWithHost(host_win, ui)
     local rv = findRivalByHospitalIndex(world, sel)
     local rname = (rv and rv.name) or (ai and Rivals.safeFontText(Rivals.unwrapStr(ai.name, "Rival"))) or "Rival"
     local arch = (rv and rv.archetype_label) or "Regional Rival"
+    local allied = rv and Rivals.isAllied(rv.id)
     local rank = #lb
     for _, row in ipairs(lb) do
       if rv and row.id == rv.id then rank = row.rank; break end
@@ -171,8 +186,8 @@ function UIRivalProgressCard:syncWithHost(host_win, ui)
     local tpl = rv and Rivals.RIVAL_BY_ID and Rivals.RIVAL_BY_ID[rv.id]
     local tip = (tpl and tpl.style) or (rname .. " - " .. arch)
 
-    setPanelColor(self.name_panel, col_warn)
-    self.name_panel:setLabel(trimFit(rname, 26))
+    setPanelColor(self.name_panel, allied and T.ok or T.warn)
+    self.name_panel:setLabel(trimFit(allied and (rname .. " (Ally)") or rname, 26))
     self.name_panel:setTooltip(tip)
     self.arch_panel:setLabel(trimFit(arch, 26))
     self.arch_panel:setTooltip(tip)
@@ -183,6 +198,16 @@ function UIRivalProgressCard:syncWithHost(host_win, ui)
     self.patents_panel:setLabel(string.format("Patents Held: %d", patents))
     self.patents_panel:setTooltip(rname .. " holds " .. tostring(patents) .. " cure patent(s).")
   end
+end
+
+function UIRivalProgressCard:onTick()
+  if not self.closed and self.host_win and not self.host_win.closed then
+    local sel = self.host_win.selected or 1
+    if sel ~= self.last_selected then
+      self:syncWithHost(self.host_win, self.ui)
+    end
+  end
+  return UIResizable.onTick(self)
 end
 
 function UIRivalProgressCard:openMarketTab(tab_id)
@@ -221,7 +246,8 @@ class "UIRivalResearchCard" (UIResizable)
 local UIRivalResearchCard = _G["UIRivalResearchCard"]
 
 function UIRivalResearchCard:UIRivalResearchCard(ui, host_win)
-  self:UIResizable(ui, 228, 286, col_bg)
+  local T = getTheme()
+  self:UIResizable(ui, 220, 252, T.bg)
 
   self.ui = ui
   self.host_win = host_win
@@ -235,51 +261,56 @@ function UIRivalResearchCard:UIRivalResearchCard(ui, host_win)
   )
   self.card_font = font
 
-  -- Header (y = 8, h = 22)
-  local hdr = self:addBevelPanel(8, 8, 212, 22, col_header)
+  -- Header + Dismiss X (y = 6, h = 20)
+  local hdr = self:addBevelPanel(6, 6, 184, 20, T.header)
   hdr:setLabel("PATENTS & GRANTS", font, "center"):setAutoClip(true)
   hdr.lowered = true
 
-  -- Patent Status Rows (y = 34, 56, 78)
-  self.patents_panel = self:addBevelPanel(8, 34, 212, 20, col_row)
+  local btn_x = self:addBevelPanel(194, 6, 20, 20, T.close_btn)
+  btn_x:setLabel("X", font, "center")
+  btn_x:makeButton(0, 0, 20, 20, nil, self.close)
+    :setTooltip("Dismiss side panel (reopens with Research Policy)")
+
+  -- Patent Status Rows (y = 30, 50, 70)
+  self.patents_panel = self:addBevelPanel(6, 30, 208, 18, T.row)
   self.patents_panel:setLabel("", font, "left"):setAutoClip(true)
 
-  self.royalty_panel = self:addBevelPanel(8, 56, 212, 20, col_row_alt)
+  self.royalty_panel = self:addBevelPanel(6, 50, 208, 18, T.row_alt)
   self.royalty_panel:setLabel("", font, "left"):setAutoClip(true)
 
-  self.next_cure_panel = self:addBevelPanel(8, 78, 212, 20, col_panel)
+  self.next_cure_panel = self:addBevelPanel(6, 70, 208, 18, T.inset)
   self.next_cure_panel:setLabel("", font, "left"):setAutoClip(true)
   self.next_cure_panel.lowered = true
 
-  -- 1-Click License Next Cure Patent (y = 104, h = 26)
-  self.btn_license_p = self:addBevelPanel(8, 104, 212, 26, col_ok)
+  -- 1-Click License Next Cure Patent (y = 92, h = 24)
+  self.btn_license_p = self:addBevelPanel(6, 92, 208, 24, T.btn_primary)
   self.btn_license_p:setLabel("License Cure Patent", font, "center")
-  self.btn_license = self.btn_license_p:makeButton(0, 0, 212, 26, nil, self.onLicenseCure)
+  self.btn_license = self.btn_license_p:makeButton(0, 0, 208, 24, nil, self.onLicenseCure)
     :setTooltip("License your top discovered cure for a signing bonus plus monthly royalties")
 
-  -- Partner Research Grant Info & Buy Button (y = 138, 162)
-  self.partner_panel = self:addBevelPanel(8, 138, 212, 20, col_panel)
+  -- Partner Research Grant Info & Buy Button (y = 120, 140)
+  self.partner_panel = self:addBevelPanel(6, 120, 208, 18, T.inset)
   self.partner_panel:setLabel("", font, "left"):setAutoClip(true)
   self.partner_panel.lowered = true
 
-  self.btn_boost_p = self:addBevelPanel(8, 162, 212, 28, col_purple)
+  self.btn_boost_p = self:addBevelPanel(6, 140, 208, 24, col_purple)
   self.btn_boost_p:setLabel("Buy Boost ($3,500)", font, "center")
-  self.btn_boost = self.btn_boost_p:makeButton(0, 0, 212, 28, nil, self.onBuyBoost)
+  self.btn_boost = self.btn_boost_p:makeButton(0, 0, 208, 24, nil, self.onBuyBoost)
     :setTooltip("Pay $3,500 for an instant surge of research points across active categories")
 
-  -- Active Clinical Trial Progress (y = 198, h = 22)
-  self.trial_panel = self:addBevelPanel(8, 198, 212, 22, col_row)
+  -- Active Clinical Trial Progress (y = 169, h = 20)
+  self.trial_panel = self:addBevelPanel(6, 169, 208, 20, T.row)
   self.trial_panel:setLabel("", font, "left"):setAutoClip(true)
   self.trial_panel.lowered = true
 
-  -- Open Full Market & Contracts (y = 226, h = 26)
-  self.btn_market_p = self:addBevelPanel(8, 226, 212, 26, col_btn)
+  -- Open Full Market & Contracts (y = 194, h = 24)
+  self.btn_market_p = self:addBevelPanel(6, 194, 208, 24, T.accent)
   self.btn_market_p:setLabel("Open Market & Contracts", font, "center")
-  self.btn_market = self.btn_market_p:makeButton(0, 0, 212, 26, nil, self.onOpenMarket)
+  self.btn_market = self.btn_market_p:makeButton(0, 0, 208, 24, nil, self.onOpenMarket)
     :setTooltip("Close Research Policy and open Rival Hospitals & Contracts (Ctrl+Shift+M)")
 
-  -- Cash Footer (y = 258, h = 20)
-  self.cash_panel = self:addBevelPanel(8, 258, 212, 20, col_header)
+  -- Cash Footer (y = 224, h = 20)
+  self.cash_panel = self:addBevelPanel(6, 224, 208, 20, T.header)
   self.cash_panel:setLabel("", font, "center"):setAutoClip(true)
   self.cash_panel.lowered = true
 
@@ -288,6 +319,7 @@ end
 
 function UIRivalResearchCard:syncWithHost(host_win, ui)
   if self.closed then return end
+  local T = getTheme()
   self.host_win = host_win or self.host_win
   local u = ui or self.ui
   local app = rawget(_G, "TheApp")
@@ -306,37 +338,37 @@ function UIRivalResearchCard:syncWithHost(host_win, ui)
   if #st.patents >= Rivals.MAX_ACTIVE_PATENTS then
     self.next_cure_panel:setLabel("Portfolio FULL (6 of 6)")
     self.btn_license_p:setLabel("Patent Cap Reached")
-    setPanelColor(self.btn_license_p, col_neutral)
+    setPanelColor(self.btn_license_p, T.neutral)
     self.btn_license:enable(false)
   elseif #cands == 0 then
     self.next_cure_panel:setLabel("Discover cures in GP first")
     self.btn_license_p:setLabel("No Cures Ready")
-    setPanelColor(self.btn_license_p, col_neutral)
+    setPanelColor(self.btn_license_p, T.neutral)
     self.btn_license:enable(false)
   else
     local top = cands[1]
-    self.next_cure_panel:setLabel(trimFit(string.format("Top: %s %d%%", top.disease_name, top.effectiveness), 28))
+    self.next_cure_panel:setLabel(trimFit(string.format("Top: %s %d%%", top.disease_name, top.effectiveness), 27))
     self.next_cure_panel:setTooltip(string.format(
       "%s (%d%% cure effectiveness) pays +%s per month in royalties.",
       top.disease_name, top.effectiveness, Rivals.formatCash(top.royalty)
     ))
     self.btn_license_p:setLabel(string.format("License (+%s mo)", Rivals.formatCash(top.royalty)))
-    setPanelColor(self.btn_license_p, col_ok)
+    setPanelColor(self.btn_license_p, T.btn_primary)
     self.btn_license:enable(true)
   end
 
   -- Research Boost button
   local partner = Rivals.getResearchPartnerName()
-  self.partner_panel:setLabel(trimFit("Grant: " .. partner, 28))
+  self.partner_panel:setLabel(trimFit("Grant: " .. partner, 27))
   local has_rsch = Rivals.hasActiveResearch(hosp)
   local can_afford = world.free_build_mode or ((hosp.balance or 0) >= Rivals.APEX_BOOST_COST)
   if not has_rsch then
     self.btn_boost_p:setLabel("Research Complete")
-    setPanelColor(self.btn_boost_p, col_neutral)
+    setPanelColor(self.btn_boost_p, T.neutral)
     self.btn_boost:enable(false)
   else
     self.btn_boost_p:setLabel(string.format("Buy Boost (%s)", Rivals.formatCash(Rivals.APEX_BOOST_COST)))
-    setPanelColor(self.btn_boost_p, can_afford and col_purple or col_neutral)
+    setPanelColor(self.btn_boost_p, can_afford and col_purple or T.neutral)
     self.btn_boost:enable(can_afford)
   end
 
@@ -359,11 +391,11 @@ function UIRivalResearchCard:syncWithHost(host_win, ui)
       active_trial.disease_name or "", active_trial.days_left or 0,
       Rivals.formatCash(active_trial.payout or 0)
     ))
-    setPanelColor(self.trial_panel, col_player)
+    setPanelColor(self.trial_panel, T.accent)
   else
     self.trial_panel:setLabel("No Active Clinical Trial")
     self.trial_panel:setTooltip("Accept a Clinical Trial Grant in Rival Market to earn +10% cure effectiveness!")
-    setPanelColor(self.trial_panel, col_row)
+    setPanelColor(self.trial_panel, T.row)
   end
 end
 

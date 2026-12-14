@@ -5,7 +5,7 @@
   Opens from:
     - Main Menu ("Mods" button)
     - In-game Options / Mods menu bar
-    - F9 hotkey (anywhere, toggled)
+    - Ctrl+F9 hotkey (anywhere, toggled)
 
   Designed for clean rendering at both 640x480@1x and 3840x2160@3x (ui_scale = 3).
 --]]
@@ -15,23 +15,25 @@ class "UIModManager" (UIResizable)
 ---@type UIModManager
 local UIModManager = _G["UIModManager"]
 
+local T = ModLoader and ModLoader.THEME or {}
 local COL = {
-  bg            = Colours.PanelDefault,
-  title         = Colours.Title,
-  caption       = Colours.Caption,
+  bg            = T.bg          or Colours.PanelDefault,
+  title         = T.header      or Colours.Title,
+  caption       = T.panel       or Colours.Caption,
   scrollbar     = { red = 164, green = 156, blue = 208 },
-  row_normal    = { red = 144, green = 136, blue = 188 },
-  row_selected  = { red = 116, green = 108, blue = 172 },
-  row_error     = { red = 186, green = 110, blue = 118 },
-  check_on      = { red = 112, green = 174, blue = 128 },
-  check_off     = { red = 142, green = 136, blue = 170 },
-  status_ok     = { red = 104, green = 164, blue = 120 },
-  status_warn   = { red = 196, green = 162, blue = 92  },
-  status_err    = { red = 196, green = 96,  blue = 104 },
-  status_off    = { red = 132, green = 126, blue = 156 },
-  desc_bg       = { red = 132, green = 124, blue = 174 },
-  button        = Colours.PanelDefault,
-  button_accent = { red = 188, green = 148, blue = 98  },
+  row_normal    = T.row         or { red = 144, green = 136, blue = 188 },
+  row_selected  = T.inset       or { red = 116, green = 108, blue = 172 },
+  row_error     = T.danger      or { red = 186, green = 110, blue = 118 },
+  check_on      = T.ok          or { red = 112, green = 174, blue = 128 },
+  check_off     = T.neutral     or { red = 142, green = 136, blue = 170 },
+  accent        = T.accent      or { red = 104, green = 148, blue = 192 },
+  status_ok     = T.ok          or { red = 104, green = 164, blue = 120 },
+  status_warn   = T.warn        or { red = 196, green = 162, blue = 92  },
+  status_err    = T.danger      or { red = 196, green = 96,  blue = 104 },
+  status_off    = T.neutral     or { red = 132, green = 126, blue = 156 },
+  desc_bg       = T.row_alt     or { red = 132, green = 124, blue = 174 },
+  button        = T.btn         or Colours.PanelDefault,
+  button_accent = T.warn        or { red = 188, green = 148, blue = 98  },
 }
 
 local WIN_W = 580
@@ -77,16 +79,22 @@ function UIModManager:UIModManager(ui, mode)
   self.mods = ModLoader.getMods()
   self.selected_index = (#self.mods > 0) and 1 or nil
 
-  -- Title bar + HUD Quick-Bar toggle button
-  local title_panel = self:addBevelPanel(15, 12, WIN_W - 156, 22, COL.title)
-  title_panel:setLabel("QuackWorks Mod Manager  (F9)")
+  -- Title bar + compact Quick-Bar (Minimal / Full / Hidden) & Side Panels (ON / OFF) toggles
+  local title_panel = self:addBevelPanel(15, 12, 280, 22, COL.title)
+  title_panel:setLabel("QuackWorks Mod Manager (Ctrl+F9)"):setAutoClip(true)
   title_panel.lowered = true
 
-  self.hudbar_panel = self:addBevelPanel(WIN_W - 135, 12, 120, 22, COL.check_on)
-  self.hudbar_panel:setLabel("Quick-Bar: ON")
+  self.hudbar_panel = self:addBevelPanel(301, 12, 136, 22, COL.accent)
+  self.hudbar_panel:setLabel("Quick-Bar: Minimal"):setAutoClip(true)
   self.btn_hudbar = self.hudbar_panel
-    :makeButton(0, 0, 120, 22, nil, self.onToggleHudBar)
-    :setTooltip("Show or hide top-left HUD Quick-Bar (Ctrl+Shift+B)")
+    :makeButton(0, 0, 136, 22, nil, self.onToggleHudBar)
+    :setTooltip("Cycle Quick-Bar mode: Minimal, Full, or Hidden (Ctrl+Shift+B)")
+
+  self.dock_panel = self:addBevelPanel(443, 12, 122, 22, COL.check_on)
+  self.dock_panel:setLabel("Side Panels: ON"):setAutoClip(true)
+  self.btn_dock = self.dock_panel
+    :makeButton(0, 0, 122, 22, nil, self.onToggleDockCards)
+    :setTooltip("Toggle auto-docked QuackWorks side panels on vanilla windows")
 
   -- Left column: mod rows + scrollbar
   self.row_check_panels = {}
@@ -177,7 +185,7 @@ function UIModManager:UIModManager(ui, mode)
   self.btn_close = self:addBevelPanel(459, btn_y, 106, btn_h, COL.button)
     :setLabel("Close")
     :makeButton(0, 0, 106, btn_h, nil, self.onClose)
-    :setTooltip("Close Mod Manager (Esc, Q, or F9)")
+    :setTooltip("Close Mod Manager (Esc, Q, or Ctrl+F9)")
 
   self:refreshAll()
 end
@@ -234,7 +242,23 @@ function UIModManager:onResetDefaults()
 end
 
 function UIModManager:onToggleHudBar()
-  ModLoader.setHudBarEnabled(not ModLoader.isHudBarEnabled())
+  -- Cycle 3 states cleanly: Minimal -> Full -> Hidden -> Minimal
+  local enabled = ModLoader.isHudBarEnabled()
+  local expanded = ModLoader.isHudBarExpanded()
+  if not enabled then
+    ModLoader.setHudBarEnabled(true)
+    ModLoader.setHudBarExpanded(false)
+  elseif not expanded then
+    ModLoader.setHudBarExpanded(true)
+  else
+    ModLoader.setHudBarEnabled(false)
+    ModLoader.setHudBarExpanded(false)
+  end
+  self:refreshBanner()
+end
+
+function UIModManager:onToggleDockCards()
+  ModLoader.setDockCardsEnabled(not ModLoader.isDockCardsEnabled())
   self:refreshBanner()
 end
 
@@ -429,9 +453,24 @@ end
 
 function UIModManager:refreshBanner()
   if self.hudbar_panel then
-    local on = ModLoader.isHudBarEnabled()
-    self.hudbar_panel:setLabel(on and "Quick-Bar: ON" or "Quick-Bar: OFF")
-    self.hudbar_panel:setColour(on and COL.check_on or COL.check_off)
+    local enabled = ModLoader.isHudBarEnabled()
+    local expanded = ModLoader.isHudBarExpanded()
+    if not enabled then
+      self.hudbar_panel:setLabel("Quick-Bar: Hidden")
+      self.hudbar_panel:setColour(COL.check_off)
+    elseif expanded then
+      self.hudbar_panel:setLabel("Quick-Bar: Full")
+      self.hudbar_panel:setColour(COL.check_on)
+    else
+      self.hudbar_panel:setLabel("Quick-Bar: Minimal")
+      self.hudbar_panel:setColour(COL.accent)
+    end
+  end
+
+  if self.dock_panel then
+    local on = ModLoader.isDockCardsEnabled()
+    self.dock_panel:setLabel(on and "Side Panels: ON" or "Side Panels: OFF")
+    self.dock_panel:setColour(on and COL.check_on or COL.check_off)
   end
 
   local total = #self.mods
