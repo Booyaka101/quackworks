@@ -1,5 +1,5 @@
 -- Hospital Rush: Mutators, Perks, Wave Scaling & Formatting Definitions
--- Authentic Theme Hospital (1997) mechanics, exact 1:1 math & Bullfrog tone.
+-- Authentic 1997 hospital-sim mechanics, exact 1:1 math & satirical tone.
 -- Strictly local module (strict.lua & persistance.lua compliant).
 
 local M = {}
@@ -67,7 +67,7 @@ for _, mut in ipairs(M.MUTATORS) do
   M.MUTATOR_BY_ID[mut.id] = mut
 end
 
--- 3 Iconic Bullfrog Mega-Boss Crises (triggered on Q4 climax of every 3rd Wave: Wave 3, 6, 9...)
+-- 3 Iconic Mega-Boss Crises (triggered on Q4 climax of every 3rd Wave: Wave 3, 6, 9...)
 M.BOSS_MUTATORS = {
   {
     id = "boss_bloaty_blitz",
@@ -133,7 +133,7 @@ function M.getBossTrophyScoreBonus(trophies)
   return math.min(0.50, 0.10 * n)
 end
 
--- 8 stackable perks with exact 1:1 math caps & Bullfrog 1997 Theme Hospital flavor
+-- 8 stackable perks with exact 1:1 math caps & retro 1997 hospital-sim flavor
 M.PERKS = {
   {
     id = "turbo_handymen",

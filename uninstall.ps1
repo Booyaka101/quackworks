@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Uninstalls the CorsixTH+ Mod Loader and restores vanilla CorsixTH.lua.
+  Uninstalls the QuackWorks Mod Loader and restores vanilla CorsixTH.lua.
 
 .DESCRIPTION
   1. Restores CorsixTH.lua from CorsixTH.lua.vanilla (or strips the bootstrap block cleanly if backup is absent).
@@ -34,8 +34,10 @@ $CorsixLua    = Join-Path $GameDir "CorsixTH.lua"
 $VanillaBak   = Join-Path $GameDir "CorsixTH.lua.vanilla"
 $LuaDestDir   = Join-Path $GameDir "Lua"
 
-$StartMarker  = "-- >>> CORSIXTH-PLUS MOD LOADER START >>>"
-$EndMarker    = "-- <<< CORSIXTH-PLUS MOD LOADER END <<<"
+$StartMarker       = "-- >>> QUACKWORKS MOD LOADER START >>>"
+$EndMarker         = "-- <<< QUACKWORKS MOD LOADER END <<<"
+$LegacyStartMarker = "-- >>> CORSIXTH-PLUS MOD LOADER START >>>"
+$LegacyEndMarker   = "-- <<< CORSIXTH-PLUS MOD LOADER END <<<"
 
 function Write-Utf8NoBom {
   param(
@@ -46,7 +48,7 @@ function Write-Utf8NoBom {
   [System.IO.File]::WriteAllText($Path, $Content, $utf8NoBom)
 }
 
-Write-Host "=== CorsixTH+ Uninstaller ===" -ForegroundColor Cyan
+Write-Host "=== QuackWorks Uninstaller ===" -ForegroundColor Cyan
 Write-Host "Game dir:    $GameDir"
 Write-Host "AppData dir: $AppDataDir"
 
@@ -57,11 +59,17 @@ if (Test-Path -LiteralPath $VanillaBak -PathType Leaf) {
   Write-Host "[OK] Restored vanilla CorsixTH.lua from backup and removed CorsixTH.lua.vanilla" -ForegroundColor Green
 } elseif (Test-Path -LiteralPath $CorsixLua -PathType Leaf) {
   $currentText = [System.IO.File]::ReadAllText($CorsixLua)
-  if ($currentText.Contains($StartMarker)) {
-    $pattern = "(?ms)[ \t]*\r?\n?" + [regex]::Escape($StartMarker) + ".*?" + [regex]::Escape($EndMarker) + "\r?\n?"
-    $cleanText = [regex]::Replace($currentText, $pattern, "`r`n")
+  if ($currentText.Contains($StartMarker) -or $currentText.Contains($LegacyStartMarker)) {
+    $cleanText = $currentText
+    foreach ($pair in @(
+      @($StartMarker, $EndMarker),
+      @($LegacyStartMarker, $LegacyEndMarker)
+    )) {
+      $pattern = "(?ms)[ \t]*\r?\n?" + [regex]::Escape($pair[0]) + ".*?" + [regex]::Escape($pair[1]) + "\r?\n?"
+      $cleanText = [regex]::Replace($cleanText, $pattern, "`r`n")
+    }
     Write-Utf8NoBom -Path $CorsixLua -Content $cleanText
-    Write-Host "[OK] Stripped CorsixTH+ bootstrap block from CorsixTH.lua" -ForegroundColor Green
+    Write-Host "[OK] Stripped QuackWorks bootstrap block from CorsixTH.lua" -ForegroundColor Green
   } else {
     Write-Host "[OK] CorsixTH.lua is already vanilla." -ForegroundColor DarkGray
   }
@@ -88,9 +96,13 @@ if ($RemoveMods) {
     Remove-Item -LiteralPath $modsDir -Recurse -Force
     Write-Host "[OK] Removed mods directory: $modsDir" -ForegroundColor Green
   }
-  $managedFile = Join-Path $AppDataDir ".corsixth_plus_managed.txt"
-  if (Test-Path -LiteralPath $managedFile -PathType Leaf) {
-    Remove-Item -LiteralPath $managedFile -Force
+  foreach ($mf in @(
+    (Join-Path $AppDataDir ".quackworks_managed.txt"),
+    (Join-Path $AppDataDir ".corsixth_plus_managed.txt")
+  )) {
+    if (Test-Path -LiteralPath $mf -PathType Leaf) {
+      Remove-Item -LiteralPath $mf -Force
+    }
   }
 } else {
   Write-Host "[INFO] Preserved user mods in $(Join-Path $AppDataDir 'Mods') (pass -RemoveMods to delete)." -ForegroundColor DarkGray

@@ -1,4 +1,4 @@
---[[ CorsixTH+ Total-Conversion Game Modes Hub (UIGameModesMenu)
+--[[ QuackWorks Total-Conversion Game Modes Hub (UIGameModesMenu)
   Native UIResizable launcher accessible from Main Menu ("Game Modes" button),
   Quick-Bar "Mode" pill, and in-game Mods menu.
 
@@ -45,8 +45,8 @@ local CLASSIC_ENTRY = {
   is_classic = true,
   name = "Classic Theme Hospital",
   short_label = "Classic",
-  tagline = "Original Bullfrog campaign with all CorsixTH+ QoL mods",
-  description = "Play standard Theme Hospital rules with your enabled CorsixTH+ mods (Room Blueprints, Director QoL, Living Staff, Rival Market, Bullfrog Diseases, Visual Juice) and zero total-conversion rule overrides.",
+  tagline = "Original campaign rules with all QuackWorks QoL mods",
+  description = "Play standard hospital rules with your enabled QuackWorks mods (Room Blueprints, Director QoL, Living Staff, Rival Market, Strange Symptoms, Visual Juice) and zero total-conversion rule overrides.",
   accent = Colours.Caption,
   hotkey = nil,
 }
@@ -110,7 +110,7 @@ function UIGameModesMenu:UIGameModesMenu(ui, mode)
 
   -- Title bar
   local title_panel = self:addBevelPanel(15, 12, WIN_W - 30, 22, COL.title)
-  title_panel:setLabel("CorsixTH+ Total-Conversion Game Modes")
+  title_panel:setLabel("QuackWorks Total-Conversion Game Modes")
   title_panel.lowered = true
 
   -- Left column: mode list + scrollbar
@@ -209,7 +209,7 @@ function UIGameModesMenu:UIGameModesMenu(ui, mode)
     self.btn_mods = self:addBevelPanel(15, by, 146, bh, COL.button)
       :setLabel("Mod Manager")
       :makeButton(0, 0, 146, bh, nil, self.onOpenModManager)
-      :setTooltip("Open CorsixTH+ Mod Manager (F9)")
+      :setTooltip("Open QuackWorks Mod Manager (F9)")
 
     self.launch_panel = self:addBevelPanel(266, by, 174, bh, COL.btn_launch)
     self.launch_panel:setLabel("Launch Mode!")

@@ -188,7 +188,7 @@ local function getTH()
   return rawget(_G, "TH")
 end
 
--- Build a Bullfrog complex-chunk solid-color SPRITE_SIZE x SPRITE_SIZE sprite (32 literal pixels per row)
+-- Build a complex-chunk solid-color SPRITE_SIZE x SPRITE_SIZE sprite (32 literal pixels per row)
 local function buildSolidSpriteData(color_idx)
   local row = string.char(SPRITE_SIZE) .. string.rep(string.char(color_idx), SPRITE_SIZE)
   return string.rep(row, SPRITE_SIZE)

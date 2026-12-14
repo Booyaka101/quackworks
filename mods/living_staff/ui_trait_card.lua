@@ -361,7 +361,7 @@ function UIStaffTraitCard:UIStaffTraitCard(ui, mode, host_window, managed_by_loa
     self.medal_panel:setLabel("", font, "center"):setAutoClip(true)
     self.medal_panel.lowered = true
 
-    -- Bullfrog Personality Bio
+    -- Personality Bio
     self.bio_panel = self:addBevelPanel(8, 52, inner_w, 20, col_bio)
     self.bio_panel:setLabel("", font, "center"):setAutoClip(true)
     self.bio_panel.lowered = true
@@ -829,7 +829,7 @@ function UIStaffTraitCard:refreshContent()
       self.bio_panel:setLabel("Click any row to inspect traits.")
       setPanelColor(self.legacy_panel, col_sub)
       self.legacy_panel:setLabel("Mentor Legacy & Staff Chemistry")
-      applyTraitSlot(self.trait1_title, self.trait1_desc, nil, "Living Staff Traits", "Select an employee on the left", "to view traits and Bullfrog bio.")
+      applyTraitSlot(self.trait1_title, self.trait1_desc, nil, "Living Staff Traits", "Select an employee on the left", "to view traits and bio.")
       applyTraitSlot(self.trait2_title, self.trait2_desc, nil, "Career & Medals", "Tracks cures, surgeries, repairs,", "research, and check-ins live.")
       for i = 1, 4 do
         self.stat_tiles[i]:setLabel("--")

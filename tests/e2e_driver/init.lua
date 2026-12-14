@@ -1,4 +1,4 @@
--- Automated Round 8 CorsixTH+ 4.0 (11-Mod + 4 Total-Conversion Game Modes) E2E Verification & 4K Showcase Driver.
+-- Automated QuackWorks v1.0.0 (11-Mod + 4 Total-Conversion Game Modes) E2E Verification & 4K Showcase Driver.
 -- Runs LIVE in CorsixTH v0.70.3 at 4K (ui_scale = 3) with all 6 flagship mods active:
 --   1. Loader shared utilities (unwrapString, sanitizeFont01V, formatMoney, emit, isMapEditor)
 --   2. Room Blueprints (1-click Paste & Import CTHBP1 w/ custom name, 6 Starters, 90-deg Rotation,
@@ -514,7 +514,7 @@ steps[#steps + 1] = function(app, world, ui)
     end
   end
   assert_ok(bad_traits == 0, "Living Staff 400-profile sweep: 100% class-authentic traits across all 4 classes", first_bad)
-  assert_ok(bad_bios == 0, "Living Staff 400-profile sweep: 100% valid Font01V-safe Bullfrog bios")
+  assert_ok(bad_bios == 0, "Living Staff 400-profile sweep: 100% valid Font01V-safe retro bios")
 
   -- Legacy invalid trait migration checks
   local mig_rec = ls_traits.sanitizeTraitIds({ "caffeine_fiend", "speed_walker" }, "Receptionist")
@@ -561,7 +561,7 @@ steps[#steps + 1] = function(app, world, ui)
   if sd then sd:close() end
   assert_ok(ui:getWindow(UIStaffTraitCard) == nil, "UIStaffTraitCard closed with zero orphan")
 
-  -- Also open a live Receptionist UIStaff card to visually verify Receptionist-only traits + Bullfrog bio!
+  -- Also open a live Receptionist UIStaff card to visually verify Receptionist-only traits + bio!
   local Receptionist = rawget(_G, "Receptionist")
   local rec = nil
   for _, s in ipairs(ui.hospital.staff or {}) do
@@ -932,10 +932,10 @@ steps[#steps + 1] = function(app, world, ui)
   wait_until_tick = tick_counter + 6
 end
 
--- Step 8c: Round 7 CorsixTH+ 3.0 ("Director's Cut") 7-Mod Feature & 4K Showcase!
--- 1. Bullfrog Disease Expansion (6 diseases, MakePermanentObjectsTable, UICasebook + 25_bullfrog_diseases_casebook.png)
+-- Step 8c: Strange Symptoms & Director's Cut Feature Showcase!
+-- 1. Strange Symptoms (6 diseases, MakePermanentObjectsTable, UICasebook + 25_strange_symptoms_casebook.png)
 steps[#steps + 1] = function(app, world, ui)
-  local bd_engine = ModLoader.requireModFile("bullfrog_diseases", "engine.lua")
+  local bd_engine = ModLoader.requireModFile("strange_symptoms", "engine.lua")
   local expected_ids = {
     "chronic_indecision", "stage_fright", "heavy_metal",
     "terminal_bureaucracy", "disco_fever", "soda_geyser",
@@ -947,13 +947,13 @@ steps[#steps + 1] = function(app, world, ui)
       break
     end
   end
-  assert_ok(reg_ok, "Bullfrog Diseases registered all 6 custom conditions in TheApp.diseases")
+  assert_ok(reg_ok, "Strange Symptoms registered all 6 custom conditions in TheApp.diseases")
 
   -- Open UIModDiseases (Ctrl+Shift+D) cleanly
   fire_hotkey(ui, "d", { ctrl = true, shift = true })
   local UIModDiseases = rawget(_G, "UIModDiseases")
   local dwin = UIModDiseases and ui:getWindow(UIModDiseases)
-  assert_ok(dwin ~= nil, "Bullfrog Diseases Codex (Ctrl+Shift+D) opened cleanly")
+  assert_ok(dwin ~= nil, "Strange Symptoms Codex (Ctrl+Shift+D) opened cleanly")
   if dwin then dwin:close() end
 
   -- Discover a custom disease on this hospital & spawn a real live patient (also tests Save/Load!)
@@ -963,7 +963,7 @@ steps[#steps + 1] = function(app, world, ui)
   end
   local pat, perr = bd_engine.spawnTestPatient(world, "chronic_indecision")
   assert_ok(pat ~= nil and pat.disease and pat.disease.id == "chronic_indecision",
-    "Spawned live Bullfrog Disease patient (Chronic Indecision) for Save/Load & Casebook test", perr)
+    "Spawned live Strange Symptoms patient (Chronic Indecision) for Save/Load & Casebook test", perr)
   ctx.custom_disease_patient = pat
 
   -- Open vanilla Drug Casebook directly on Chronic Indecision -> docked UICasebookExpansionCard
@@ -978,8 +978,8 @@ steps[#steps + 1] = function(app, world, ui)
   local UICasebookExpansionCard = rawget(_G, "UICasebookExpansionCard")
   local cb = UICasebook and ui:getWindow(UICasebook)
   local cbcard = UICasebookExpansionCard and ui:getWindow(UICasebookExpansionCard)
-  assert_ok(cb ~= nil and cbcard ~= nil, "UICasebook displays Bullfrog Disease & docked UICasebookExpansionCard")
-  take_shot(ui, "25_bullfrog_diseases_casebook.png")
+  assert_ok(cb ~= nil and cbcard ~= nil, "UICasebook displays Strange Symptoms disease & docked UICasebookExpansionCard")
+  take_shot(ui, "25_strange_symptoms_casebook.png")
   if cb then cb:close() end
   assert_ok(ui:getWindow(UICasebookExpansionCard) == nil, "UICasebookExpansionCard closed with zero orphan")
 
@@ -1592,7 +1592,7 @@ steps[#steps + 1] = function(app, world, ui)
   end
   assert_ok(bad_pill == nil, "All HUD pills use Font01V-safe ASCII (no / | [ ] < >)", bad_pill)
   assert_ok(bd_pill_txt ~= nil and not bd_pill_txt:find("/", 1, true),
-    "Bullfrog Diseases pill text uses Font01V-safe format (" .. tostring(bd_pill_txt) .. ")")
+    "Strange Symptoms pill text uses Font01V-safe format (" .. tostring(bd_pill_txt) .. ")")
 
   -- Cross-mod check 2: Canonical snapshot key includes hospital name & varies by hourOfDay on same day
   local snap_k1 = ModLoader.getWorldSnapshotKey(TheApp.world)
@@ -1610,7 +1610,7 @@ steps[#steps + 1] = function(app, world, ui)
       and (hosp_name == "" or snap_k1:find(hosp_name, 1, true) ~= nil),
     "Canonical ModLoader.getWorldSnapshotKey distinguishes same-day hours & hospital name")
 
-  -- Cross-mod check 3: Roguelite x Director QoL (unlockAllRooms blocked), Room/Wing Blueprints, Bullfrog syncWorld
+  -- Cross-mod check 3: Roguelite x Director QoL (unlockAllRooms blocked), Room/Wing Blueprints, Strange Symptoms syncWorld
   local qol_arch = ModLoader.requireModFile("director_qol", "architect.lua")
   local locked_rid = nil
   for rid, disc in pairs(TheApp.ui.hospital.room_discoveries or {}) do
@@ -1637,11 +1637,11 @@ steps[#steps + 1] = function(app, world, ui)
   assert_ok(bp_ok == false and wing_ok == false,
     "Room Blueprints & Wing Blueprints both block undrafted rooms in Roguelite Draft (" .. tostring(bp_room_id) .. ")")
 
-  local bd_engine = ModLoader.requireModFile("bullfrog_diseases", "engine.lua")
+  local bd_engine = ModLoader.requireModFile("strange_symptoms", "engine.lua")
   bd_engine.syncWorld(TheApp.world)
   assert_ok(TheApp.world.available_diseases["disco_fever"] == nil
       and TheApp.world.available_diseases["heavy_metal"] == nil,
-    "Bullfrog syncWorld does not unlock gated diseases while Roguelite Draft is active")
+    "Strange Symptoms syncWorld does not unlock gated diseases while Roguelite Draft is active")
 
   -- Classic Mode Isolation check: switch back to Classic and verify ZERO Game Modes active!
   ModLoader.activateGameModeInPlace(nil)
@@ -1784,7 +1784,7 @@ ModLoader.on("game_ui_ready", function(ui, world, app)
     started = true
     step_idx = 0
     wait_until_tick = tick_counter + 15
-  record("INFO", "game_ui_ready received; starting Round 8 CorsixTH+ 4.0 11-Mod + 4 Game Modes Verification E2E")
+  record("INFO", "game_ui_ready received; starting QuackWorks v1.0.0 11-Mod + 4 Game Modes Verification E2E")
   elseif reload_done then
     record("INFO", "game_ui_ready received after post-stress LoadGameFile reload")
   end

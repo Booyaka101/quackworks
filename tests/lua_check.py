@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Lua 5.5 syntax, manifest, strict.lua, and persistence static verifier for CorsixTH+.
+Lua 5.5 syntax, manifest, strict.lua, and persistence static verifier for QuackWorks.
 Uses CorsixTH v0.70.3's bundled lua.dll via ctypes for exact Lua 5.5 compilation.
 """
 
@@ -274,8 +274,8 @@ def static_strict_and_safety_lint(path: Path):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="CorsixTH+ Lua 5.5 static verifier")
-    parser.add_argument("--repo", required=True, help="Path to corsixth-plus repo")
+    parser = argparse.ArgumentParser(description="QuackWorks Lua 5.5 static verifier")
+    parser.add_argument("--repo", required=True, help="Path to QuackWorks repo")
     parser.add_argument("--lua-dll", default=DEFAULT_LUA_DLL, help="Path to CorsixTH lua.dll")
     parser.add_argument(
         "--require-mods",

@@ -1,8 +1,8 @@
--- Bullfrog Disease Expansion: UIModDiseases Codex & UICasebookExpansionCard
+-- Strange Symptoms: UIModDiseases Codex & UICasebookExpansionCard
 -- 100% strict.lua, persistance.lua (mod_transient = true, zero closures), and Font01V-safe ASCII.
 
-local Diseases = ModLoader.requireModFile("bullfrog_diseases", "diseases.lua")
-local Engine = ModLoader.requireModFile("bullfrog_diseases", "engine.lua")
+local Diseases = ModLoader.requireModFile("strange_symptoms", "diseases.lua")
+local Engine = ModLoader.requireModFile("strange_symptoms", "engine.lua")
 
 local col_bg = { red = 46, green = 42, blue = 68 }
 local col_header = { red = 72, green = 66, blue = 108 }
@@ -59,7 +59,7 @@ function UIModDiseases:UIModDiseases(ui, initial_disease_id)
   self.ui = ui
   self.hospital = ui.hospital
   self.mod_transient = true
-  self.modal_class = "bullfrog_diseases_dialog"
+  self.modal_class = "strange_symptoms_dialog"
   self.esc_closes = true
   self.resizable = false
   self.default_button_sound = "selectx.wav"
@@ -76,7 +76,7 @@ function UIModDiseases:UIModDiseases(ui, initial_disease_id)
 
   -- Header Bar (y = 8, h = 22)
   local hdr = self:addBevelPanel(10, 8, 446, 22, col_header)
-  hdr:setLabel("BULLFROG DISEASE EXPANSION CODEX (Ctrl+Shift+D)", font, "center"):setAutoClip(true)
+  hdr:setLabel("STRANGE SYMPTOMS CODEX (Ctrl+Shift+D)", font, "center"):setAutoClip(true)
   hdr.lowered = true
 
   local btn_ref_p = self:addBevelPanel(462, 8, 74, 22, col_btn)
@@ -97,7 +97,7 @@ function UIModDiseases:UIModDiseases(ui, initial_disease_id)
   local btn_enable_all_p = self:addBevelPanel(462, 34, 108, 22, col_ok)
   btn_enable_all_p:setLabel("Enable All 6", font, "center"):setAutoClip(true)
   btn_enable_all_p:makeButton(0, 0, 108, 22, nil, self.onEnableAllClick)
-    :setTooltip("Enable all 6 Bullfrog Expansion diseases for patient spawning")
+    :setTooltip("Enable all 6 Strange Symptoms diseases for patient spawning")
 
   -- Column Headers (y = 60, h = 20)
   self:addBevelPanel(10, 60, 166, 20, col_header):setLabel("Condition", font, "left"):setAutoClip(true).lowered = true
@@ -340,7 +340,7 @@ function UIModDiseases:onEnableAllClick()
   for i = 1, #specs do
     Engine.setDiseaseEnabled(specs[i].id, true)
   end
-  self.status_message = "All 6 Bullfrog Expansion conditions enabled."
+  self.status_message = "All 6 Strange Symptoms conditions enabled."
   self:refresh()
   if ModLoader and type(ModLoader.refreshHudBar) == "function" then
     ModLoader.refreshHudBar()
@@ -439,7 +439,7 @@ function UICasebookExpansionCard:UICasebookExpansionCard(ui, host_win)
   local codex_p = self:addBevelPanel(6, 199, 224, 28, col_btn)
   codex_p:setLabel("Open Disease Codex", font, "center"):setAutoClip(true)
   codex_p:makeButton(0, 0, 224, 28, nil, self.onOpenCodexClick)
-    :setTooltip("Open Bullfrog Disease Expansion Codex (Ctrl+Shift+D)")
+    :setTooltip("Open Strange Symptoms Codex (Ctrl+Shift+D)")
 
   self:syncFromHost(host_win, ui)
 end
@@ -461,7 +461,7 @@ function UICasebookExpansionCard:syncFromHost(host_win, ui)
   local is_mod = Diseases.isCustomDisease(disease_id)
   if is_mod then
     setPanelColor(self.origin_p, col_purple)
-    self.origin_p:setLabel("BULLFROG EXPANSION")
+    self.origin_p:setLabel("STRANGE SYMPTOMS")
   elseif entry.pseudo then
     setPanelColor(self.origin_p, col_neutral)
     self.origin_p:setLabel("DIAGNOSTIC PROCEDURE")

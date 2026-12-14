@@ -1,6 +1,6 @@
---[[ CorsixTH+ Native HUD Quick-Bar (UICorsixQuickBar)
+--[[ QuackWorks Native HUD Quick-Bar (UICorsixQuickBar)
   Compact, toggleable top-left HUD pill bar (x = 8, y = 22) providing 1-click
-  access to all CorsixTH+ mods and live status alerts without memorizing hotkeys.
+  access to all QuackWorks mods and live status alerts without memorizing hotkeys.
 
   - Auto-hides on UIFullscreen dialogs, Map Editor, and Main Menu.
   - Toggleable via Ctrl+Shift+B, Mods menu, or Mod Manager (persisted).

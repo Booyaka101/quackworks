@@ -1,6 +1,8 @@
-# CorsixTH+
+# QuackWorks
 
-A pure-Lua Mod Loader, native Mod Manager UI, HUD Quick-Bar, Main Menu **Game Modes Hub**, seven flagship gameplay/expansion/QoL mods, and four playable **Total-Conversion Game Modes** (11 mods total) for **CorsixTH v0.70.3** (Lua 5.5), built to feel native at both 640x480 (`ui_scale = 1`) and 4K (`ui_scale = 3`) while keeping savegames 100% vanilla-loadable.
+Unofficial pure-Lua Mod Loader, native Mod Manager UI, HUD Quick-Bar, Main Menu **Game Modes Hub**, seven flagship expansion and QoL mods, and four playable **Total-Conversion Game Modes** (11 mods total) for **CorsixTH v0.70.3** (Lua 5.5), built to feel native at both 640x480 (`ui_scale = 1`) and 4K (`ui_scale = 3`) while keeping savegames 100% vanilla-loadable.
+
+> **Disclaimer:** QuackWorks is an unofficial third-party mod suite for CorsixTH and is not affiliated with, endorsed by, or associated with the CorsixTH project or Electronic Arts. All included Lua code and custom text are original works distributed under the MIT License; no game assets are redistributed.
 
 ## What's Included
 
@@ -44,26 +46,26 @@ Addresses CorsixTH's top-voted community feature requests in one cohesive dashbo
 An endlessly replayable Wave, Mutator, and Perk Draft challenge mode playable on any campaign map, custom level, or sandbox:
 - **Rush Control Panel (`F7`) & Compact HUD Pill**: Start, Pause (cleanly suspending all modifiers), Resume, or Reset a Rush run on any map while tracking Wave, Quarter, countdown, arrival multiplier, active Mutator live Quarter Impact telemetry, stacked Perks, and high score.
 - **6 Quarterly Mutators**: *Flu Surge* (level-valid arrivals + cure bonus), *Heatwave* (counterable ambient warmth + drinks revenue boost), *Power Surge* (accelerated wear, quarterly stipend, faster repairs & repair cash bonuses), *Insurance Boom*, *VIP Audit Season*, and *Research Breakthrough* - each with exact 1:1 documented gameplay mechanics and smooth per-year wave escalation.
-- **Mega-Boss Waves (Wave 3, 6, 9...)**: Every 3rd wave climax triggers an iconic Bullfrog crisis (*The Great Bloaty Blitz*, *Inspector General Audit*, or *Grid Overload Blackout*) awarding permanent **Boss Trophies**, double score, *The Daily Quack* headlines, and **Epic 2-Pick Perk Drafts**.
+- **Mega-Boss Waves (Wave 3, 6, 9...)**: Every 3rd wave climax triggers an iconic hospital crisis (*The Great Bloaty Blitz*, *Inspector General Audit*, or *Grid Overload Blackout*) awarding permanent **Boss Trophies**, double score, *The Daily Quack* headlines, and **Epic 2-Pick Perk Drafts**.
 - **3-Choice Perk Draft Dialog**: Triggers on run start (starter perk), at the end of every survived Rush year, or in read-only **Preview Perks** mode, offering 3 randomly drawn stackable perks (with 1 free reroll per draft and balanced multi-stack caps) from 8 perks: *Turbo Handymen*, *Research Grant*, *Ergonomic Chairs* (Doctors, Nurses & Handymen), *VIP Insurance Deals*, *Heavy-Duty Machinery*, *Fast-Track Residency*, *Hospital Prestige*, and *Bulk Medical Supply*.
 
 ### 4. Living Staff: Class-Authentic Traits, Bios, Career Stats & Hall of Fame (`mods/living_staff/`)
-Turns hospital staff into memorable characters with strictly class-authentic traits, 40 Bullfrog-style bios, live career records, and service medals:
+Turns hospital staff into memorable characters with strictly class-authentic traits, 40 satirical bios, live career records, and service medals:
 - **21 Class-Authentic Gameplay Traits (1-2 per staff, deterministic & zero cross-class nonsense)**:
   - **Receptionist** (zero fatigue/speed/machine traits): *Fast Typist* (+35% check-in), *Warm Welcome* (+15% happiness & calm wait), *Silver Tongue* (+15% GP price tolerance & smoother VIP greeting), *Thrifty* (-35% raise asks), *Desk Gossip* (-15% wage, -20% check-in).
   - **Handyman** (zero medical machine-operation traits): *Master Mechanic* (+30% repair speed & +15% durability restored), *Green Thumb* (+35% plant watering & hydration), *Spotless Sweeper* (+35% floor sweeping), *Brisk Stride* (+20% walk speed), *Caffeine Fiend* (-25% fatigue), *Thrifty*, *Tea Breaker* (-15% wage, +20% fatigue).
   - **Nurse** (Ward, Pharmacy & Fracture Clinic accurate): *Angel of Mercy* (+15% cure success & extra recovery), *Swift Dispenser* (+25% care speed), *Bedside Manner* (+patient happiness & calm wait), *Brisk Stride*, *Caffeine Fiend*, *Thrifty*, *Fussy Care* (-15% wage, -15% care speed).
   - **Doctor** (machines, diagnosis, surgery, research & training): *Sharp Diagnostician* (+20% diagnosis certainty), *Steady Hands* (+15% cure success), *Careful Operator* (-30% medical machine wear), *Born Academic* (+25% trainee learning, +35% Consultant teaching), *Eureka Mind* (+25% research points), *Bedside Manner*, *Brisk Stride*, *Caffeine Fiend*, *Thrifty*, *Heavy-Handed* (-15% wage, +20% machine wear).
-- **Native Staff Management (`F3`) & Actionable Employee Cards**: Docks directly onto **Staff Management (`F3`)** (tracking your selected employee live), **Hire Staff** (previewing traits & Bullfrog bio before hiring), and individual **Staff** dialogs with class-specific 1-click actions (Doctor **Send Train** / **Teach Class** + **Send Rest**, Nurse Energy + **Send Rest**, Handyman **Priority Mode** cycler + **Send Rest**, Receptionist live **Desk Status** & check-in tally).
-- **Mentor Apprenticeships, Staff Chemistry & Commendations**: Doctors trained by your Consultants earn a permanent `+15%` **Protege Legacy** bonus (`Trained by Dr. X`), *Bedside Dream Team* and *Caffeine Synergy* boost shift performance with Bullfrog Staff Room chemistry notes, and individual staff cards offer 1-click **$250 Gold Commendations** and persisted custom **Honorifics**.
+- **Native Staff Management (`F3`) & Actionable Employee Cards**: Docks directly onto **Staff Management (`F3`)** (tracking your selected employee live), **Hire Staff** (previewing traits & bio before hiring), and individual **Staff** dialogs with class-specific 1-click actions (Doctor **Send Train** / **Teach Class** + **Send Rest**, Nurse Energy + **Send Rest**, Handyman **Priority Mode** cycler + **Send Rest**, Receptionist live **Desk Status** & check-in tally).
+- **Mentor Apprenticeships, Staff Chemistry & Commendations**: Doctors trained by your Consultants earn a permanent `+15%` **Protege Legacy** bonus (`Trained by Dr. X`), *Bedside Dream Team* and *Caffeine Synergy* boost shift performance with Staff Room chemistry notes, and individual staff cards offer 1-click **$250 Gold Commendations** and persisted custom **Honorifics**.
 - **Roster & Hall of Fame (`Ctrl+Shift+T`)**: 6 filter tabs (*Hall of Fame*, *All Staff*, *Doctors*, *Nurses*, *Handymen*, *Reception*), top career leaderboard, Inspect Staff shortcut, and stale-safe click-to-jump camera.
 
 ### 5. Rival Hospitals, Medical Market & Dynamic Contracts (`mods/rival_market/`)
 Brings simulated regional competition (`#967`) and mid-game side contracts to Theme Hospital:
 - **Unlocked Vanilla Progress Report (`#967`) & Research Screen Integration**: Enables CorsixTH's disabled competitor buttons (`2..4`) right inside vanilla **Progress Report** so clicking *MULTIVAC*, *COLOSSUS*, or *HAL* updates live win-criteria bars alongside a docked **Rival Intelligence** card, and docks a **Patents & Grants** card onto vanilla **Research Policy** for 1-click patent licensing and research boosts.
-- **Real Campaign AI Rival Sync**: Automatically syncs with real `AIHospital` level competitors (*ORAC*, *COLOSSUS*, *HAL*, *MULTIVAC*, *DEEP THOUGHT*, etc.) paired with Bullfrog Director Archetypes (*Luxury Private*, *Budget Discounter*, *Research Powerhouse*), mirroring stats onto vanilla annual-report fields (and falling back to *St. Greed Private*, *People Clinic*, *Apex Research* on sandbox maps).
+- **Real Campaign AI Rival Sync**: Automatically syncs with real `AIHospital` level competitors (*ORAC*, *COLOSSUS*, *HAL*, *MULTIVAC*, *DEEP THOUGHT*, etc.) paired with 3 Rival Director Archetypes (*Luxury Private*, *Budget Discounter*, *Research Powerhouse*), mirroring stats onto vanilla annual-report fields (and falling back to *St. Greed Private*, *People Clinic*, *Apex Research* on sandbox maps).
 - **Medical Market Actions**: License discovered cures for monthly passive royalties scaled by real Cure Effectiveness %, buy instant research grants, hire class-scaled headhunting specialists (Elite Consultants `$1,400-$2,600`, Veteran Doctors `$800-$1,400`, Senior Nurses `$450-$850`, Master Handymen `$350-$650`, Star Receptionists `$300-$550`), and respond to rival poaching bids on your Consultants.
-- **"The Daily Quack" Hospital Gazette (`Ctrl+Shift+N`) & Rival Diplomacy**: Multi-section 1997 Bullfrog front-page newspaper printing dynamic headlines, monthly rival scandals, all-time hospital records, and cross-mod `gazette_news` dispatches from all 7 mods, plus **Medical Alliances** (`+15%` royalties/trials & anti-poaching) and **Counter-PR Campaigns** (`+25 Rep` + front-page scoop).
+- **"The Daily Quack" Hospital Gazette (`Ctrl+Shift+N`) & Rival Diplomacy**: Multi-section 1997-style front-page newspaper printing dynamic headlines, monthly rival scandals, all-time hospital records, and cross-mod `gazette_news` dispatches from all 7 mods, plus **Medical Alliances** (`+15%` royalties/trials & anti-poaching) and **Counter-PR Campaigns** (`+25 Rep` + front-page scoop).
 - **4 Dynamic Side Contracts & Events**: *Overflow Patient Transfer* (prioritizes diseases with built cure rooms and flags unbuilt ones), *Clinical Trial Grant* (timed cure target for cash + visible `+10%` cure effectiveness), *TV Documentary Crew* (45-day zero-death filming audit with `+15%` publicity arrivals), and *Equipment Liquidation Auction* (discounted `+25%` fleet-wide machine refurbishment or bulk research).
 
 ### 6. Visual Juice, Floating Feedback & Day/Night Shift Cycle (`mods/visual_juice/`)
@@ -72,8 +74,8 @@ Crisp in-world visual feedback, translucent atmospheric shift lighting, and quic
 - **World-Space Floating Popups**: Smooth rising, fading pill popups rendered strictly above the hospital map and below all UI windows at `ui_scale = 1/2/3` with combined exact post-bonus cure payouts (`+$450 CURED!`), machine repairs (`REPAIRED!`), staff promotions (`PROMOTED!`), VIP awards, and cross-mod events from all 7 mods (skipping `$0` checks, capped at 20 active popups, 100% transient).
 - **Settings & Quick Speed Toggle**: Toggle popup categories, Shift Cycle mode & preview, cycle duration and style presets, spawn sample popups, or switch between **Tactical Slow**, **Normal Speed**, and **Turbo 5x** (safely restoring vanilla tick rate before saves).
 
-### 7. Bullfrog Disease Expansion (`mods/bullfrog_diseases/`)
-Adds 6 brand-new, save-safe, animation-verified 1997 Bullfrog multi-stage conditions directly into CorsixTH's real disease system (`TheApp.diseases`, `Drug Casebook`, `Clinical Trials`, `Emergencies`):
+### 7. Strange Symptoms (`mods/strange_symptoms/`)
+Adds 6 brand-new, save-safe, animation-verified 1997-style multi-stage conditions directly into CorsixTH's real disease system (`TheApp.diseases`, `Drug Casebook`, `Clinical Trials`, `Emergencies`):
 - **6 Multi-Stage Conditions**: *Chronic Indecision* (`Psych -> Ward`), *Acute Stage Fright* (`Pharmacy -> Psych`, transparent visuals), *Heavy Metal Toxicity* (`Decontamination -> Ward`, glowing effect), *Terminal Bureaucracy* (`Ward -> Op. Theatre`), *Disco Fever* (`Fracture Clinic -> Psych`), and *Soda Geyser* (`Inflation -> Pharmacy`, swollen head).
 - **Disease Codex (`Ctrl+Shift+D`) & Drug Casebook Guide**: Browse all 6 conditions, toggle individual diseases on/off, spawn test patients in Free Build, view a docked **Multi-Stage Cure Guide** inside vanilla `UICasebook`, and automatically publish first-discovery headlines to *The Daily Quack*.
 
@@ -109,11 +111,11 @@ Reworks Theme Hospital's fixed room progression into a replayable roguelite deck
 
 | Hotkey | Action | Scope |
 | --- | --- | --- |
-| `F9` | Toggle CorsixTH+ Mod Manager | Main Menu & In-Game |
-| `Ctrl+Shift+B` | Toggle CorsixTH+ Native HUD Quick-Bar | In-Game |
+| `F9` | Toggle QuackWorks Mod Manager | Main Menu & In-Game |
+| `Ctrl+Shift+B` | Toggle QuackWorks Native HUD Quick-Bar | In-Game |
 | `Ctrl+Shift+V` | Cycle Floor Heatmaps (Thermal / Queues / Hygiene / Zones / OFF) | In-Game |
 | `Ctrl+Shift+N` | Toggle *The Daily Quack* Hospital Gazette | In-Game |
-| `Ctrl+Shift+D` | Toggle Bullfrog Disease Expansion Codex | In-Game |
+| `Ctrl+Shift+D` | Toggle Strange Symptoms Disease Codex | In-Game |
 | `Ctrl+Shift+1` | Toggle 911 Trauma Command HUD (when mode active) | In-Game |
 | `Ctrl+Shift+2` | Toggle Back-Alley Syndicate HUD (when mode active) | In-Game |
 | `Ctrl+Shift+3` | Toggle Chief Surgeon RPG Command (when mode active) | In-Game |

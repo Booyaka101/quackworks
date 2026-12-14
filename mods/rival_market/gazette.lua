@@ -1,4 +1,4 @@
--- The Daily Quack: 1997 Bullfrog-Style Hospital Gazette & Chronicle Engine
+-- The Daily Quack: 1997-Style Hospital Gazette & Chronicle Engine
 -- Subscribes to cross-mod "gazette_news" events, generates witty Rival Gossip,
 -- tracks All-Time Hospital Records, and persists cleanly inside Rivals state.
 
@@ -8,7 +8,7 @@ local M = {}
 
 local MAX_FEED = Rivals.MAX_GAZETTE_FEED or 24
 
--- 12 authentic 1997 Bullfrog-style rival scandal & gossip dispatches
+-- 12 satirical 1997-style rival scandal & gossip dispatches
 -- Each has a crisp short line (<= 34 chars for UI column) and full hilarious story for tooltip!
 local GOSSIP_TEMPLATES = {
   {
@@ -184,7 +184,7 @@ end
 -- Normalize cross-mod "gazette_news" payloads (supports table or plain string!)
 local function normalizeTag(raw_tag, raw_source)
   local t = Rivals.safeFontText(raw_tag or raw_source or "NEWS"):upper()
-  if t:find("DISEASE") or t:find("BULLFROG") then return "DISEASE" end
+  if t:find("DISEASE") or t:find("SYMPTOM") or t:find("STRANGE") then return "DISEASE" end
   if t:find("STAFF") or t:find("MEDAL") or t:find("PRODIGY") then return "STAFF" end
   if t:find("WING") or t:find("BLUEPRINT") or t:find("EXPAN") then return "WING" end
   if t:find("BOSS") or t:find("RUSH") then return "BOSS" end

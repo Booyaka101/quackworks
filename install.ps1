@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Installs the CorsixTH+ Mod Loader and all mods in mods\ into CorsixTH v0.70.3.
+  Installs the QuackWorks Mod Loader and all mods in mods\ into CorsixTH v0.70.3.
 
 .DESCRIPTION
   1. Backs up vanilla CorsixTH.lua to CorsixTH.lua.vanilla (once; never overwrites an existing backup).
@@ -15,7 +15,7 @@
   Path to the CorsixTH user data directory (default: %APPDATA%\CorsixTH).
 
 .PARAMETER Status
-  Inspect and print current CorsixTH+ installation status (backup, bootstrap, loader files, and enabled mods) without modifying any files.
+  Inspect and print current QuackWorks installation status (backup, bootstrap, loader files, and enabled mods) without modifying any files.
 #>
 [CmdletBinding()]
 param(
@@ -37,15 +37,17 @@ $LuaDestDir   = Join-Path $GameDir "Lua"
 $ModsDestDir  = Join-Path $AppDataDir "Mods"
 $DataDestDir  = Join-Path $AppDataDir "ModData"
 
-$StartMarker  = "-- >>> CORSIXTH-PLUS MOD LOADER START >>>"
-$EndMarker    = "-- <<< CORSIXTH-PLUS MOD LOADER END <<<"
+$StartMarker       = "-- >>> QUACKWORKS MOD LOADER START >>>"
+$EndMarker         = "-- <<< QUACKWORKS MOD LOADER END <<<"
+$LegacyStartMarker = "-- >>> CORSIXTH-PLUS MOD LOADER START >>>"
+$LegacyEndMarker   = "-- <<< CORSIXTH-PLUS MOD LOADER END <<<"
 
 $BootstrapBlock = @"
 $StartMarker
 do
   local _ml_ok, _ml_err = pcall(corsixth.require, "mod_loader")
   if not _ml_ok then
-    print("[CorsixTH+] Warning: Failed to load mod_loader: " .. tostring(_ml_err))
+    print("[QuackWorks] Warning: Failed to load mod_loader: " .. tostring(_ml_err))
   end
 end
 $EndMarker
@@ -62,14 +64,21 @@ function Write-Utf8NoBom {
 
 function Remove-BootstrapBlock {
   param([string]$Text)
-  $pattern = "(?ms)[ \t]*\r?\n?" + [regex]::Escape($StartMarker) + ".*?" + [regex]::Escape($EndMarker) + "\r?\n?"
-  return [regex]::Replace($Text, $pattern, "`r`n")
+  $result = $Text
+  foreach ($pair in @(
+    @($StartMarker, $EndMarker),
+    @($LegacyStartMarker, $LegacyEndMarker)
+  )) {
+    $pattern = "(?ms)[ \t]*\r?\n?" + [regex]::Escape($pair[0]) + ".*?" + [regex]::Escape($pair[1]) + "\r?\n?"
+    $result = [regex]::Replace($result, $pattern, "`r`n")
+  }
+  return $result
 }
 
 $LoaderFiles = @("mod_loader.lua", "mod_manager_dialog.lua", "hud_quickbar.lua", "game_modes_dialog.lua")
 
 function Show-InstallStatus {
-  Write-Host "=== CorsixTH+ Status ===" -ForegroundColor Cyan
+  Write-Host "=== QuackWorks Status ===" -ForegroundColor Cyan
   Write-Host "Game dir:    $GameDir"
   Write-Host "AppData dir: $AppDataDir"
 
@@ -157,7 +166,7 @@ if ($Status) {
   return
 }
 
-Write-Host "=== CorsixTH+ Installer ===" -ForegroundColor Cyan
+Write-Host "=== QuackWorks Installer ===" -ForegroundColor Cyan
 Write-Host "Game dir:    $GameDir"
 Write-Host "AppData dir: $AppDataDir"
 
@@ -179,8 +188,8 @@ foreach ($file in $LoaderFiles) {
 # 2. Backup vanilla CorsixTH.lua once (never overwrite an existing backup)
 if (-not (Test-Path -LiteralPath $VanillaBak -PathType Leaf)) {
   $currentText = [System.IO.File]::ReadAllText($CorsixLua)
-  if ($currentText.Contains($StartMarker)) {
-    Write-Warning "CorsixTH.lua already contains a CorsixTH+ block, but CorsixTH.lua.vanilla was missing. Reconstructing clean vanilla backup."
+  if ($currentText.Contains($StartMarker) -or $currentText.Contains($LegacyStartMarker)) {
+    Write-Warning "CorsixTH.lua already contains a QuackWorks loader block, but CorsixTH.lua.vanilla was missing. Reconstructing clean vanilla backup."
     $cleanText = Remove-BootstrapBlock -Text $currentText
     Write-Utf8NoBom -Path $VanillaBak -Content $cleanText
   } else {
@@ -210,7 +219,7 @@ if ($markerCount -ne 1) {
 }
 
 Write-Utf8NoBom -Path $CorsixLua -Content $patchedText
-Write-Host "[OK] Injected CorsixTH+ bootstrap into $CorsixLua" -ForegroundColor Green
+Write-Host "[OK] Injected QuackWorks bootstrap into $CorsixLua" -ForegroundColor Green
 
 # 4. Copy loader files into <GameDir>\Lua\
 foreach ($file in $LoaderFiles) {
@@ -229,13 +238,25 @@ if (-not (Test-Path -LiteralPath $DataDestDir -PathType Container)) {
 }
 
 # 6. Copy all mods from mods\* into AppData\CorsixTH\Mods\<id>\
-# Track CorsixTH+-managed mod folders so removed official mods are cleaned up
-# without ever deleting third-party user mods.
-$ManagedFile = Join-Path $AppDataDir ".corsixth_plus_managed.txt"
-$prevManaged = @()
-if (Test-Path -LiteralPath $ManagedFile -PathType Leaf) {
-  $prevManaged = @(Get-Content -LiteralPath $ManagedFile | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
+# Migrate legacy ModData folder (bullfrog_diseases -> strange_symptoms) once if present
+$LegacyModData = Join-Path $DataDestDir "bullfrog_diseases"
+$NewModData    = Join-Path $DataDestDir "strange_symptoms"
+if ((Test-Path -LiteralPath $LegacyModData -PathType Container) -and -not (Test-Path -LiteralPath $NewModData -PathType Container)) {
+  Copy-Item -LiteralPath $LegacyModData -Destination $NewModData -Recurse -Force
+  Write-Host "[OK] Migrated ModData: bullfrog_diseases -> strange_symptoms" -ForegroundColor Green
 }
+
+# Track QuackWorks-managed mod folders so removed official mods are cleaned up
+# without ever deleting third-party user mods.
+$ManagedFile       = Join-Path $AppDataDir ".quackworks_managed.txt"
+$LegacyManagedFile = Join-Path $AppDataDir ".corsixth_plus_managed.txt"
+$prevManaged = @()
+foreach ($mf in @($ManagedFile, $LegacyManagedFile)) {
+  if (Test-Path -LiteralPath $mf -PathType Leaf) {
+    $prevManaged += @(Get-Content -LiteralPath $mf | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
+  }
+}
+$prevManaged = @($prevManaged | Select-Object -Unique)
 
 $installedMods = @()
 if (Test-Path -LiteralPath $ModsSrcDir -PathType Container) {
@@ -263,11 +284,14 @@ foreach ($oldMod in $prevManaged) {
     $staleDir = Join-Path $ModsDestDir $oldMod
     if (Test-Path -LiteralPath $staleDir -PathType Container) {
       Remove-Item -LiteralPath $staleDir -Recurse -Force
-      Write-Host "[OK] Removed stale CorsixTH+ mod: $oldMod" -ForegroundColor Yellow
+      Write-Host "[OK] Removed stale QuackWorks mod: $oldMod" -ForegroundColor Yellow
     }
   }
 }
 Write-Utf8NoBom -Path $ManagedFile -Content (($installedMods -join "`r`n") + "`r`n")
+if (Test-Path -LiteralPath $LegacyManagedFile -PathType Leaf) {
+  Remove-Item -LiteralPath $LegacyManagedFile -Force
+}
 
 Write-Host ""
 Write-Host "Installation complete!" -ForegroundColor Cyan

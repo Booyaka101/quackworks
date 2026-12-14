@@ -1,5 +1,5 @@
 -- Living Staff: Entrypoint, Class-Authentic Trait Hooks, Dialog Docking & Lifecycle
--- Flagship Mod 4 for CorsixTH+ (CorsixTH v0.70.3, Lua 5.5)
+-- Flagship Mod 4 for QuackWorks (CorsixTH v0.70.3, Lua 5.5)
 -- 100% strict.lua, persistance.lua, Map Editor, and Font01V safe.
 
 local Traits = ModLoader.requireModFile("living_staff", "traits.lua")
@@ -953,7 +953,7 @@ local UIStaffManagement = rawget(_G, "UIStaffManagement")
 local using_shared_dock = (type(ModLoader.attachDockCard) == "function")
 
 if using_shared_dock then
-  -- 1. Hire Staff candidate traits & Bullfrog bio card
+  -- 1. Hire Staff candidate traits & personality bio card
   ModLoader.attachDockCard(MOD_ID, {
     host_class = "UIHireStaff",
     side = "right",

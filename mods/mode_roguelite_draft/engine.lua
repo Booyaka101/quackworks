@@ -1273,8 +1273,8 @@ function M.installHooks()
       if not patient and hosp and hosp.hasReceptionDesk and hosp:hasReceptionDesk(true)
           and self.spawn_points and #self.spawn_points > 0 then
         local spawn_pool = curable
-        local bd_engine = ModLoader.isModEnabled and ModLoader.isModEnabled("bullfrog_diseases")
-            and ModLoader.requireModFile("bullfrog_diseases", "engine.lua")
+        local bd_engine = ModLoader.isModEnabled and ModLoader.isModEnabled("strange_symptoms")
+            and ModLoader.requireModFile("strange_symptoms", "engine.lua")
         if bd_engine and type(bd_engine.buildFilteredAvailableDiseases) == "function" then
           spawn_pool = bd_engine.buildFilteredAvailableDiseases(curable) or curable
         end

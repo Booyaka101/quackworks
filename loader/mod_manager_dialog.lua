@@ -1,4 +1,4 @@
---[[ CorsixTH+ Mod Manager Dialog
+--[[ QuackWorks Mod Manager Dialog
   Native UIResizable dialog for viewing, enabling/disabling, and inspecting
   mods managed by ModLoader.
 
@@ -79,7 +79,7 @@ function UIModManager:UIModManager(ui, mode)
 
   -- Title bar + HUD Quick-Bar toggle button
   local title_panel = self:addBevelPanel(15, 12, WIN_W - 156, 22, COL.title)
-  title_panel:setLabel("CorsixTH+ Mod Manager  (F9)")
+  title_panel:setLabel("QuackWorks Mod Manager  (F9)")
   title_panel.lowered = true
 
   self.hudbar_panel = self:addBevelPanel(WIN_W - 135, 12, 120, 22, COL.check_on)
@@ -360,7 +360,7 @@ function UIModManager:refreshDetails()
     self.detail_desc:setLabel({
       "No mods were found in your CorsixTH Mods folder.",
       "",
-      "Run install.ps1 to install CorsixTH+ mods, then restart CorsixTH.",
+      "Run install.ps1 to install QuackWorks mods, then restart CorsixTH.",
     }, nil, "left")
     return
   end

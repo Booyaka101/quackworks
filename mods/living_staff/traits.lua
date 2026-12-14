@@ -1,4 +1,4 @@
--- Living Staff: Class-Authentic Personality Traits, Bullfrog Bios & Helpers
+-- Living Staff: Class-Authentic Personality Traits, Bios & Helpers
 -- 100% faithful to Theme Hospital / CorsixTH v0.70.3 simulation:
 --   - Receptionists NEVER roll fatigue, walking speed, or machine traits.
 --   - Handymen NEVER roll medical machine-operation traits.
@@ -326,7 +326,7 @@ for _, cls in ipairs({ "Doctor", "Nurse", "Handyman", "Receptionist" }) do
 end
 
 --------------------------------------------------------------------------------
--- Bullfrog-Style Class-Authentic Staff Bios (<= 39 chars, 100% Font01V-safe)
+-- 1997-Style Class-Authentic Staff Bios (<= 39 chars, 100% Font01V-safe)
 --------------------------------------------------------------------------------
 
 local CLASS_BIOS = {
@@ -585,7 +585,7 @@ function M.rollTraitsDeterministic(cls, profile_key, no_drawbacks)
   return { t1, t2 }
 end
 
---! Returns a deterministic, class-authentic 1-line Bullfrog-style bio.
+--! Returns a deterministic, class-authentic 1-line satirical bio.
 function M.getBio(staff_or_profile)
   local profile = M.getProfile(staff_or_profile)
   if not profile then

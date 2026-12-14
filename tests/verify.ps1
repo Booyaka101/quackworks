@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Verification harness for CorsixTH+ (Lua 5.5 syntax, manifests, strict.lua lints,
+    Verification harness for QuackWorks (Lua 5.5 syntax, manifests, strict.lua lints,
     install idempotency, live CorsixTH launch, gamelog audit, and optional E2E UI/save-load test).
 #>
 [CmdletBinding()]
@@ -139,7 +139,7 @@ function Inspect-ProcessLogs([string]$LogPath, [string]$StdOutPath, [string]$Std
 Write-Section "1. Lua 5.5 Syntax, Manifest & Strict Lints"
 $pyArgs = @($LuaCheckPy, "--repo", $RepoDir, "--lua-dll", $LuaDll)
 if ($RequireAllMods) {
-    $pyArgs += @("--require-mods", "room_blueprints,director_qol,hospital_rush,living_staff,rival_market,visual_juice,bullfrog_diseases,mode_trauma_911,mode_black_market,mode_chief_rpg,mode_roguelite_draft")
+    $pyArgs += @("--require-mods", "room_blueprints,director_qol,hospital_rush,living_staff,rival_market,visual_juice,strange_symptoms,mode_trauma_911,mode_black_market,mode_chief_rpg,mode_roguelite_draft")
 }
 $pyOut = & python @pyArgs 2>&1
 $pyExit = $LASTEXITCODE
@@ -224,8 +224,8 @@ if (-not (Test-Path $installScript)) {
 if (-not $SkipLive -and $script:Failures.Count -eq 0) {
     Write-Section "3. Live CorsixTH Clean Boot (Main Menu)"
     $startUtc = [DateTime]::UtcNow
-    $bootOut = Join-Path $env:TEMP "corsixth_plus_boot_stdout.log"
-    $bootErr = Join-Path $env:TEMP "corsixth_plus_boot_stderr.log"
+    $bootOut = Join-Path $env:TEMP "quackworks_boot_stdout.log"
+    $bootErr = Join-Path $env:TEMP "quackworks_boot_stderr.log"
     if (Test-Path $bootOut) { Remove-Item $bootOut -Force }
     if (Test-Path $bootErr) { Remove-Item $bootErr -Force }
 
@@ -270,7 +270,7 @@ if ($E2E -and $script:Failures.Count -eq 0) {
         Add-Failure "E2E driver template not found at $driverTemplateDir"
     } else {
         if (-not $ScreenshotDir) {
-            $ScreenshotDir = Join-Path $env:TEMP "corsixth_plus_e2e_shots"
+            $ScreenshotDir = Join-Path $env:TEMP "quackworks_e2e_shots"
         }
         if (-not (Test-Path $ScreenshotDir)) {
             New-Item -ItemType Directory -Path $ScreenshotDir -Force | Out-Null
@@ -289,11 +289,11 @@ if ($E2E -and $script:Failures.Count -eq 0) {
             Add-Failure "E2E: No savegame found under $SavesDir\Autosaves"
         } else {
             $stagedDriverDir = Join-Path $ModsDir "_verify_driver"
-            $reportPath = Join-Path $env:TEMP "corsixth_plus_e2e_report.txt"
+            $reportPath = Join-Path $env:TEMP "quackworks_e2e_report.txt"
             $cfgLuaPath = Join-Path $stagedDriverDir "config_generated.lua"
             $testSavePath = Join-Path $SavesDir "_verify_roundtrip.sav"
-            $e2eOut = Join-Path $env:TEMP "corsixth_plus_e2e_stdout.log"
-            $e2eErr = Join-Path $env:TEMP "corsixth_plus_e2e_stderr.log"
+            $e2eOut = Join-Path $env:TEMP "quackworks_e2e_stdout.log"
+            $e2eErr = Join-Path $env:TEMP "quackworks_e2e_stderr.log"
             $tmpE2eCfg = Join-Path $AppDataDir "_verify_e2e_config.txt"
             $origCfg = Join-Path $AppDataDir "config.txt"
             $enabledPath = Join-Path $AppDataDir "mods_enabled.lua"
@@ -304,7 +304,7 @@ if ($E2E -and $script:Failures.Count -eq 0) {
             $clipboardBackup = $null
             try { $clipboardBackup = Get-Clipboard -Raw -ErrorAction SilentlyContinue } catch {}
             $modDataDir = Join-Path $AppDataDir "ModData"
-            $modDataBackup = Join-Path $env:TEMP "corsixth_plus_moddata_backup"
+            $modDataBackup = Join-Path $env:TEMP "quackworks_moddata_backup"
             if (Test-Path $modDataBackup) { Remove-Item $modDataBackup -Recurse -Force -ErrorAction SilentlyContinue }
             if (Test-Path $modDataDir) { Copy-Item -Path $modDataDir -Destination $modDataBackup -Recurse -Force }
 

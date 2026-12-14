@@ -1,4 +1,4 @@
--- Bullfrog Disease Expansion: 6 Authentic 1997 Multi-Stage Conditions
+-- Strange Symptoms: 6 Original 1997-Style Multi-Stage Conditions
 -- Every diagnosis_rooms and treatment_rooms chain is verified against CorsixTH v0.70.3
 -- patient animation tables, Hospital casebook logic, and persistance.lua permanent objects.
 
@@ -217,7 +217,7 @@ function M.buildDiseaseTable(spec)
     treatment_rooms = copyArray(spec.treatment_rooms),
     initPatient = spec.initPatient,
     -- Metadata ignored by CorsixTH engine, useful for UI & tests:
-    is_bullfrog_mod = true,
+    is_custom_mod = true,
     default_cure_price = spec.cure_price,
     research_reqd = spec.research_reqd,
     max_diag_diff = spec.max_diag_diff,

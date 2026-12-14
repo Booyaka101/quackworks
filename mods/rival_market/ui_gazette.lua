@@ -1,4 +1,4 @@
--- The Daily Quack: Native 1997 Bullfrog Hospital Gazette UIResizable Dialog (Ctrl+Shift+N)
+-- The Daily Quack: Native 1997 Hospital Gazette UIResizable Dialog (Ctrl+Shift+N)
 -- Dimensions: 580x420 logical pixels (crisp at ui_scale = 1, 2, 3 on 4K).
 -- 100% strict.lua, persistance.lua (mod_transient = true, zero closures), and Font01V-safe ASCII.
 
@@ -6,7 +6,7 @@ local Rivals = ModLoader.requireModFile("rival_market", "rivals.lua")
 local Gazette = ModLoader.requireModFile("rival_market", "gazette.lua")
 local UIRivalMarket = ModLoader.requireModFile("rival_market", "ui_market.lua")
 
--- Vintage 1997 Bullfrog Newsprint Palette (high-contrast dark sepia/burgundy for white Font01V text)
+-- Vintage 1997 Newsprint Palette (high-contrast dark sepia/burgundy for white Font01V text)
 local col_bg = { red = 62, green = 52, blue = 42 }
 local col_masthead = { red = 112, green = 38, blue = 38 }
 local col_dateline = { red = 48, green = 40, blue = 32 }

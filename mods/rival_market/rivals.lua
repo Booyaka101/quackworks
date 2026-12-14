@@ -28,7 +28,7 @@ M.ALLIANCE_COST = ALLIANCE_COST
 M.COUNTER_PR_COST = COUNTER_PR_COST
 M.COUNTER_PR_REP_GAIN = COUNTER_PR_REP_GAIN
 
--- 3 authentic Bullfrog Director Archetypes (used with real AIHospital rivals or fallback rivals on sandbox maps)
+-- 3 Satirical Rival Director Archetypes (used with real AIHospital rivals or fallback rivals on sandbox maps)
 local RIVAL_ARCHETYPES = {
   {
     id = "st_greed",
@@ -1919,7 +1919,7 @@ function M.onEndMonth(world)
   local p_cured = tonumber(hosp.num_cured) or 0
   local p_disc = (hosp.discovered_diseases and #hosp.discovered_diseases) or 1
 
-  -- 1. Simulate each rival hospital according to its Bullfrog Director Archetype
+  -- 1. Simulate each rival hospital according to its Director Archetype
   for _, rv in ipairs(state.rivals) do
     local tpl = ARCHETYPE_BY_ID[rv.id] or ARCHETYPE_BY_KEY[rv.archetype] or RIVAL_ARCHETYPES[1]
     local cured_gain = math.max(2, math.floor(tpl.cured_rate * (0.7 + math.random() * 0.6) + p_cured * 0.04))

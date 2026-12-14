@@ -5,7 +5,7 @@ return {
   id = "mode_roguelite_draft",
   name = "Roguelite Draft Climb",
   version = "1.0.0",
-  author = "CorsixTH+",
+  author = "QuackWorks",
   description = "Total-Conversion Mode: Locked tech tree, 3-choice Department Packs, 8 Relics, and escalating Cure Stages (Hotkey: Ctrl+Shift+4).",
   default_enabled = true,
   entry = "init.lua",

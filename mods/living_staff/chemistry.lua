@@ -7,7 +7,7 @@ local Traits = ModLoader.requireModFile("living_staff", "traits.lua")
 
 local M = {}
 
--- Curated Bullfrog-style trait-pair chemistry notes (<= 39 chars, 100% Font01V-safe)
+-- Curated retro-sim trait-pair chemistry notes (<= 39 chars, 100% Font01V-safe)
 local PAIR_NOTES = {
   ["spotless_sweeper+tea_breaker"] = "Glared at crumbs near the pool table.",
   ["caffeine_fiend+tea_breaker"] = "Debated espresso vs builder's tea.",
@@ -140,7 +140,7 @@ local function lookupPairNote(ids_a, ids_b)
 end
 
 --! Evaluates staff resting together in Staff Rooms (or active hospital colleagues)
---! and produces witty Bullfrog-style chemistry notes + optional Gazette dispatch.
+--! and produces witty chemistry notes + optional Gazette dispatch.
 function M.evaluateDailyChemistry(hospital, career_mod, day_stamp)
   if not hospital or type(hospital.staff) ~= "table" then
     return 0

@@ -1,14 +1,14 @@
--- Bullfrog Disease Expansion (id = "bullfrog_diseases") - Mod Entry Point
--- Registers 6 authentic 1997 multi-stage diseases in TheApp.diseases, hooks level init /
+-- Strange Symptoms (id = "strange_symptoms") - Mod Entry Point
+-- Registers 6 original 1997-style multi-stage diseases in TheApp.diseases, hooks level init /
 -- spawning / discovery / Casebook dock card, and wires Ctrl+Shift+D + Mods menu + HUD pill.
 
-local Diseases = ModLoader.requireModFile("bullfrog_diseases", "diseases.lua")
-local Engine = ModLoader.requireModFile("bullfrog_diseases", "engine.lua")
-local UI = ModLoader.requireModFile("bullfrog_diseases", "ui_diseases.lua")
+local Diseases = ModLoader.requireModFile("strange_symptoms", "diseases.lua")
+local Engine = ModLoader.requireModFile("strange_symptoms", "engine.lua")
+local UI = ModLoader.requireModFile("strange_symptoms", "ui_diseases.lua")
 local UIModDiseases = UI.UIModDiseases
 local UICasebookExpansionCard = UI.UICasebookExpansionCard
 
-local MOD_ID = "bullfrog_diseases"
+local MOD_ID = "strange_symptoms"
 local hooks_installed = false
 
 local function isGameplayUI(ui)
@@ -102,7 +102,7 @@ local function installHooks()
     end, MOD_ID)
   end
 
-  -- Emit "gazette_news" when a Bullfrog Expansion disease is first discovered
+  -- Emit "gazette_news" when a Strange Symptoms disease is first discovered
   if ResearchCls and type(ResearchCls.discoverDisease) == "function" then
     ModLoader.wrapMethod(ResearchCls, "discoverDisease", function(orig, self, disease, ...)
       local r1, r2 = orig(self, disease, ...)
@@ -159,12 +159,12 @@ ModLoader.on("save_pre", function(app)
 end, MOD_ID)
 
 -- Hotkey: Ctrl+Shift+D
-ModLoader.registerHotkey("d", { "ctrl", "shift" }, "Bullfrog Disease Codex", function(ui)
+ModLoader.registerHotkey("d", { "ctrl", "shift" }, "Strange Symptoms Codex", function(ui)
   return toggleDiseasesWindow(ui)
 end, { ingame_only = true, mod_id = MOD_ID })
 
 -- Mods menu action
-ModLoader.addMenuAction("Bullfrog Diseases (Ctrl+Shift+D)", function(ui)
+ModLoader.addMenuAction("Strange Symptoms (Ctrl+Shift+D)", function(ui)
   toggleDiseasesWindow(ui)
 end, { mod_id = MOD_ID })
 
@@ -215,12 +215,12 @@ if type(ModLoader.registerHudPill) == "function" then
     end,
     tooltip = function(ui, world)
       if not world then
-        return "Open Bullfrog Disease Expansion Codex (Ctrl+Shift+D)"
+        return "Open Strange Symptoms Codex (Ctrl+Shift+D)"
       end
       local hosp = (ui and ui.hospital) or (world.getLocalPlayerHospital and world:getLocalPlayerHospital())
       local sum = Engine.getCodexSummary(world, hosp)
       return ModLoader.sanitizeFont01V(string.format(
-        "Bullfrog Diseases (Ctrl+Shift+D): %d active on level, %d of %d discovered, %d enabled",
+        "Strange Symptoms (Ctrl+Shift+D): %d active on level, %d of %d discovered, %d enabled",
         sum.active_count, sum.discovered_count, sum.total_count, sum.enabled_count
       ))
     end,
@@ -230,7 +230,7 @@ if type(ModLoader.registerHudPill) == "function" then
   })
 end
 
-ModLoader.log(MOD_ID, "Bullfrog Disease Expansion initialized (6 multi-stage conditions, Ctrl+Shift+D).")
+ModLoader.log(MOD_ID, "Strange Symptoms initialized (6 multi-stage conditions, Ctrl+Shift+D).")
 
 return {
   Diseases = Diseases,

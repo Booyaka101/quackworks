@@ -1,4 +1,4 @@
--- Room Blueprints & Relocator (Flagship Mod 1 for CorsixTH+)
+-- Room Blueprints & Relocator (Flagship Mod 1 for QuackWorks)
 -- Entry point: manages persistent blueprint library, hotkeys, menu actions,
 -- interactive map overlays, and safe room evacuation/relocation lifecycle.
 

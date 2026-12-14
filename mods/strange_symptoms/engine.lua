@@ -1,9 +1,9 @@
--- Bullfrog Disease Expansion: Engine Integration, Level Sync, Persistence & Gazette Hooks
+-- Strange Symptoms: Engine Integration, Level Sync, Persistence & Gazette Hooks
 -- 100% strict.lua, persistance.lua, and Font01V-safe ASCII.
 
-local Diseases = ModLoader.requireModFile("bullfrog_diseases", "diseases.lua")
+local Diseases = ModLoader.requireModFile("strange_symptoms", "diseases.lua")
 
-local MOD_ID = "bullfrog_diseases"
+local MOD_ID = "strange_symptoms"
 local SETTINGS_FILE = "settings.lua"
 
 local M = {}
@@ -79,7 +79,7 @@ function M.hasDisabledCustomDisease()
   return false
 end
 
---! Registers all 6 Bullfrog diseases into TheApp.diseases (both array and string-keyed
+--! Registers all 6 Strange Symptoms diseases into TheApp.diseases (both array and string-keyed
 --! so persistance.lua MakePermanentObjectsTable marks every disease & initPatient permanent).
 function M.registerDiseases(app)
   local target_app = app or rawget(_G, "TheApp")
@@ -495,7 +495,7 @@ function M.spawnTestPatient(world, disease_id)
   return patient, nil
 end
 
---! Emits a "gazette_news" story when a Bullfrog Expansion disease is first discovered.
+--! Emits a "gazette_news" story when a Strange Symptoms disease is first discovered.
 function M.onDiseaseDiscovered(research_dept, disease)
   if not disease or not Diseases.isCustomDisease(disease.id) then
     return

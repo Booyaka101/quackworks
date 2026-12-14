@@ -1,4 +1,4 @@
---[[ CorsixTH+ Mod Loader
+--[[ QuackWorks Mod Loader
   Minimal, fault-isolated, save-game-safe mod loader for CorsixTH v0.70.3 (Lua 5.5).
 
   Discovers mods in %APPDATA%\CorsixTH\Mods\<id>\ (with mod.lua manifest),
@@ -2497,7 +2497,7 @@ local function installCoreHooks()
       if ModLoader.hasPendingRestart() then return "warn" end
       return false
     end,
-    tooltip = "Open CorsixTH+ Mod Manager (F9)",
+    tooltip = "Open QuackWorks Mod Manager (F9)",
     on_click = function(ui)
       ModLoader.openModManager(ui, "game")
     end,
@@ -2687,12 +2687,12 @@ local function installCoreHooks()
         self:addBevelPanel(20, insert_y, 160, btn_h, { red = 114, green = 158, blue = 132 })
             :setLabel(modes_label)
             :makeButton(0, 0, 160, btn_h, nil, self.buttonGameModes)
-            :setTooltip("Launch CorsixTH+ Total-Conversion Game Modes")
+            :setTooltip("Launch QuackWorks Total-Conversion Game Modes")
 
         self:addBevelPanel(20, insert_y + step, 160, btn_h, Colours.PanelDefault)
             :setLabel(mods_label)
             :makeButton(0, 0, 160, btn_h, nil, self.buttonMods)
-            :setTooltip("Manage CorsixTH+ mods (F9)")
+            :setTooltip("Manage QuackWorks mods (F9)")
 
         self.no_menu_entries = (self.no_menu_entries or 0) + 2
       else
@@ -2707,12 +2707,12 @@ local function installCoreHooks()
         self:addBevelPanel(20, insert_y, 78, btn_h, { red = 114, green = 158, blue = 132 })
             :setLabel("Modes")
             :makeButton(0, 0, 78, btn_h, nil, self.buttonGameModes)
-            :setTooltip("Launch CorsixTH+ Total-Conversion Game Modes")
+            :setTooltip("Launch QuackWorks Total-Conversion Game Modes")
 
         self:addBevelPanel(102, insert_y, 78, btn_h, Colours.PanelDefault)
             :setLabel("Mods")
             :makeButton(0, 0, 78, btn_h, nil, self.buttonMods)
-            :setTooltip("Manage CorsixTH+ mods (F9)")
+            :setTooltip("Manage QuackWorks mods (F9)")
 
         self.no_menu_entries = (self.no_menu_entries or 0) + 1
       end
@@ -3101,7 +3101,7 @@ function ModLoader._bootstrap(app)
   if bootstrapped then return end
   bootstrapped = true
 
-  ModLoader.log(nil, "Bootstrapping CorsixTH+ Mod Loader...")
+  ModLoader.log(nil, "Bootstrapping QuackWorks Mod Loader...")
   resolveUserDataDir()
   discoverMods()
   installCoreHooks()
