@@ -4,7 +4,7 @@
 return {
   id = "hospital_rush",
   name = "Hospital Rush",
-  version = "1.0.0",
+  version = "1.1.0",
   author = "QuackWorks",
   description = "Endlessly replayable Wave, Quarterly Mutator & End-of-Year 3-Choice Perk Draft mode playable on any map (Hotkey: Ctrl+F7).",
   default_enabled = true,

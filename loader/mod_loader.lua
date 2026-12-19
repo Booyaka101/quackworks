@@ -1492,12 +1492,17 @@ function ModLoader.isHudBarEnabled()
   return hud_bar_enabled
 end
 
-function ModLoader.setHudBarEnabled(enabled)
+local function applyHudBarSetting(enabled, expanded)
   loadLoaderSettings()
-  hud_bar_enabled = not not enabled
+  if enabled ~= nil then hud_bar_enabled = not not enabled end
+  if expanded ~= nil then hud_bar_expanded = not not expanded end
   saveLoaderSettings()
   ModLoader.refreshHudBar()
   repositionAllActiveDocks()
+end
+
+function ModLoader.setHudBarEnabled(enabled)
+  applyHudBarSetting(enabled, nil)
 end
 
 function ModLoader.isHudBarExpanded()
@@ -1506,11 +1511,7 @@ function ModLoader.isHudBarExpanded()
 end
 
 function ModLoader.setHudBarExpanded(expanded)
-  loadLoaderSettings()
-  hud_bar_expanded = not not expanded
-  saveLoaderSettings()
-  ModLoader.refreshHudBar()
-  repositionAllActiveDocks()
+  applyHudBarSetting(nil, expanded)
 end
 
 function ModLoader.isDockCardsEnabled()

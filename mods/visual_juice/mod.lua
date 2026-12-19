@@ -4,7 +4,7 @@
 return {
   id = "visual_juice",
   name = "Visual Juice & Feedback",
-  version = "1.0.0",
+  version = "1.1.0",
   author = "QuackWorks",
   description = "Crisp in-world floating popups for cures, payouts, repairs, promotions, VIPs & cross-mod events, plus Tactical Slow and Turbo 5x speed toggles (Ctrl+Shift+J).",
   default_enabled = true,
