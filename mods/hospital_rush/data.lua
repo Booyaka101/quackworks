@@ -72,7 +72,7 @@ M.BOSS_MUTATORS = {
   {
     id = "boss_bloaty_blitz",
     name = "The Great Bloaty Blitz",
-    short_tag = "BOSS: BLITZ",
+    short_tag = "BLOATY BLITZ",
     is_boss = true,
     accent = { red = 198, green = 64, blue = 78 },
     summary = "BOSS WAVE! +80% arrivals, +50% cure bonus + Trophy!",
@@ -82,7 +82,7 @@ M.BOSS_MUTATORS = {
   {
     id = "boss_inspector_audit",
     name = "Inspector General Audit",
-    short_tag = "BOSS: AUDIT",
+    short_tag = "INSPECTOR AUDIT",
     is_boss = true,
     accent = { red = 156, green = 74, blue = 196 },
     summary = "BOSS WAVE! 2x VIP audit + $4,000 zero-death chest!",
@@ -92,7 +92,7 @@ M.BOSS_MUTATORS = {
   {
     id = "boss_grid_blackout",
     name = "Grid Overload Blackout",
-    short_tag = "BOSS: BLACKOUT",
+    short_tag = "GRID BLACKOUT",
     is_boss = true,
     accent = { red = 204, green = 110, blue = 38 },
     summary = "BOSS WAVE! Heavy wear, +$3,000 grant & $300 repairs!",

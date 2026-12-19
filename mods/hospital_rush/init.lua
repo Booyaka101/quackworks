@@ -1,5 +1,5 @@
 -- Hospital Rush (id = "hospital_rush") - Mod Entry Point
--- Wires Engine, UI dialogs, F7 hotkey, Mods menu actions, and save/load lifecycle.
+-- Wires Engine, UI dialogs, Ctrl+F7 hotkey, Mods menu actions, and save/load lifecycle.
 
 local Data = ModLoader.requireModFile("hospital_rush", "data.lua")
 local Engine = ModLoader.requireModFile("hospital_rush", "engine.lua")
@@ -122,13 +122,13 @@ Engine.setUICallbacks({
 -- Install gameplay method hooks
 Engine.installHooks()
 
--- Register F7 hotkey (in-game only)
-ModLoader.registerHotkey("f7", nil, "Hospital Rush Panel", function(ui)
+-- Register Ctrl+F7 hotkey (in-game only, leaving bare F7 free for vanilla Status)
+ModLoader.registerHotkey("f7", { "ctrl" }, "Hospital Rush Panel", function(ui)
   return toggleRushPanel(ui)
 end, { ingame_only = true })
 
 -- Register top-bar "Mods" menu actions
-ModLoader.addMenuAction("Hospital Rush (F7)", function(ui)
+ModLoader.addMenuAction("Hospital Rush (Ctrl+F7)", function(ui)
   toggleRushPanel(ui)
 end)
 
@@ -179,13 +179,13 @@ if ModLoader.registerHudPill then
     tooltip = function()
       local st = Engine.getState()
       if not st or not st.active then
-        return "Hospital Rush (F7) - Click to start Wave, Mutator & Perk Draft mode."
+        return "Hospital Rush (Ctrl+F7) - Click to start Wave, Mutator & Perk Draft mode."
       end
       if st.pending_drafts and st.pending_drafts > 0 then
         return string.format("Hospital Rush: %d Perk Draft ready! Click to choose 1 of 3 perks.", st.pending_drafts)
       end
       local mut = Engine.getActiveMutator()
-      return string.format("Hospital Rush W%d Q%d - %s (Score: %s). Click to open Panel (F7).",
+      return string.format("Hospital Rush W%d Q%d - %s (Score: %s). Click to open Panel (Ctrl+F7).",
         st.wave or 1, st.quarter or 1, mut and mut.name or "Active", Data.formatNumber(st.score or 0))
     end,
     on_click = function(ui)
@@ -238,4 +238,4 @@ ModLoader.on("save_post", function()
   end
 end, MOD_ID)
 
-ModLoader.log(MOD_ID, "Hospital Rush v1.0.0 initialized (press F7 in-game to open).")
+ModLoader.log(MOD_ID, "Hospital Rush v1.0.0 initialized (press Ctrl+F7 in-game to open).")

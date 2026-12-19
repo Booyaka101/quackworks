@@ -4,17 +4,30 @@
 
 local Engine = ModLoader.requireModFile("mode_trauma_911", "engine.lua")
 
--- Palette (ER Crimson / Charcoal Command)
-local col_bg          = { red = 46,  green = 48,  blue = 62  }
-local col_header      = { red = 166, green = 44,  blue = 52  }
-local col_tile        = { red = 58,  green = 62,  blue = 80  }
-local col_inset       = { red = 36,  green = 38,  blue = 50  }
-local col_incident    = { red = 132, green = 56,  blue = 44  }
-local col_proto_ready = { red = 52,  green = 128, blue = 78  }
-local col_proto_cd    = { red = 84,  green = 86,  blue = 98  }
-local col_proto_act   = { red = 48,  green = 132, blue = 168 }
-local col_trigger     = { red = 186, green = 74,  blue = 44  }
-local col_btn         = { red = 74,  green = 82,  blue = 110 }
+-- Palette harmonized with ModLoader.THEME (ER Crimson accent on native CorsixTH panels)
+local T = (ModLoader and ModLoader.THEME) or {
+  bg          = { red = 154, green = 146, blue = 198 },
+  header      = { red = 174, green = 166, blue = 218 },
+  panel       = { red = 134, green = 126, blue = 178 },
+  inset       = { red = 118, green = 110, blue = 162 },
+  btn         = { red = 154, green = 146, blue = 198 },
+  ok          = { red = 94,  green = 164, blue = 112 },
+  warn        = { red = 204, green = 152, blue = 68  },
+  danger      = { red = 198, green = 84,  blue = 90  },
+  neutral     = { red = 127, green = 123, blue = 149 },
+  accent      = { red = 104, green = 148, blue = 192 },
+}
+
+local col_bg          = T.bg
+local col_header      = T.danger
+local col_tile        = T.panel
+local col_inset       = T.inset
+local col_incident    = T.danger
+local col_proto_ready = T.ok
+local col_proto_cd    = T.neutral
+local col_proto_act   = T.accent
+local col_trigger     = T.warn
+local col_btn         = T.btn
 
 local function setPanelColor(panel, col)
   panel:setColour(col)

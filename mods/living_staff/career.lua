@@ -690,7 +690,7 @@ end
 
 --! Cycles a staff member's custom persisted honorific nickname (None -> Title1 -> ... -> None).
 function M.cycleHonorific(staff)
-  if not staff then return nil end
+  if not staff or staff.fired or staff.dead or staff.going_home then return nil end
   local rec = M.getOrCreateRecord(staff)
   if not rec then return nil end
   local cls = Traits.normalizeClass(rec.class_name)
@@ -714,12 +714,15 @@ end
 
 --! Awards a $250 Gold Bonus & Commendation: boosts morale, logs commendation, emits floating text & gazette.
 function M.awardCommendation(staff, hospital, ui)
-  if not staff or staff.fired or staff.dead then
+  if not staff or staff.fired or staff.dead or staff.going_home then
     return false, "Staff unavailable"
   end
   hospital = hospital or staff.hospital
   if not hospital then
     return false, "No hospital"
+  end
+  if type(hospital.isPlayerHospital) == "function" and not hospital:isPlayerHospital() then
+    return false, "Not your hospital"
   end
   local free_build = hospital.world and hospital.world.free_build_mode == true
   local cost = free_build and 0 or M.COMMENDATION_COST
@@ -735,7 +738,8 @@ function M.awardCommendation(staff, hospital, ui)
   if cost > 0 and type(hospital.spendMoney) == "function" then
     hospital:spendMoney(cost, "Staff Commendation: " .. rec.name)
   end
-  if type(staff.changeAttribute) == "function" then
+  if type(staff.changeAttribute) == "function"
+      and (not staff.attributes or staff.attributes.happiness ~= nil) then
     staff:changeAttribute("happiness", 0.35)
   end
   rec.commendations = (rec.commendations or 0) + 1

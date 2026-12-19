@@ -301,4 +301,4 @@ if ($installedMods.Count -gt 0) {
 } else {
   Write-Host "  Mods installed: 0"
 }
-Write-Host "  Launch CorsixTH and click 'Mods' on the Main Menu or press F9 anytime."
+Write-Host "  Launch CorsixTH and click 'Mods' on the Main Menu or press Ctrl+F9 anytime."

@@ -4,19 +4,30 @@
 local Diseases = ModLoader.requireModFile("strange_symptoms", "diseases.lua")
 local Engine = ModLoader.requireModFile("strange_symptoms", "engine.lua")
 
-local col_bg = { red = 46, green = 42, blue = 68 }
-local col_header = { red = 72, green = 66, blue = 108 }
-local col_panel = { red = 56, green = 52, blue = 84 }
-local col_row = { red = 64, green = 60, blue = 96 }
-local col_row_alt = { red = 58, green = 54, blue = 88 }
-local col_row_sel = { red = 62, green = 98, blue = 132 }
-local col_btn = { red = 78, green = 114, blue = 172 }
-local col_ok = { red = 54, green = 142, blue = 84 }
-local col_warn = { red = 182, green = 132, blue = 44 }
-local col_crit = { red = 166, green = 62, blue = 66 }
-local col_purple = { red = 122, green = 78, blue = 158 }
-local col_cyan = { red = 48, green = 128, blue = 148 }
-local col_neutral = { red = 86, green = 88, blue = 114 }
+local FALLBACK_THEME = {
+  bg          = { red = 154, green = 146, blue = 198 },
+  header      = { red = 174, green = 166, blue = 218 },
+  panel       = { red = 134, green = 126, blue = 178 },
+  row         = { red = 144, green = 136, blue = 188 },
+  row_alt     = { red = 133, green = 128, blue = 183 },
+  inset       = { red = 118, green = 110, blue = 162 },
+  btn         = { red = 154, green = 146, blue = 198 },
+  btn_primary = { red = 98,  green = 158, blue = 118 },
+  ok          = { red = 94,  green = 164, blue = 112 },
+  warn        = { red = 204, green = 152, blue = 68  },
+  danger      = { red = 198, green = 84,  blue = 90  },
+  neutral     = { red = 127, green = 123, blue = 149 },
+  accent      = { red = 104, green = 148, blue = 192 },
+  close_btn   = { red = 186, green = 96,  blue = 102 },
+}
+
+local function getTheme()
+  local t = ModLoader and ModLoader.THEME
+  if type(t) == "table" then
+    return t
+  end
+  return FALLBACK_THEME
+end
 
 local ROW_COUNT = 6
 
@@ -29,19 +40,19 @@ local function setPanelColor(panel, col)
   end
 end
 
-local function badgeColor(badge)
-  if badge == "PSYCH" then return col_purple end
-  if badge == "DRUG" then return col_cyan end
-  if badge == "SURGERY" then return col_crit end
-  if badge == "MACHINE" then return col_warn end
-  return col_neutral
+local function badgeColor(badge, theme)
+  if badge == "PSYCH" then return theme.accent end
+  if badge == "DRUG" then return theme.ok end
+  if badge == "SURGERY" then return theme.danger end
+  if badge == "MACHINE" then return theme.warn end
+  return theme.neutral
 end
 
-local function statusColor(kind)
-  if kind == "discovered" then return col_ok end
-  if kind == "active" then return col_btn end
-  if kind == "paused" then return col_warn end
-  return col_neutral
+local function statusColor(kind, theme)
+  if kind == "discovered" then return theme.ok end
+  if kind == "active" then return theme.accent end
+  if kind == "paused" then return theme.warn end
+  return theme.neutral
 end
 
 --------------------------------------------------------------------------------
@@ -54,7 +65,8 @@ class "UIModDiseases" (UIResizable)
 local UIModDiseases = _G["UIModDiseases"]
 
 function UIModDiseases:UIModDiseases(ui, initial_disease_id)
-  self:UIResizable(ui, 580, 420, col_bg)
+  local theme = getTheme()
+  self:UIResizable(ui, 580, 420, theme.bg)
 
   self.ui = ui
   self.hospital = ui.hospital
@@ -75,48 +87,48 @@ function UIModDiseases:UIModDiseases(ui, initial_disease_id)
   self.codex_font = font
 
   -- Header Bar (y = 8, h = 22)
-  local hdr = self:addBevelPanel(10, 8, 446, 22, col_header)
+  local hdr = self:addBevelPanel(10, 8, 446, 22, theme.header)
   hdr:setLabel("STRANGE SYMPTOMS CODEX (Ctrl+Shift+D)", font, "center"):setAutoClip(true)
   hdr.lowered = true
 
-  local btn_ref_p = self:addBevelPanel(462, 8, 74, 22, col_btn)
+  local btn_ref_p = self:addBevelPanel(462, 8, 74, 22, theme.btn)
   btn_ref_p:setLabel("Refresh", font, "center")
   btn_ref_p:makeButton(0, 0, 74, 22, nil, self.onRefreshClick)
     :setTooltip("Refresh discovery and hospital status")
 
-  local btn_x_p = self:addBevelPanel(542, 8, 28, 22, col_crit)
+  local btn_x_p = self:addBevelPanel(542, 8, 28, 22, theme.close_btn)
   btn_x_p:setLabel("X", font, "center")
   btn_x_p:makeButton(0, 0, 28, 22, nil, self.close)
     :setTooltip("Close Disease Codex (Esc)")
 
   -- Summary Strip (y = 34, h = 22)
-  self.summary_panel = self:addBevelPanel(10, 34, 446, 22, col_panel)
+  self.summary_panel = self:addBevelPanel(10, 34, 446, 22, theme.inset)
   self.summary_panel:setLabel("", font, "left"):setAutoClip(true)
   self.summary_panel.lowered = true
 
-  local btn_enable_all_p = self:addBevelPanel(462, 34, 108, 22, col_ok)
+  local btn_enable_all_p = self:addBevelPanel(462, 34, 108, 22, theme.btn_primary)
   btn_enable_all_p:setLabel("Enable All 6", font, "center"):setAutoClip(true)
   btn_enable_all_p:makeButton(0, 0, 108, 22, nil, self.onEnableAllClick)
     :setTooltip("Enable all 6 Strange Symptoms diseases for patient spawning")
 
   -- Column Headers (y = 60, h = 20)
-  self:addBevelPanel(10, 60, 166, 20, col_header):setLabel("Condition", font, "left"):setAutoClip(true).lowered = true
-  self:addBevelPanel(180, 60, 54, 20, col_header):setLabel("Type", font, "center"):setAutoClip(true).lowered = true
-  self:addBevelPanel(238, 60, 176, 20, col_header):setLabel("Multi-Stage Cure", font, "left"):setAutoClip(true).lowered = true
-  self:addBevelPanel(418, 60, 96, 20, col_header):setLabel("Level Status", font, "center"):setAutoClip(true).lowered = true
-  self:addBevelPanel(518, 60, 52, 20, col_header):setLabel("Spawn", font, "center"):setAutoClip(true).lowered = true
+  self:addBevelPanel(10, 60, 166, 20, theme.header):setLabel("Condition", font, "left"):setAutoClip(true).lowered = true
+  self:addBevelPanel(180, 60, 54, 20, theme.header):setLabel("Type", font, "center"):setAutoClip(true).lowered = true
+  self:addBevelPanel(238, 60, 176, 20, theme.header):setLabel("Multi-Stage Cure", font, "left"):setAutoClip(true).lowered = true
+  self:addBevelPanel(418, 60, 96, 20, theme.header):setLabel("Level Status", font, "center"):setAutoClip(true).lowered = true
+  self:addBevelPanel(518, 60, 52, 20, theme.header):setLabel("Spawn", font, "center"):setAutoClip(true).lowered = true
 
   -- 6 Disease Rows (y = 84 .. 238, 24h each, step 26)
   for i = 1, ROW_COUNT do
     local ry = 84 + (i - 1) * 26
-    local base_col = (i % 2 == 1) and col_row or col_row_alt
+    local base_col = (i % 2 == 1) and theme.row or theme.row_alt
 
     local name_p = self:addBevelPanel(10, ry, 166, 24, base_col)
     name_p:setLabel("", font, "left"):setAutoClip(true)
     local name_btn = name_p:makeButton(0, 0, 166, 24, nil, self.onRowClick)
     name_btn.row_index = i
 
-    local badge_p = self:addBevelPanel(180, ry, 54, 24, col_neutral)
+    local badge_p = self:addBevelPanel(180, ry, 54, 24, theme.neutral)
     badge_p:setLabel("", font, "center"):setAutoClip(true)
     local badge_btn = badge_p:makeButton(0, 0, 54, 24, nil, self.onRowClick)
     badge_btn.row_index = i
@@ -126,11 +138,11 @@ function UIModDiseases:UIModDiseases(ui, initial_disease_id)
     local cure_btn = cure_p:makeButton(0, 0, 176, 24, nil, self.onRowClick)
     cure_btn.row_index = i
 
-    local status_p = self:addBevelPanel(418, ry, 96, 24, col_neutral)
+    local status_p = self:addBevelPanel(418, ry, 96, 24, theme.neutral)
     status_p:setLabel("", font, "center"):setAutoClip(true)
     status_p.lowered = true
 
-    local toggle_p = self:addBevelPanel(518, ry, 52, 24, col_ok)
+    local toggle_p = self:addBevelPanel(518, ry, 52, 24, theme.ok)
     toggle_p:setLabel("ON", font, "center"):setAutoClip(true)
     local toggle_btn = toggle_p:makeButton(0, 0, 52, 24, nil, self.onToggleClick)
     toggle_btn.row_index = i
@@ -149,48 +161,48 @@ function UIModDiseases:UIModDiseases(ui, initial_disease_id)
   end
 
   -- Detail Inspector Box (y = 244, h = 138)
-  local detail_bg = self:addBevelPanel(10, 244, 560, 138, col_panel)
+  local detail_bg = self:addBevelPanel(10, 244, 560, 138, theme.panel)
   detail_bg.lowered = true
 
-  self.detail_title_p = self:addBevelPanel(14, 248, 398, 20, col_header)
+  self.detail_title_p = self:addBevelPanel(14, 248, 398, 20, theme.header)
   self.detail_title_p:setLabel("", font, "left"):setAutoClip(true)
   self.detail_title_p.lowered = true
 
-  self.detail_stats_p = self:addBevelPanel(416, 248, 150, 20, col_header)
+  self.detail_stats_p = self:addBevelPanel(416, 248, 150, 20, theme.header)
   self.detail_stats_p:setLabel("", font, "center"):setAutoClip(true)
   self.detail_stats_p.lowered = true
 
-  self.detail_cause_p = self:addBevelPanel(14, 271, 552, 24, col_row)
+  self.detail_cause_p = self:addBevelPanel(14, 271, 552, 24, theme.row)
   self.detail_cause_p:setLabel("", font, "left"):setAutoClip(true)
   self.detail_cause_p.lowered = true
 
-  self.detail_symptoms_p = self:addBevelPanel(14, 298, 552, 24, col_row_alt)
+  self.detail_symptoms_p = self:addBevelPanel(14, 298, 552, 24, theme.row_alt)
   self.detail_symptoms_p:setLabel("", font, "left"):setAutoClip(true)
   self.detail_symptoms_p.lowered = true
 
-  self.detail_cure_p = self:addBevelPanel(14, 325, 552, 24, col_row)
+  self.detail_cure_p = self:addBevelPanel(14, 325, 552, 24, theme.row)
   self.detail_cure_p:setLabel("", font, "left"):setAutoClip(true)
   self.detail_cure_p.lowered = true
 
-  self.detail_diag_p = self:addBevelPanel(14, 352, 398, 24, col_row_alt)
+  self.detail_diag_p = self:addBevelPanel(14, 352, 398, 24, theme.inset)
   self.detail_diag_p:setLabel("", font, "left"):setAutoClip(true)
   self.detail_diag_p.lowered = true
 
-  self.spawn_p = self:addBevelPanel(416, 352, 150, 24, col_btn)
+  self.spawn_p = self:addBevelPanel(416, 352, 150, 24, theme.btn)
   self.spawn_p:setLabel("Spawn Test Patient", font, "center"):setAutoClip(true)
   self.spawn_btn = self.spawn_p:makeButton(0, 0, 150, 24, nil, self.onSpawnClick)
 
   -- Bottom Status & Close Bar (y = 386, h = 24)
-  self.status_panel = self:addBevelPanel(10, 386, 316, 24, col_header)
+  self.status_panel = self:addBevelPanel(10, 386, 316, 24, theme.inset)
   self.status_panel:setLabel("", font, "left"):setAutoClip(true)
   self.status_panel.lowered = true
 
-  local btn_cb_p = self:addBevelPanel(332, 386, 128, 24, col_cyan)
+  local btn_cb_p = self:addBevelPanel(332, 386, 128, 24, theme.accent)
   btn_cb_p:setLabel("Drug Casebook", font, "center"):setAutoClip(true)
   btn_cb_p:makeButton(0, 0, 128, 24, nil, self.onOpenCasebookClick)
     :setTooltip("Open CorsixTH Drug Casebook")
 
-  local btn_close_p = self:addBevelPanel(466, 386, 104, 24, col_btn)
+  local btn_close_p = self:addBevelPanel(466, 386, 104, 24, theme.btn)
   btn_close_p:setLabel("Close (Esc)", font, "center"):setAutoClip(true)
   btn_close_p:makeButton(0, 0, 104, 24, nil, self.close)
     :setTooltip("Close Disease Codex")
@@ -200,6 +212,7 @@ function UIModDiseases:UIModDiseases(ui, initial_disease_id)
 end
 
 function UIModDiseases:refresh()
+  local theme = getTheme()
   local app = rawget(_G, "TheApp")
   local world = app and app.world
   local hosp = self.hospital or (world and world.getLocalPlayerHospital and world:getLocalPlayerHospital())
@@ -207,7 +220,7 @@ function UIModDiseases:refresh()
   self.codex_items = summary.items
 
   self.summary_panel:setLabel(ModLoader.sanitizeFont01V(string.format(
-    " %d Conditions  -  On Level: %d/%d  -  Discovered: %d/%d  -  Enabled: %d/%d",
+    " %d Conditions  -  On Level: %d of %d  -  Discovered: %d of %d  -  Enabled: %d of %d",
     summary.total_count,
     summary.active_count,
     summary.total_count,
@@ -226,12 +239,12 @@ function UIModDiseases:refresh()
       if is_sel then
         selected_item = item
       end
-      local row_col = is_sel and col_row_sel or ((i % 2 == 1) and col_row or col_row_alt)
+      local row_col = is_sel and theme.accent or ((i % 2 == 1) and theme.row or theme.row_alt)
       setPanelColor(row.name_p, row_col)
       setPanelColor(row.cure_p, row_col)
-      setPanelColor(row.badge_p, badgeColor(item.cure_badge))
-      setPanelColor(row.status_p, statusColor(item.status_kind))
-      setPanelColor(row.toggle_p, item.enabled and col_ok or col_crit)
+      setPanelColor(row.badge_p, badgeColor(item.cure_badge, theme))
+      setPanelColor(row.status_p, statusColor(item.status_kind, theme))
+      setPanelColor(row.toggle_p, item.enabled and theme.ok or theme.danger)
 
       row.name_p:setLabel(" " .. ModLoader.sanitizeFont01V(item.name))
       row.badge_p:setLabel(item.cure_badge)
@@ -280,18 +293,18 @@ function UIModDiseases:refresh()
     local can_spawn = is_free and selected_item.on_level and hosp and hosp.hasReceptionDesk and hosp:hasReceptionDesk(true)
     if is_free then
       if selected_item.on_level then
-        setPanelColor(self.spawn_p, can_spawn and col_ok or col_warn)
+        setPanelColor(self.spawn_p, can_spawn and theme.btn_primary or theme.warn)
         self.spawn_p:setLabel("Spawn Test Patient")
         self.spawn_btn:enable(true)
         self.spawn_btn:setTooltip("Spawn a test patient with " .. selected_item.name .. " in Free Build mode")
       else
-        setPanelColor(self.spawn_p, col_neutral)
+        setPanelColor(self.spawn_p, theme.neutral)
         self.spawn_p:setLabel("Room Not Unlocked")
         self.spawn_btn:enable(false)
         self.spawn_btn:setTooltip("Requires " .. selected_item.cure_chain .. " on this level")
       end
     else
-      setPanelColor(self.spawn_p, col_neutral)
+      setPanelColor(self.spawn_p, theme.neutral)
       self.spawn_p:setLabel("Free Build Only")
       self.spawn_btn:enable(true)
       self.spawn_btn:setTooltip("Patient spawning is available in Free Build mode")
@@ -313,7 +326,8 @@ function UIModDiseases:onRowClick(btn)
   end
   if id then
     self.selected_id = id
-    self.status_message = "Inspecting " .. ModLoader.sanitizeFont01V(id) .. "."
+    local spec = Diseases.getSpec(id)
+    self.status_message = "Inspecting " .. ModLoader.sanitizeFont01V(spec and spec.name or id) .. "."
     self:refresh()
   end
 end
@@ -391,7 +405,8 @@ class "UICasebookExpansionCard" (UIResizable)
 local UICasebookExpansionCard = _G["UICasebookExpansionCard"]
 
 function UICasebookExpansionCard:UICasebookExpansionCard(ui, host_win)
-  self:UIResizable(ui, 236, 234, col_bg)
+  local theme = getTheme()
+  self:UIResizable(ui, 224, 228, theme.bg)
 
   self.ui = ui
   self.hospital = ui.hospital
@@ -406,45 +421,53 @@ function UICasebookExpansionCard:UICasebookExpansionCard(ui, host_win)
     "QData", "Font01V", nil, nil, { ttf_shadow = true, apply_ui_scale = true }
   )
 
-  self:addBevelPanel(6, 6, 224, 20, col_header):setLabel("MULTI-STAGE CURE GUIDE", font, "center"):setAutoClip(true).lowered = true
+  -- Header with compact X dismiss button (y = 6, h = 20)
+  self:addBevelPanel(6, 6, 188, 20, theme.header)
+    :setLabel("MULTI-STAGE CURE GUIDE", font, "center"):setAutoClip(true).lowered = true
 
-  self.name_p = self:addBevelPanel(6, 30, 224, 20, col_panel)
+  local close_p = self:addBevelPanel(198, 6, 20, 20, theme.close_btn)
+  close_p:setLabel("X", font, "center")
+  close_p:makeButton(0, 0, 20, 20, nil, self.close)
+    :setTooltip("Hide Cure Guide")
+
+  self.name_p = self:addBevelPanel(6, 30, 212, 20, theme.panel)
   self.name_p:setLabel("", font, "center"):setAutoClip(true)
   self.name_p.lowered = true
 
-  self.origin_p = self:addBevelPanel(6, 53, 224, 18, col_purple)
+  self.origin_p = self:addBevelPanel(6, 53, 212, 18, theme.accent)
   self.origin_p:setLabel("", font, "center"):setAutoClip(true)
   self.origin_p.lowered = true
 
-  self.stage1_p = self:addBevelPanel(6, 76, 224, 22, col_row)
+  self.stage1_p = self:addBevelPanel(6, 75, 212, 22, theme.row)
   self.stage1_p:setLabel("", font, "left"):setAutoClip(true)
   self.stage1_p.lowered = true
 
-  self.stage2_p = self:addBevelPanel(6, 101, 224, 22, col_row_alt)
+  self.stage2_p = self:addBevelPanel(6, 100, 212, 22, theme.row_alt)
   self.stage2_p:setLabel("", font, "left"):setAutoClip(true)
   self.stage2_p.lowered = true
 
-  self.diag_p = self:addBevelPanel(6, 126, 224, 20, col_row)
+  self.diag_p = self:addBevelPanel(6, 125, 212, 20, theme.row)
   self.diag_p:setLabel("", font, "left"):setAutoClip(true)
   self.diag_p.lowered = true
 
-  self.diag2_p = self:addBevelPanel(6, 148, 224, 20, col_row)
+  self.diag2_p = self:addBevelPanel(6, 147, 212, 20, theme.row)
   self.diag2_p:setLabel("", font, "left"):setAutoClip(true)
   self.diag2_p.lowered = true
 
-  self.meta_p = self:addBevelPanel(6, 173, 224, 20, col_panel)
+  self.meta_p = self:addBevelPanel(6, 171, 212, 20, theme.inset)
   self.meta_p:setLabel("", font, "center"):setAutoClip(true)
   self.meta_p.lowered = true
 
-  local codex_p = self:addBevelPanel(6, 199, 224, 28, col_btn)
+  local codex_p = self:addBevelPanel(6, 196, 212, 26, theme.btn_primary)
   codex_p:setLabel("Open Disease Codex", font, "center"):setAutoClip(true)
-  codex_p:makeButton(0, 0, 224, 28, nil, self.onOpenCodexClick)
+  codex_p:makeButton(0, 0, 212, 26, nil, self.onOpenCodexClick)
     :setTooltip("Open Strange Symptoms Codex (Ctrl+Shift+D)")
 
   self:syncFromHost(host_win, ui)
 end
 
 function UICasebookExpansionCard:syncFromHost(host_win, ui)
+  local theme = getTheme()
   local host = host_win or self.host_win
   local u = ui or self.ui
   local hosp = self.hospital or (u and u.hospital)
@@ -460,13 +483,13 @@ function UICasebookExpansionCard:syncFromHost(host_win, ui)
 
   local is_mod = Diseases.isCustomDisease(disease_id)
   if is_mod then
-    setPanelColor(self.origin_p, col_purple)
+    setPanelColor(self.origin_p, theme.ok)
     self.origin_p:setLabel("STRANGE SYMPTOMS")
   elseif entry.pseudo then
-    setPanelColor(self.origin_p, col_neutral)
+    setPanelColor(self.origin_p, theme.neutral)
     self.origin_p:setLabel("DIAGNOSTIC PROCEDURE")
   else
-    setPanelColor(self.origin_p, col_cyan)
+    setPanelColor(self.origin_p, theme.accent)
     self.origin_p:setLabel("CLASSIC CONDITION")
   end
 
@@ -483,15 +506,23 @@ function UICasebookExpansionCard:syncFromHost(host_win, ui)
     self.stage2_p:setLabel(" 2. Return to GP")
   end
 
-  local d_line1, d_line2 = Engine.formatShortDiagLines(disease.diagnosis_rooms, 32)
+  local d_line1, d_line2 = Engine.formatShortDiagLines(disease.diagnosis_rooms, 30)
   self.diag_p:setLabel(" " .. d_line1)
   self.diag2_p:setLabel(d_line2 ~= "" and (" " .. d_line2) or " ")
+
+  local price = 0
+  if type(hosp.getTreatmentPrice) == "function" then
+    local ok_p, p_val = pcall(hosp.getTreatmentPrice, hosp, disease_id)
+    if ok_p and type(p_val) == "number" then
+      price = p_val
+    end
+  end
 
   self.meta_p:setLabel(ModLoader.sanitizeFont01V(string.format(
     "Cured %d - Died %d - %s",
     entry.recoveries or 0,
     entry.fatalities or 0,
-    ModLoader.formatMoney(hosp:getTreatmentPrice(disease_id))
+    ModLoader.formatMoney(price)
   )))
 end
 

@@ -4,19 +4,38 @@
 
 local Engine = ModLoader.requireModFile("mode_black_market", "engine.lua")
 
--- Palette (dark noir underground clinic)
-local col_bg = { red = 42, green = 36, blue = 52 }
-local col_header = { red = 92, green = 42, blue = 62 }
-local col_section = { red = 54, green = 46, blue = 68 }
-local col_inset = { red = 34, green = 30, blue = 46 }
-local col_ok = { red = 52, green = 136, blue = 84 }
-local col_warn = { red = 186, green = 128, blue = 42 }
-local col_danger = { red = 176, green = 56, blue = 64 }
-local col_btn = { red = 80, green = 66, blue = 110 }
-local col_btn_off = { red = 62, green = 56, blue = 78 }
-local col_gold = { red = 148, green = 110, blue = 42 }
-local col_owned = { red = 48, green = 114, blue = 78 }
-local col_cyan = { red = 48, green = 126, blue = 142 }
+-- Palette aligned with ModLoader.THEME (with clean fallback if THEME is absent)
+local THEME = (ModLoader and ModLoader.THEME) or {
+  bg          = { red = 154, green = 146, blue = 198 },
+  header      = { red = 174, green = 166, blue = 218 },
+  panel       = { red = 134, green = 126, blue = 178 },
+  row         = { red = 144, green = 136, blue = 188 },
+  row_alt     = { red = 133, green = 128, blue = 183 },
+  inset       = { red = 118, green = 110, blue = 162 },
+  btn         = { red = 154, green = 146, blue = 198 },
+  btn_primary = { red = 98,  green = 158, blue = 118 },
+  ok          = { red = 94,  green = 164, blue = 112 },
+  warn        = { red = 204, green = 152, blue = 68  },
+  danger      = { red = 198, green = 84,  blue = 90  },
+  neutral     = { red = 127, green = 123, blue = 149 },
+  accent      = { red = 104, green = 148, blue = 192 },
+  close_btn   = { red = 186, green = 96,  blue = 102 },
+}
+
+local col_bg = THEME.bg
+local col_header = THEME.header
+local col_section = THEME.panel
+local col_inset = THEME.inset
+local col_ok = THEME.ok
+local col_warn = THEME.warn
+local col_danger = THEME.danger
+local col_close = THEME.close_btn
+local col_btn = THEME.btn
+local col_btn_off = THEME.neutral
+local col_gold = THEME.warn
+local col_owned = THEME.btn_primary
+local col_cyan = THEME.btn_primary
+local col_accent = THEME.accent
 
 local function setPanelColor(panel, col)
   if not panel or not col then return end
@@ -53,7 +72,7 @@ function UISyndicatePanel:UISyndicatePanel(ui)
   hdr:setLabel("BACK-ALLEY SYNDICATE - SHADY CLINIC & MINISTRY HEAT", font, "center"):setAutoClip(true)
   hdr.lowered = true
 
-  local btn_x_p = self:addBevelPanel(518, 8, 28, 24, col_danger)
+  local btn_x_p = self:addBevelPanel(518, 8, 28, 24, col_close)
   btn_x_p:setLabel("X", font, "center")
   btn_x_p:makeButton(0, 0, 28, 24, nil, self.close)
     :setTooltip("Close Back-Alley Syndicate Panel (Esc or Ctrl+Shift+2)")
@@ -79,12 +98,12 @@ function UISyndicatePanel:UISyndicatePanel(ui)
   tog_hdr:setLabel("SHADY CLINIC TOGGLES (RISK VS REWARD)", font, "center"):setAutoClip(true)
   tog_hdr.lowered = true
 
-  self.btn_smuggled_p = self:addBevelPanel(16, 118, 258, 36, col_btn_off)
+  self.btn_smuggled_p = self:addBevelPanel(16, 118, 258, 36, col_btn)
   self.btn_smuggled_p:setLabel({"", ""}, font, "center"):setAutoClip(true)
   self.btn_smuggled = self.btn_smuggled_p:makeButton(0, 0, 258, 36, nil, self.onToggleSmuggled)
   self.btn_smuggled:setTooltip("Toggle Smuggled Surplus Gear: -40% machine cost, 65% starting durability, +5% Ministry Heat per machine.")
 
-  self.btn_drugs_p = self:addBevelPanel(282, 118, 258, 36, col_btn_off)
+  self.btn_drugs_p = self:addBevelPanel(282, 118, 258, 36, col_btn)
   self.btn_drugs_p:setLabel({"", ""}, font, "center"):setAutoClip(true)
   self.btn_drugs = self.btn_drugs_p:makeButton(0, 0, 258, 36, nil, self.onToggleCutRate)
   self.btn_drugs:setTooltip("Toggle Cut-Rate Experimental Drugs: +55% cure revenue, 10% chance per cure of side-effect (+4% Heat, -3 Rep).")
@@ -98,16 +117,16 @@ function UISyndicatePanel:UISyndicatePanel(ui)
   ops_hdr.lowered = true
 
   self.btn_bribe_p = self:addBevelPanel(16, 192, 258, 34, col_gold)
-  self.btn_bribe_p:setLabel({"Bribe VIP - Inspector ($1,200)", "Force Rating 1 & -25% Heat"}, font, "center"):setAutoClip(true)
+  self.btn_bribe_p:setLabel({"Bribe VIP - Inspector ($1,200)", "Top VIP Rating & -25% Heat"}, font, "center"):setAutoClip(true)
   self.btn_bribe = self.btn_bribe_p:makeButton(0, 0, 258, 34, nil, self.onBribeVip)
-  self.btn_bribe:setTooltip("Pay $1,200 to flip any active VIP to Rating 1 (or lock the next VIP) and cool -25% Ministry Heat.")
+  self.btn_bribe:setTooltip("Pay $1,200 to flip any active VIP to Top VIP Rating (or lock the next VIP) and cool -25% Ministry Heat.")
 
   self.btn_launder_p = self:addBevelPanel(282, 192, 258, 34, col_cyan)
   self.btn_launder_p:setLabel({"Launder Records ($850)", "-25% Heat & +20 Clean Rep"}, font, "center"):setAutoClip(true)
   self.btn_launder = self.btn_launder_p:makeButton(0, 0, 258, 34, nil, self.onLaunderRecords)
   self.btn_launder:setTooltip("Pay $850 to scrub -25% Ministry Heat and gain +20 clean Hospital Reputation.")
 
-  self.btn_offbook_p = self:addBevelPanel(16, 230, 258, 34, col_btn)
+  self.btn_offbook_p = self:addBevelPanel(16, 230, 258, 34, col_accent)
   self.btn_offbook_p:setLabel({"Off-Book VIP Contract", "+$3,000 Dirty Cash, +15% Heat"}, font, "center"):setAutoClip(true)
   self.btn_offbook = self.btn_offbook_p:makeButton(0, 0, 258, 34, nil, self.onOffBookContract)
   self.btn_offbook:setTooltip("Summon an off-book VIP patient. Cure them for +$3,000 Dirty Cash (+15% Heat on completion).")
@@ -130,7 +149,7 @@ function UISyndicatePanel:UISyndicatePanel(ui)
   for idx, upg in ipairs(Engine.UPGRADES) do
     local ux = 16 + (idx - 1) * 176
     local uw = 172
-    local p = self:addBevelPanel(ux, 302, uw, 54, col_btn)
+    local p = self:addBevelPanel(ux, 302, uw, 54, col_accent)
     p:setLabel({upg.short_name, Engine.formatMoney(upg.cost), upg.effect}, font, "center"):setAutoClip(true)
     local b = p:makeButton(0, 0, uw, 54, nil, self.onBuyUpgrade)
     b.upgrade_id = upg.id
@@ -211,7 +230,7 @@ function UISyndicatePanel:refresh()
       "-40% Machine Cost, 65% HP, +5% Heat",
     })
   else
-    setPanelColor(self.btn_smuggled_p, col_btn_off)
+    setPanelColor(self.btn_smuggled_p, col_btn)
     self.btn_smuggled_p:setLabel({
       "Smuggled Surplus Gear: OFF",
       "Click to buy -40% off machines",
@@ -225,7 +244,7 @@ function UISyndicatePanel:refresh()
       "+55% Cure Cash, 10% Risk (+4%H -3R)",
     })
   else
-    setPanelColor(self.btn_drugs_p, col_btn_off)
+    setPanelColor(self.btn_drugs_p, col_btn)
     self.btn_drugs_p:setLabel({
       "Cut-Rate Exp. Drugs: OFF",
       "Click for +55% cure profit",
@@ -238,12 +257,12 @@ function UISyndicatePanel:refresh()
   if st.next_vip_bribed then
     self.btn_bribe_p:setLabel({
       "Bribe VIP - Inspector ($1,200)",
-      "Next VIP Locked! (-25% Heat)",
+      "Next VIP Top Rating! (-25% Heat)",
     })
   else
     self.btn_bribe_p:setLabel({
       "Bribe VIP - Inspector ($1,200)",
-      "Rating 1 & -25% Ministry Heat",
+      "Top VIP Rating & -25% Heat",
     })
   end
 
@@ -257,7 +276,7 @@ function UISyndicatePanel:refresh()
       Engine.safeFontText(st.offbook_contract.disease_name) .. " (+$3,000)",
     })
   else
-    setPanelColor(self.btn_offbook_p, col_btn)
+    setPanelColor(self.btn_offbook_p, col_accent)
     self.btn_offbook_p:setLabel({
       "Off-Book VIP Contract",
       "Secret Patient (+$3,000, +15% Heat)",
@@ -267,21 +286,21 @@ function UISyndicatePanel:refresh()
   local can_sabotage = (world and world.free_build_mode) or (cash >= Engine.SABOTAGE_COST)
   setPanelColor(self.btn_sabotage_p, can_sabotage and col_danger or col_btn_off)
 
-  -- Permanent Upgrades
+  -- Permanent Upgrades (enable/disable BEFORE setPanelColor so enable() never overwrites owned colour)
   for _, upg in ipairs(Engine.UPGRADES) do
     local p = self.upgrade_panels[upg.id]
     local b = self.upgrade_buttons[upg.id]
     local owned = st.upgrades and st.upgrades[upg.id] == true
     if p and b then
       if owned then
+        b:enable(false)
         setPanelColor(p, col_owned)
         p:setLabel({ upg.short_name, "OWNED", upg.effect })
-        b:enable(false)
       else
         local can_buy = (world and world.free_build_mode) or (cash >= upg.cost)
-        setPanelColor(p, can_buy and col_btn or col_btn_off)
-        p:setLabel({ upg.short_name, Engine.formatMoney(upg.cost), upg.effect })
         b:enable(true)
+        setPanelColor(p, can_buy and col_accent or col_btn_off)
+        p:setLabel({ upg.short_name, Engine.formatMoney(upg.cost), upg.effect })
       end
     end
   end

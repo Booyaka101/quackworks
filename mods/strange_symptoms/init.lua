@@ -107,6 +107,13 @@ local function installHooks()
     ModLoader.wrapMethod(ResearchCls, "discoverDisease", function(orig, self, disease, ...)
       local r1, r2 = orig(self, disease, ...)
       Engine.onDiseaseDiscovered(self, disease)
+      local u = self.hospital and self.hospital.world and self.hospital.world.ui
+      if u and u.getWindow then
+        local codex = u:getWindow(UIModDiseases)
+        if codex and not codex.closed and codex.refresh then
+          codex:refresh()
+        end
+      end
       if ModLoader and type(ModLoader.refreshHudBar) == "function" then
         ModLoader.refreshHudBar()
       end

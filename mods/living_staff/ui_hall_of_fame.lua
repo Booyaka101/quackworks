@@ -3,25 +3,39 @@
 --   - Crisp at 640x480@1x and 3840x2160@3x (ui_scale = 3)
 --   - mod_transient = true, zero closures on buttons/scrollbars
 --   - Stale-ref-safe click-to-jump camera (ui:scrollMapTo)
---   - Strictly Font01V-safe ASCII (no |, /, [, ], <, >)
+--   - Strictly Font01V-safe ASCII (no #, /, |, [, ], <, >, ~, ^)
 
 local Traits = ModLoader.requireModFile("living_staff", "traits.lua")
 local Career = ModLoader.requireModFile("living_staff", "career.lua")
 
--- Palette
-local col_bg = { red = 46, green = 58, blue = 82 }
-local col_header = { red = 66, green = 86, blue = 122 }
-local col_panel = { red = 56, green = 70, blue = 98 }
-local col_row = { red = 52, green = 66, blue = 92 }
-local col_row_alt = { red = 44, green = 56, blue = 80 }
-local col_row_sel = { red = 72, green = 104, blue = 148 }
-local col_shadow = { red = 34, green = 44, blue = 64 }
-local col_tab = { red = 62, green = 76, blue = 106 }
-local col_tab_active = { red = 78, green = 124, blue = 192 }
-local col_btn = { red = 78, green = 118, blue = 176 }
-local col_btn_dim = { red = 64, green = 72, blue = 90 }
-local col_close = { red = 166, green = 66, blue = 66 }
-local col_detail = { red = 38, green = 50, blue = 72 }
+-- Cohesive CorsixTH-harmonized palette via ModLoader.THEME (with clean fallback)
+local FALLBACK_THEME = {
+  bg          = { red = 154, green = 146, blue = 198 },
+  header      = { red = 174, green = 166, blue = 218 },
+  panel       = { red = 134, green = 126, blue = 178 },
+  row         = { red = 144, green = 136, blue = 188 },
+  row_alt     = { red = 133, green = 128, blue = 183 },
+  inset       = { red = 118, green = 110, blue = 162 },
+  btn         = { red = 154, green = 146, blue = 198 },
+  btn_primary = { red = 98,  green = 158, blue = 118 },
+  ok          = { red = 94,  green = 164, blue = 112 },
+  warn        = { red = 204, green = 152, blue = 68  },
+  danger      = { red = 198, green = 84,  blue = 90  },
+  neutral     = { red = 127, green = 123, blue = 149 },
+  accent      = { red = 104, green = 148, blue = 192 },
+  close_btn   = { red = 186, green = 96,  blue = 102 },
+}
+
+local function getTheme()
+  if ModLoader and type(ModLoader.THEME) == "table" then
+    return ModLoader.THEME
+  end
+  return FALLBACK_THEME
+end
+
+-- High-contrast recessed scrollbar track & bright thumb for 1x and 4K@3x clarity
+local col_scroll_track = { red = 78,  green = 72,  blue = 114 }
+local col_scroll_thumb = { red = 206, green = 200, blue = 242 }
 
 local VISIBLE_ROWS = 9
 local ROW_HEIGHT = 24
@@ -51,7 +65,8 @@ class "UIStaffHallOfFame" (UIResizable)
 local UIStaffHallOfFame = _G["UIStaffHallOfFame"]
 
 function UIStaffHallOfFame:UIStaffHallOfFame(ui, initial_tab)
-  self:UIResizable(ui, 580, 420, col_bg)
+  local T = getTheme()
+  self:UIResizable(ui, 580, 420, T.bg)
 
   self.ui = ui
   self.hospital = ui.hospital
@@ -72,16 +87,16 @@ function UIStaffHallOfFame:UIStaffHallOfFame(ui, initial_tab)
   self.hof_font = font
 
   -- Header Bar (y = 8, h = 22)
-  local title = self:addBevelPanel(10, 8, 452, 22, col_header)
+  local title = self:addBevelPanel(10, 8, 452, 22, T.header)
   title:setLabel("LIVING STAFF - ROSTER & HALL OF FAME", font, "center"):setAutoClip(true)
   title.lowered = true
 
-  local btn_ref = self:addBevelPanel(468, 8, 68, 22, col_btn)
+  local btn_ref = self:addBevelPanel(468, 8, 68, 22, T.btn)
   btn_ref:setLabel("Refresh", font, "center")
   btn_ref:makeButton(0, 0, 68, 22, nil, self.onRefreshClick)
     :setTooltip("Refresh roster traits, medals, and career statistics")
 
-  local btn_x = self:addBevelPanel(542, 8, 28, 22, col_close)
+  local btn_x = self:addBevelPanel(542, 8, 28, 22, T.close_btn)
   btn_x:setLabel("X", font, "center")
   btn_x:makeButton(0, 0, 28, 22, nil, self.close)
     :setTooltip("Close Living Staff Hall of Fame (Esc)")
@@ -91,7 +106,7 @@ function UIStaffHallOfFame:UIStaffHallOfFame(ui, initial_tab)
   self.tab_buttons = {}
   for idx, tab in ipairs(TABS) do
     local tx = 10 + (idx - 1) * 94
-    local panel = self:addBevelPanel(tx, 36, 90, 22, col_tab)
+    local panel = self:addBevelPanel(tx, 36, 90, 22, T.panel)
     panel:setLabel(tab.label, font, "center"):setAutoClip(true)
     local btn = panel:makeButton(0, 0, 90, 22, nil, self.onTabClick)
     btn:setTooltip(tab.tooltip)
@@ -101,19 +116,19 @@ function UIStaffHallOfFame:UIStaffHallOfFame(ui, initial_tab)
   end
 
   -- Summary Strip (y = 64, h = 22)
-  self.summary_panel = self:addBevelPanel(10, 64, 560, 22, col_panel)
+  self.summary_panel = self:addBevelPanel(10, 64, 560, 22, T.inset)
   self.summary_panel:setLabel("", font, "center"):setAutoClip(true)
   self.summary_panel.lowered = true
 
   -- Column Headers (y = 90, h = 18)
   local function addColHeader(x, w, text)
-    local p = self:addBevelPanel(x, 90, w, 18, col_header)
+    local p = self:addBevelPanel(x, 90, w, 18, T.header)
     p:setLabel(text, font, "center"):setAutoClip(true)
     p.lowered = true
   end
-  addColHeader(10, 72, "Medal")
-  addColHeader(86, 138, "Name (Class)")
-  addColHeader(228, 142, "Traits")
+  addColHeader(10, 76, "Medal")
+  addColHeader(90, 136, "Name (Class)")
+  addColHeader(230, 140, "Traits")
   addColHeader(374, 112, "Career Stats")
   addColHeader(490, 54, "Map")
 
@@ -121,27 +136,27 @@ function UIStaffHallOfFame:UIStaffHallOfFame(ui, initial_tab)
   self.rows = {}
   for i = 1, VISIBLE_ROWS do
     local ry = 112 + (i - 1) * ROW_STEP
-    local base_col = (i % 2 == 1) and col_row or col_row_alt
+    local base_col = (i % 2 == 1) and T.row or T.row_alt
 
-    local medal_panel = self:addBevelPanel(10, ry, 72, ROW_HEIGHT, col_btn_dim)
+    local medal_panel = self:addBevelPanel(10, ry, 76, ROW_HEIGHT, T.neutral)
     medal_panel:setLabel("", font, "center"):setAutoClip(true)
     medal_panel.lowered = true
 
-    local name_panel = self:addBevelPanel(86, ry, 138, ROW_HEIGHT, base_col)
+    local name_panel = self:addBevelPanel(90, ry, 136, ROW_HEIGHT, base_col)
     name_panel:setLabel("", font, "left"):setAutoClip(true)
-    local name_btn = name_panel:makeButton(0, 0, 138, ROW_HEIGHT, nil, self.onRowSelectClick)
+    local name_btn = name_panel:makeButton(0, 0, 136, ROW_HEIGHT, nil, self.onRowSelectClick)
     name_btn.row_index = i
 
-    local traits_panel = self:addBevelPanel(228, ry, 142, ROW_HEIGHT, base_col)
+    local traits_panel = self:addBevelPanel(230, ry, 140, ROW_HEIGHT, base_col)
     traits_panel:setLabel("", font, "left"):setAutoClip(true)
-    local traits_btn = traits_panel:makeButton(0, 0, 142, ROW_HEIGHT, nil, self.onRowSelectClick)
+    local traits_btn = traits_panel:makeButton(0, 0, 140, ROW_HEIGHT, nil, self.onRowSelectClick)
     traits_btn.row_index = i
 
     local stats_panel = self:addBevelPanel(374, ry, 112, ROW_HEIGHT, base_col)
     stats_panel:setLabel("", font, "center"):setAutoClip(true)
     stats_panel.lowered = true
 
-    local action_panel = self:addBevelPanel(490, ry, 54, ROW_HEIGHT, col_btn)
+    local action_panel = self:addBevelPanel(490, ry, 54, ROW_HEIGHT, T.btn_primary)
     action_panel:setLabel("Go To", font, "center"):setAutoClip(true)
     local action_btn = action_panel:makeButton(0, 0, 54, ROW_HEIGHT, nil, self.onRowJumpClick)
     action_btn.row_index = i
@@ -159,31 +174,31 @@ function UIStaffHallOfFame:UIStaffHallOfFame(ui, initial_tab)
     }
   end
 
-  -- Scrollbar (zero closure: static class callback)
+  -- High-contrast Scrollbar (zero closure: static class callback)
   self.scrollbar_base = self:addColourPanel(
     548, 112, 22, ROW_STEP * VISIBLE_ROWS - 2,
-    col_shadow.red, col_shadow.green, col_shadow.blue
+    col_scroll_track.red, col_scroll_track.green, col_scroll_track.blue
   )
   self.scrollbar = self.scrollbar_base:makeScrollbar(
-    col_tab_active, UIStaffHallOfFame.onStaticScroll, 1, 1, VISIBLE_ROWS, 1
+    col_scroll_thumb, UIStaffHallOfFame.onStaticScroll, 1, 1, VISIBLE_ROWS, 1
   )
 
   -- Detail / Medal Legend Strip (y = 350, h = 30)
-  self.detail_panel = self:addBevelPanel(10, 350, 560, 30, col_detail)
+  self.detail_panel = self:addBevelPanel(10, 350, 560, 30, T.inset)
   self.detail_panel:setLabel({ "", "" }, font, "center")
   self.detail_panel.lowered = true
 
   -- Bottom Action Bar (y = 386, h = 24)
-  self.status_panel = self:addBevelPanel(10, 386, 304, 24, col_header)
+  self.status_panel = self:addBevelPanel(10, 386, 304, 24, T.header)
   self.status_panel:setLabel("Click row or Go To (Ctrl+Shift+T)", font, "center"):setAutoClip(true)
   self.status_panel.lowered = true
 
-  self.inspect_panel = self:addBevelPanel(320, 386, 118, 24, col_btn_dim)
+  self.inspect_panel = self:addBevelPanel(320, 386, 118, 24, T.neutral)
   self.inspect_panel:setLabel("Inspect Staff", font, "center"):setAutoClip(true)
   self.inspect_btn = self.inspect_panel:makeButton(0, 0, 118, 24, nil, self.onInspectSelected)
   self.inspect_btn:setTooltip("Open the individual Staff dialog for the selected employee")
 
-  local btn_close = self:addBevelPanel(444, 386, 126, 24, col_panel)
+  local btn_close = self:addBevelPanel(444, 386, 126, 24, T.panel)
   btn_close:setLabel("Close (Esc)", font, "center")
   btn_close:makeButton(0, 0, 126, 24, nil, self.close)
     :setTooltip("Close Living Staff Roster and Hall of Fame")
@@ -220,12 +235,13 @@ function UIStaffHallOfFame:onMouseWheel(x, y)
 end
 
 function UIStaffHallOfFame:selectTab(tab_id)
+  local T = getTheme()
   self.active_tab = tab_id or "hall_of_fame"
   for _, tab in ipairs(TABS) do
     local p = self.tab_panels[tab.id]
     if p then
       local active = (tab.id == self.active_tab)
-      setPanelColor(p, active and col_tab_active or col_tab)
+      setPanelColor(p, active and T.accent or T.panel)
       p.lowered = active
     end
   end
@@ -291,7 +307,21 @@ function UIStaffHallOfFame:refresh(reset_scroll)
   self:renderDetailStrip()
 end
 
+local function formatRowName(entry)
+  local full = entry.name .. " (" .. entry.short_class .. ")"
+  if #full <= 20 then
+    return full
+  end
+  local abbr = entry.class_name:sub(1, 1)
+  local compact = entry.name .. " (" .. abbr .. ")"
+  if #compact <= 20 then
+    return compact
+  end
+  return entry.name:sub(1, 16) .. " (" .. abbr .. ")"
+end
+
 function UIStaffHallOfFame:renderRows()
+  local T = getTheme()
   local offset = (self.scrollbar.value or 1) - 1
   local is_hof = (self.active_tab == "hall_of_fame")
 
@@ -306,7 +336,7 @@ function UIStaffHallOfFame:renderRows()
       row.action_panel:setVisible(true)
 
       local is_sel = (entry.key == self.selected_key)
-      local row_col = is_sel and col_row_sel or row.base_col
+      local row_col = is_sel and T.accent or row.base_col
 
       local medal_label = entry.medal.short
       if is_hof and entry.rank then
@@ -330,7 +360,7 @@ function UIStaffHallOfFame:renderRows()
       end
 
       setPanelColor(row.name_panel, row_col)
-      row.name_panel:setLabel(entry.name .. " (" .. entry.short_class .. ")")
+      row.name_panel:setLabel(formatRowName(entry))
       row.name_btn:enable(true)
       row.name_btn:setTooltip(name_tip)
 
@@ -344,12 +374,12 @@ function UIStaffHallOfFame:renderRows()
 
       local alive = entry.is_active and Career.isStaffAliveOnMap(entry.staff, self.hospital)
       if alive then
-        setPanelColor(row.action_panel, col_btn)
+        setPanelColor(row.action_panel, T.btn_primary)
         row.action_panel:setLabel("Go To")
         row.action_btn:enable(true)
         row.action_btn:setTooltip("Center camera on " .. entry.name)
       else
-        setPanelColor(row.action_panel, col_btn_dim)
+        setPanelColor(row.action_panel, T.neutral)
         row.action_panel:setLabel("Past")
         row.action_btn:enable(false)
         row.action_btn:setTooltip("Former staff member (not on hospital floor)")
@@ -368,13 +398,14 @@ function UIStaffHallOfFame:renderRows()
 end
 
 function UIStaffHallOfFame:renderDetailStrip()
+  local T = getTheme()
   local entry = self:getSelectedEntry()
   if not entry then
     self.detail_panel:setLabel({
       "Medals: Rookie (0+), Bronze Cross (15+), Silver Cross (45+), Gold Cross (100+)",
       "Hire staff to discover their traits and track their hospital careers!",
     })
-    setPanelColor(self.inspect_panel, col_btn_dim)
+    setPanelColor(self.inspect_panel, T.neutral)
     self.inspect_btn:enable(false)
     return
   end
@@ -410,10 +441,10 @@ function UIStaffHallOfFame:renderDetailStrip()
 
   local alive = entry.is_active and Career.isStaffAliveOnMap(entry.staff, self.hospital)
   if alive then
-    setPanelColor(self.inspect_panel, col_btn)
+    setPanelColor(self.inspect_panel, T.btn_primary)
     self.inspect_btn:enable(true)
   else
-    setPanelColor(self.inspect_panel, col_btn_dim)
+    setPanelColor(self.inspect_panel, T.neutral)
     self.inspect_btn:enable(false)
   end
 end

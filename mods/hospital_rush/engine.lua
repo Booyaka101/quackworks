@@ -539,7 +539,8 @@ local function applyMutatorEntryEffects(mutator_id, world, ui)
 
   refreshWorldSpawnDates(w)
   if mut.is_boss then
-    emitFloating("BOSS WAVE: " .. mut.short_tag, "red")
+    local boss_tag = (mut.short_tag or mut.name or "CRISIS"):gsub("^BOSS:%s*", "")
+    emitFloating("BOSS WAVE: " .. boss_tag, "red")
     emitGazetteNews(
       "BOSS WAVE ALERT: " .. mut.name:upper() .. "!",
       string.format("Wave %d climax hits the hospital: %s", state.wave, mut.summary)
@@ -742,6 +743,7 @@ function M.onWorldLoaded(world)
     current_level_key = nil
     state = makeDefaultState()
   end
+  syncHud()
   notifyUIChange()
 end
 
@@ -821,7 +823,7 @@ local function handleRushEndMonth(world)
         M.addScore(1000 * survived_wave)
         state.pending_drafts = state.pending_drafts + 2
         emitGazetteNews(
-          string.format("BOSS WAVE %d CONQUERED - TROPHY #%d!", survived_wave, state.boss_trophies),
+          string.format("BOSS WAVE %d CONQUERED - TROPHY %d!", survived_wave, state.boss_trophies),
           string.format("Hospital survived %s and claimed a permanent Boss Trophy (+5%% cures, +10%% score)!",
             prev_mut and prev_mut.name or "Boss Crisis")
         )
@@ -836,7 +838,7 @@ local function handleRushEndMonth(world)
 
     if year_completed and world.ui then
       if boss_cleared then
-        emitFloating(string.format("BOSS WAVE %d CLEARED! TROPHY #%d", survived_wave, state.boss_trophies), "gold")
+        emitFloating(string.format("BOSS WAVE %d CLEARED! TROPHY %d", survived_wave, state.boss_trophies), "gold")
       else
         emitFloating(string.format("WAVE %d COMPLETE!", survived_wave), "gold")
       end
@@ -845,7 +847,7 @@ local function handleRushEndMonth(world)
       end
       if boss_cleared then
         ModLoader.notify(world.ui, string.format(
-          "BOSS WAVE %d CONQUERED! Boss Trophy #%d earned + EPIC DRAFT (2 Perk Picks)!",
+          "BOSS WAVE %d CONQUERED! Boss Trophy %d earned + EPIC DRAFT (2 Perk Picks)!",
           survived_wave, state.boss_trophies
         ))
         if ui_callbacks.onOpenPerkDraft then
@@ -889,7 +891,11 @@ local function handleRushEndDay(world)
           state.vip_audit_sent = true
           hosp:createVip()
           if world.ui then
-            ModLoader.notify(world.ui, "VIP Audit Season: A bonus VIP inspector is requesting a visit for 2x cash reward!")
+            if state.mutator_id == "boss_inspector_audit" then
+              ModLoader.notify(world.ui, "Inspector General Audit: The Inspector General is requesting a visit for 2x cash + $4,000 zero-death chest!")
+            else
+              ModLoader.notify(world.ui, "VIP Audit Season: A bonus VIP inspector is requesting a visit for 2x cash reward!")
+            end
           end
         end
       end
@@ -1239,7 +1245,8 @@ function M.installHooks()
         local amount = valueChange
         if amount == nil then
           if reason == "autopsy_discovered" then
-            local rep_hit_perc = self.world.map.level_config.gbv.AutopsyRepHitPercent
+            local gbv = self.world and self.world.map and self.world.map.level_config and self.world.map.level_config.gbv
+            local rep_hit_perc = gbv and gbv.AutopsyRepHitPercent
             amount = rep_hit_perc and math.floor(-self.reputation * rep_hit_perc / 100) or -70
           else
             amount = vanilla_rep_table[reason]

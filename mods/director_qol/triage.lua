@@ -229,8 +229,12 @@ function M.runEmergencyTriage(hospital)
       local q = room.door.queue
       local rep_size = q:reportedSize()
       local total_size = q:size()
-      if rep_size >= 2 and total_size >= rep_size then
+      if rep_size >= 2 and total_size >= rep_size and q.move then
         local first_pat_idx = total_size - rep_size + 1
+        -- Never displace a patient at the front who already has the room door reserved
+        while first_pat_idx <= total_size and room.door.reserved_for == q[first_pat_idx] do
+          first_pat_idx = first_pat_idx + 1
+        end
         -- Scan patient slice [first_pat_idx .. total_size]
         for idx = first_pat_idx, total_size do
           local hum = q[idx]
@@ -247,14 +251,14 @@ function M.runEmergencyTriage(hospital)
             while target_idx < idx do
               local front_hum = q[target_idx]
               local f_crit, f_prio = isCriticalPatient(front_hum)
-              if f_crit and f_prio >= prio then
+              if (room.door.reserved_for == front_hum) or (f_crit and f_prio >= prio) then
                 target_idx = target_idx + 1
               else
                 break
               end
             end
 
-            if target_idx < idx then
+            if target_idx < idx and q[idx] == hum then
               q:move(idx, target_idx)
               -- Notify affected queued humanoids safely so standing/bench positions stay valid
               if q.callbacks then
@@ -322,7 +326,6 @@ function M.getPatientQueueContext(patient)
 
   local rep_size = q.reportedSize and q:reportedSize() or total_size
   local first_pat_idx = math.max(1, total_size - rep_size + 1)
-  local pos_in_patients = math.max(1, idx - first_pat_idx + 1)
 
   -- Find matching room if this queue belongs to a room door
   local room = nil
@@ -337,15 +340,29 @@ function M.getPatientQueueContext(patient)
     end
   end
 
+  -- Advance front slot past any patient who already has the room door reserved
+  local target_front_idx = first_pat_idx
+  if room and room.door and room.door.reserved_for then
+    while target_front_idx <= total_size and room.door.reserved_for == q[target_front_idx] do
+      target_front_idx = target_front_idx + 1
+    end
+  end
+  local pos_in_patients = math.max(1, idx - first_pat_idx + 1)
+
   local cb = q.callbacks and q.callbacks[patient] or nil
   local in_q = cb and cb.is_in_queue and not cb.is_leaving
   local reserved = room and room.door and room.door.reserved_for == patient
-  local can_prioritize = in_q and not reserved and (idx > first_pat_idx)
+  local can_prioritize = in_q and not reserved and q.move ~= nil and (idx > target_front_idx)
+
+  -- Verify patient is safely standing/sitting in queue (not mid-drink/walk/entering) before offering Shortest Queue
+  local act = patient.getCurrentAction and patient:getCurrentAction() or nil
+  local safe_waiting_act = (act == nil) or (act.name == "idle")
+      or (act.name == "use_object" and act.object and act.object.object_type and act.object.object_type.id == "bench")
 
   -- Check if an identical open/staffed room has a strictly shorter queue
   local shorter_room = nil
   local shorter_load = nil
-  if room and not reserved and not (patient.getRoom and patient:getRoom())
+  if room and not reserved and safe_waiting_act and not (patient.getRoom and patient:getRoom())
       and room.room_info and room.room_info.id and not NON_CLINIC_ROOMS[room.room_info.id]
       and in_q and patient.tile_x and patient.tile_y and world and world.rooms then
     local my_ahead = pos_in_patients - 1
@@ -378,11 +395,11 @@ function M.getPatientQueueContext(patient)
   return {
     queue = q,
     index = idx,
-    first_pat_idx = first_pat_idx,
+    first_pat_idx = target_front_idx,
     pos = pos_in_patients,
     reported_size = rep_size,
     room = room,
-    is_front = idx <= first_pat_idx,
+    is_front = idx <= target_front_idx,
     can_prioritize = can_prioritize,
     shorter_room = shorter_room,
     shorter_load = shorter_load,
@@ -396,12 +413,15 @@ function M.prioritizePatient(patient)
     return false, "Not in a queue"
   end
   if ctx.is_front then
-    return false, "Already #1 in queue"
+    return false, "Already next in queue"
   end
   if not ctx.can_prioritize then
     return false, "Cannot move right now"
   end
   local q = ctx.queue
+  if q[ctx.index] ~= patient then
+    return false, "Queue changed"
+  end
   q:move(ctx.index, ctx.first_pat_idx)
   if q.callbacks then
     for k = ctx.first_pat_idx, ctx.index do
@@ -420,7 +440,7 @@ function M.prioritizePatient(patient)
       color = "red",
     })
   end
-  return true, "Promoted to #1!"
+  return true, "Promoted to front!"
 end
 
 -- 1-Click Shortest Queue move for a specific patient (from docked UIDirectorPatientCard).

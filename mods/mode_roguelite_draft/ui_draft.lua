@@ -5,20 +5,21 @@
 local Data = ModLoader.requireModFile("mode_roguelite_draft", "data.lua")
 local Engine = ModLoader.requireModFile("mode_roguelite_draft", "engine.lua")
 
-local col_bg = { red = 44, green = 42, blue = 68 }
-local col_header = { red = 78, green = 62, blue = 122 }
-local col_sub = { red = 56, green = 52, blue = 88 }
-local col_tile = { red = 54, green = 52, blue = 84 }
-local col_inset = { red = 34, green = 34, blue = 56 }
-local col_card = { red = 58, green = 56, blue = 90 }
-local col_title = { red = 76, green = 72, blue = 116 }
-local col_select = { red = 56, green = 138, blue = 84 }
-local col_preview = { red = 78, green = 104, blue = 152 }
-local col_reroll = { red = 148, green = 114, blue = 48 }
-local col_draft_ready = { red = 166, green = 122, blue = 42 }
-local col_btn = { red = 72, green = 74, blue = 112 }
-local col_close = { red = 132, green = 64, blue = 68 }
-local col_relic_off = { red = 48, green = 48, blue = 72 }
+local T = (ModLoader and ModLoader.THEME) or {}
+local col_bg = T.bg or { red = 154, green = 146, blue = 198 }
+local col_header = T.header or { red = 174, green = 166, blue = 218 }
+local col_sub = T.panel or { red = 134, green = 126, blue = 178 }
+local col_tile = T.row or { red = 144, green = 136, blue = 188 }
+local col_inset = T.inset or { red = 118, green = 110, blue = 162 }
+local col_card = T.row_alt or { red = 133, green = 128, blue = 183 }
+local col_title = T.panel or { red = 134, green = 126, blue = 178 }
+local col_select = T.btn_primary or { red = 98, green = 158, blue = 118 }
+local col_preview = T.accent or { red = 104, green = 148, blue = 192 }
+local col_reroll = T.warn or { red = 204, green = 152, blue = 68 }
+local col_draft_ready = T.warn or { red = 204, green = 152, blue = 68 }
+local col_btn = T.btn or { red = 154, green = 146, blue = 198 }
+local col_close = T.close_btn or { red = 186, green = 96, blue = 102 }
+local col_relic_off = T.neutral or { red = 127, green = 123, blue = 149 }
 
 local function setPanelColor(panel, col)
   panel:setColour(col)
@@ -37,7 +38,7 @@ class "UIRogueliteDraft" (UIResizable)
 local UIRogueliteDraft = _G["UIRogueliteDraft"]
 
 function UIRogueliteDraft:UIRogueliteDraft(ui, is_test_mode, header_text, reopen_panel)
-  self:UIResizable(ui, 580, 356, col_bg)
+  self:UIResizable(ui, 580, 344, col_bg)
 
   self.ui = ui
   self.mod_transient = true
@@ -55,11 +56,11 @@ function UIRogueliteDraft:UIRogueliteDraft(ui, is_test_mode, header_text, reopen
   )
   self.draft_font = font
 
-  self.header_panel = self:addBevelPanel(12, 10, 556, 24, col_header)
+  self.header_panel = self:addBevelPanel(12, 10, 556, 22, col_header)
   self.header_panel:setLabel(header_text or "ROGUELITE DRAFT", font, "center"):setAutoClip(true)
   self.header_panel.lowered = true
 
-  self.subtitle_panel = self:addBevelPanel(12, 38, 556, 20, col_sub)
+  self.subtitle_panel = self:addBevelPanel(12, 36, 556, 18, col_sub)
   self.subtitle_panel:setLabel("", font, "center"):setAutoClip(true)
   self.subtitle_panel.lowered = true
 
@@ -72,28 +73,28 @@ function UIRogueliteDraft:UIRogueliteDraft(ui, is_test_mode, header_text, reopen
 
   for i = 1, 3 do
     local cx = 12 + (i - 1) * 188
-    local card = self:addBevelPanel(cx, 64, 180, 238, col_card)
+    local card = self:addBevelPanel(cx, 60, 180, 232, col_card)
     card.lowered = true
 
-    local badge = self:addBevelPanel(cx + 6, 70, 168, 20, col_header)
+    local badge = self:addBevelPanel(cx + 6, 66, 168, 18, col_header)
     badge:setLabel("", font, "center"):setAutoClip(true)
     self.card_badges[i] = badge
 
-    local ctitle = self:addBevelPanel(cx + 6, 94, 168, 24, col_title)
+    local ctitle = self:addBevelPanel(cx + 6, 88, 168, 22, col_title)
     ctitle:setLabel("", font, "center"):setAutoClip(true)
     self.card_titles[i] = ctitle
 
-    local eff = self:addBevelPanel(cx + 6, 122, 168, 76, col_inset)
-    eff:setLabel({""}, font, "left")
+    local eff = self:addBevelPanel(cx + 6, 114, 168, 70, col_inset)
+    eff:setLabel({ "", "", "" }, font, "left")
     eff.lowered = true
     self.card_effects[i] = eff
 
-    local flv = self:addColourPanel(cx + 6, 202, 168, 52, col_card.red, col_card.green, col_card.blue)
+    local flv = self:addColourPanel(cx + 6, 188, 168, 60, col_card.red, col_card.green, col_card.blue)
     flv:setLabel({""}, font, "left")
     self.card_flavors[i] = flv
 
     local btn_col = self.is_test_mode and col_preview or col_select
-    local btn_panel = self:addBevelPanel(cx + 10, 262, 160, 28, btn_col)
+    local btn_panel = self:addBevelPanel(cx + 10, 254, 160, 28, btn_col)
     btn_panel:setLabel(self.is_test_mode and "PREVIEW CARD" or "SELECT CARD", font, "center")
     self.card_btn_panels[i] = btn_panel
     local btn = btn_panel:makeButton(0, 0, 160, 28, nil, self.onSelectCard)
@@ -101,17 +102,17 @@ function UIRogueliteDraft:UIRogueliteDraft(ui, is_test_mode, header_text, reopen
     self.card_buttons[i] = btn
   end
 
-  self.reroll_panel = self:addBevelPanel(12, 314, 180, 28, col_reroll)
+  self.reroll_panel = self:addBevelPanel(12, 302, 180, 28, col_reroll)
   self.reroll_panel:setLabel("Reroll Draft (1)", font, "center")
   self.reroll_btn = self.reroll_panel:makeButton(0, 0, 180, 28, nil, self.onReroll)
   self.reroll_btn:setTooltip("Re-draw 3 fresh choices (1 free reroll per draft).")
 
-  self.status_panel = self:addBevelPanel(200, 314, 180, 28, col_inset)
+  self.status_panel = self:addBevelPanel(200, 302, 180, 28, col_inset)
   self.status_panel:setLabel("", font, "center"):setAutoClip(true)
   self.status_panel.lowered = true
 
   local close_label = self.is_test_mode and "Close Preview" or "Decide Later (Esc)"
-  local close_panel = self:addBevelPanel(388, 314, 180, 28, col_close)
+  local close_panel = self:addBevelPanel(388, 302, 180, 28, col_close)
   close_panel:setLabel(close_label, font, "center")
   close_panel:makeButton(0, 0, 180, 28, nil, self.close)
     :setTooltip("Close draft dialog. Earned drafts remain available in Roguelite Panel.")
@@ -136,24 +137,25 @@ function UIRogueliteDraft:refreshChoices(force_reroll)
     local num = (st and st.draft_number) or 1
     local left = (st and st.pending_drafts and #st.pending_drafts) or 1
     if left > 1 then
-      self.header_panel:setLabel(string.format("ROGUELITE DRAFT #%d - %s (%d QUEUED)", num, kind_label, left))
+      self.header_panel:setLabel(string.format("ROGUELITE DRAFT %d - %s (%d QUEUED)", num, kind_label, left))
     else
-      self.header_panel:setLabel(string.format("ROGUELITE DRAFT #%d - %s", num, kind_label))
+      self.header_panel:setLabel(string.format("ROGUELITE DRAFT %d - %s", num, kind_label))
     end
     self.subtitle_panel:setLabel(kind == "relic"
       and "Choose 1 of 3 permanent Relics for your hospital run:"
       or "Choose 1 of 3 Department Packs to unlock new rooms & diseases:")
   end
 
-  local choices = Engine.rollChoices(force_reroll == true, self.is_test_mode and "pack" or nil)
+  local choices = Engine.rollChoices(force_reroll == true, self.is_test_mode and "pack" or nil, self.is_test_mode)
   for i = 1, 3 do
-    local info = Engine.describeChoice(choices[i], hosp)
+    local info = Engine.describeChoice(choices[i], hosp, world)
     if info then
       local badge = self.is_test_mode and (info.badge .. " - PREVIEW") or info.badge
       setPanelColor(self.card_badges[i], info.accent or col_header)
       self.card_badges[i]:setLabel(badge)
       self.card_titles[i]:setLabel(info.title)
-      self.card_effects[i]:setLabel({ info.effect })
+      local eff_lines = info.effect_lines or { info.effect or "" }
+      self.card_effects[i]:setLabel(eff_lines)
       self.card_flavors[i]:setLabel({ info.flavor })
       self.card_buttons[i]:enable(true)
       self.card_buttons[i]:setTooltip(info.title .. ": " .. info.effect)
@@ -255,9 +257,13 @@ function UIRoguelitePanel:UIRoguelitePanel(ui)
   )
   self.panel_font = font
 
-  local header = self:addBevelPanel(12, 10, 536, 24, col_header)
+  local header = self:addBevelPanel(12, 10, 512, 24, col_header)
   header:setLabel("ROGUELITE DRAFT CLIMB - STAGES, ROOMS & RELICS", font, "center"):setAutoClip(true)
   header.lowered = true
+
+  local x_btn_panel = self:addBevelPanel(528, 10, 20, 24, col_close)
+  x_btn_panel:setLabel("X", font, "center")
+  x_btn_panel:makeButton(0, 0, 20, 24, nil, self.close):setTooltip("Close panel")
 
   -- Row 1: 3 KPI tiles
   self.tile_stage = self:addBevelPanel(12, 40, 174, 44, col_tile)

@@ -8,9 +8,9 @@ Unofficial pure-Lua Mod Loader, native Mod Manager UI, HUD Quick-Bar, Main Menu 
 
 ### Mod Loader, Mod Manager, HUD Quick-Bar & Game Modes Hub (`loader/`)
 - Automatic mod discovery in `%APPDATA%\CorsixTH\Mods\<mod_id>\` via `mod.lua` manifests.
-- Native `UIResizable` **Mod Manager** dialog (`F9`, Main Menu **Mods** button, and in-game top-bar **MODS** / **OPTIONS** menus) with enable/disable checkboxes, one-click **Defaults** reset, **Quick-Bar ON/OFF** toggle, version/author/hotkey/status inspector, load-error reporting, smooth scrolling across 11+ mods, and one-click restart.
+- Native `UIResizable` **Mod Manager** dialog (`Ctrl+F9`, Main Menu **Mods** button, and in-game top-bar **MODS** / **OPTIONS** menus) with enable/disable checkboxes, one-click **Defaults** reset, **Quick-Bar** (`Minimal / Full / Hidden`) and **Side Panels** (`ON / OFF`) toggles, version/author/hotkey/status inspector, load-error reporting, smooth scrolling across 11+ mods, and one-click restart.
 - **Total-Conversion Game Modes Hub (`UIGameModesMenu`, Main Menu "Game Modes" button & Quick-Bar `Mode` pill)**: Pick Classic Theme Hospital or any registered Total-Conversion Mode with Level 1-12 & Easy/Medium/Hard selectors, launch directly from the Main Menu, or switch cleanly in-place with strict per-savegame mode isolation (`ModData\loader\gamemode.lua`, zero leakage into Classic saves).
-- **Native HUD Quick-Bar (`UICorsixQuickBar`, `Ctrl+Shift+B`)**: Compact, toggleable top-left pill bar giving 1-click access to all mods and the active Game Mode (`Rooms`, `Map: OFF/Thermal/Queues/Hygiene/Zones`, `Director` / `! N Unbuilt` alert, `Staff`, `Market` / `! Poach Bid` alert, `Diseases`, `Mode`, `Rush` / `DRAFT READY!` / `BOSS W3 Q4!`, `Speed`, 1-click `5x` Turbo toggle, and `Mods`) without memorizing hotkeys. Automatically hides during fullscreen dialogs, Map Editor, and Main Menu, and persists preference cleanly.
+- **Collapsible HUD Quick-Bar (`UICorsixQuickBar`, `Ctrl+Shift+B`)**: Starts collapsed (`QW +` plus active/alert pills only, hiding idle `OFF`/`1x` pills) and expands to full 1-click access across all mods and active Game Mode without overlapping docked side cards or memorizing hotkeys. Automatically hides during fullscreen dialogs, Map Editor, and Main Menu, and persists preference cleanly.
 - **Shared Rendering, Docking & Game-Mode Framework (`attachDockCard`, `registerHudPill`, `registerWorldCanvasLayer`, `registerMapOverlay`, `registerGameMode`)**: Fault-isolated docking onto vanilla CorsixTH dialogs with edge-flipping and zero-orphan cleanup, ordered world-space canvas layers strictly above the map and below all UI dialogs, an exclusive Layer-4 Floor Heatmap coordinator (`Ctrl+Shift+V`), and exclusive Total-Conversion Game Mode lifecycle management.
 - Fault-isolated `ModLoader.wrapMethod`, `ModLoader.on` / `ModLoader.emit` cross-mod event bus, `"window_focus"` alt-tab hook, `ModLoader.isMapEditor` isolation, `ModLoader.unwrapString` (`TH.stringProxy` helper), `ModLoader.sanitizeFont01V` and `ModLoader.formatMoney` UI helpers, pure-Lua GUI-safe clipboard helpers (`getClipboardText` / `setClipboardText`, mirrored to `%APPDATA%\CorsixTH\clipboard.txt`), crash-resilient per-mod storage under `%APPDATA%\CorsixTH\ModData\<mod_id>\` with `.bak` auto-recovery, and automatic pre-save cleanup of transient mod windows (`mod_transient = true`) so CorsixTH's `persistance.lua` savegames stay clean and vanilla-compatible even if mods are later disabled.
 
@@ -19,7 +19,7 @@ Unofficial pure-Lua Mod Loader, native Mod Manager UI, HUD Quick-Bar, Main Menu 
 ### 1. Room Blueprints & Relocator (`mods/room_blueprints/`)
 Solves CorsixTH's long-standing room-relocation, room-cloning, and corridor-furnishing tedium:
 - **Copy Room Layouts**: Capture any finished room's dimensions, single or swing doors, interior wall windows, and buyable objects via `Ctrl+Shift+C` on a hovered room, map picker (**Pick Copy**), or the **Hospital** tab.
-- **Persistent Blueprint Library (`F6`) & 8-Template Pro Starter Pack**: Rename, duplicate, delete, inspect exact build costs, and stamp 8 Theme-Hospital-authentic starter templates (*Pro GP Office 4x4*, *Deluxe GP Office 5x5*, *Compact Pharmacy 4x4*, *High-Flow Ward 6x7*, *Staff Lounge 5x5* with Pool Table & Video Game, *Training Room 5x5* with Bookcases & Skeleton, *Pro Research Dept 6x5*, and *Pro Operating Theatre 6x6*) validated across legal rotations.
+- **Persistent Blueprint Library (`Ctrl+F6`) & 8-Template Pro Starter Pack**: Rename, duplicate, delete, inspect exact build costs, and stamp 8 Theme-Hospital-authentic starter templates (*Pro GP Office 4x4*, *Deluxe GP Office 5x5*, *Compact Pharmacy 4x4*, *High-Flow Ward 6x7*, *Staff Lounge 5x5* with Pool Table & Video Game, *Training Room 5x5* with Bookcases & Skeleton, *Pro Research Dept 6x5*, and *Pro Operating Theatre 6x6*) validated across legal rotations.
 - **Factorio-Style Share Codes (`CTHBP1:...`)**: Export any blueprint (preserving custom blueprint names) to a compact, CRC32-checksummed ASCII share code, copy cleanly to the session clipboard and `%APPDATA%\CorsixTH\clipboard.txt`, and import community codes in one click via **Paste & Import** with strict validation (zero `load()` execution).
 - **90-Degree Rotation & One-Click Stamp**: Press `R` or click **Rotate (R)** during Stamp or Move to rotate the entire room, doors, windows, and multi-tile object footprints 90 degrees clockwise (`0 / 90 / 180 / 270`), with live color-coded tile preview and `Shift+Click` multi-stamping.
 - **Move Room Intact**: Safely evacuates staff and patients (supporting partial self-overlap and in-place rotation), preserves machine `strength` / `times_used` / `total_usage` and plant hydration, remaps resting staff's `last_room`, and charges only a modest relocation fee (10% of shell, capped at $250, $0 in Free Build).
@@ -39,12 +39,12 @@ Addresses CorsixTH's top-voted community feature requests in one cohesive dashbo
   - **Town Map (`UITownMap`)**: Draws live colored room outlines, smoking-machine warning dots, and plot numbers directly onto the Town Map alongside a docked **Town Logistics** card with per-plot Handyman coverage and 1-click Floor Heatmap toggles.
   - **Overhead Room Badges**: Draws world-space `SMOKING!`, `NO DOC`/`NO NURSE`, and `QUEUE 5+` pills strictly below UI dialogs, plus bright `! INFECTED !` markers during Epidemic cover-ups.
   - **Epidemic Radar (`UIEpidemicRadar`)**: Auto-opens during revealed Epidemics with infected counts, 1-click **Activate Syringe**, and **Jump Camera** buttons for every infected patient.
-- **Hospital Director Dashboard (`F8`)** with six live tabs:
+- **Hospital Director Dashboard (`Ctrl+F8`)** with six live tabs:
   - **Unbuilt Cures** (`#3132`), **Bottlenecks**, **VIP Audit** (`#2657`), **Handymen**, **Policies**, and **Rules** (Smart **Auto-Hire** with Living Staff drawback-trait avoidance, live **Patient Flow Multiplier** `0.5x-2.0x`, **Earthquakes/Emergencies** toggles, and Sandbox **Unlock All Rooms**).
 
 ### 3. Hospital Rush (`mods/hospital_rush/`)
 An endlessly replayable Wave, Mutator, and Perk Draft challenge mode playable on any campaign map, custom level, or sandbox:
-- **Rush Control Panel (`F7`) & Compact HUD Pill**: Start, Pause (cleanly suspending all modifiers), Resume, or Reset a Rush run on any map while tracking Wave, Quarter, countdown, arrival multiplier, active Mutator live Quarter Impact telemetry, stacked Perks, and high score.
+- **Rush Control Panel (`Ctrl+F7`) & Compact HUD Pill**: Start, Pause (cleanly suspending all modifiers), Resume, or Reset a Rush run on any map while tracking Wave, Quarter, countdown, arrival multiplier, active Mutator live Quarter Impact telemetry, stacked Perks, and high score.
 - **6 Quarterly Mutators**: *Flu Surge* (level-valid arrivals + cure bonus), *Heatwave* (counterable ambient warmth + drinks revenue boost), *Power Surge* (accelerated wear, quarterly stipend, faster repairs & repair cash bonuses), *Insurance Boom*, *VIP Audit Season*, and *Research Breakthrough* - each with exact 1:1 documented gameplay mechanics and smooth per-year wave escalation.
 - **Mega-Boss Waves (Wave 3, 6, 9...)**: Every 3rd wave climax triggers an iconic hospital crisis (*The Great Bloaty Blitz*, *Inspector General Audit*, or *Grid Overload Blackout*) awarding permanent **Boss Trophies**, double score, *The Daily Quack* headlines, and **Epic 2-Pick Perk Drafts**.
 - **3-Choice Perk Draft Dialog**: Triggers on run start (starter perk), at the end of every survived Rush year, or in read-only **Preview Perks** mode, offering 3 randomly drawn stackable perks (with 1 free reroll per draft and balanced multi-stack caps) from 8 perks: *Turbo Handymen*, *Research Grant*, *Ergonomic Chairs* (Doctors, Nurses & Handymen), *VIP Insurance Deals*, *Heavy-Duty Machinery*, *Fast-Track Residency*, *Hospital Prestige*, and *Bulk Medical Supply*.
@@ -71,7 +71,7 @@ Brings simulated regional competition (`#967`) and mid-game side contracts to Th
 ### 6. Visual Juice, Floating Feedback & Day/Night Shift Cycle (`mods/visual_juice/`)
 Crisp in-world visual feedback, translucent atmospheric shift lighting, and quick speed controls (`Ctrl+Shift+J`):
 - **Dynamic Day/Night Shift Lighting Cycle**: Pure-Lua translucent atmospheric tinting (*Morning*, *Day*, *Evening*, *Night*) drawn strictly above the map and below all UI dialogs, with optional **Night Bonus Mode** (`+25%` night/emergency cure payouts, `0.80x` patient flow, `+15%` Doctor/Nurse fatigue).
-- **World-Space Floating Popups**: Smooth rising, fading pill popups rendered strictly above the hospital map and below all UI windows at `ui_scale = 1/2/3` with combined exact post-bonus cure payouts (`+$450 CURED!`), machine repairs (`REPAIRED!`), staff promotions (`PROMOTED!`), VIP awards, and cross-mod events from all 7 mods (skipping `$0` checks, capped at 20 active popups, 100% transient).
+- **World-Space Floating Popups**: Smooth rising, fading pill popups rendered strictly above the hospital map and below all UI windows at `ui_scale = 1/2/3` with combined exact post-bonus cure payouts (`+$450 CURED!`), machine repairs (`REPAIRED!`), staff promotions (`PROMOTED!`), VIP awards, and cross-mod events from all 7 mods (skipping `$0` checks, capped at 8 active popups with deduplication, clear of the HUD Quick-Bar, 100% transient).
 - **Settings & Quick Speed Toggle**: Toggle popup categories, Shift Cycle mode & preview, cycle duration and style presets, spawn sample popups, or switch between **Tactical Slow**, **Normal Speed**, and **Turbo 5x** (safely restoring vanilla tick rate before saves).
 
 ### 7. Strange Symptoms (`mods/strange_symptoms/`)
@@ -111,8 +111,8 @@ Reworks Theme Hospital's fixed room progression into a replayable roguelite deck
 
 | Hotkey | Action | Scope |
 | --- | --- | --- |
-| `F9` | Toggle QuackWorks Mod Manager | Main Menu & In-Game |
-| `Ctrl+Shift+B` | Toggle QuackWorks Native HUD Quick-Bar | In-Game |
+| `Ctrl+F9` | Toggle QuackWorks Mod Manager | Main Menu & In-Game |
+| `Ctrl+Shift+B` | Expand / Collapse QuackWorks HUD Quick-Bar | In-Game |
 | `Ctrl+Shift+V` | Cycle Floor Heatmaps (Thermal / Queues / Hygiene / Zones / OFF) | In-Game |
 | `Ctrl+Shift+N` | Toggle *The Daily Quack* Hospital Gazette | In-Game |
 | `Ctrl+Shift+D` | Toggle Strange Symptoms Disease Codex | In-Game |
@@ -120,19 +120,19 @@ Reworks Theme Hospital's fixed room progression into a replayable roguelite deck
 | `Ctrl+Shift+2` | Toggle Back-Alley Syndicate HUD (when mode active) | In-Game |
 | `Ctrl+Shift+3` | Toggle Chief Surgeon RPG Command (when mode active) | In-Game |
 | `Ctrl+Shift+4` | Toggle Roguelite Draft Climb HUD (when mode active) | In-Game |
-| `F6` | Toggle Room Blueprints & Relocator | In-Game |
+| `Ctrl+F6` | Toggle Room Blueprints & Relocator | In-Game |
 | `Ctrl+Shift+C` | Copy hovered room to Blueprints (or open Pick Copy) | In-Game |
 | `Ctrl+Shift+F` | Open Corridor Auto-Furnisher & Auto-Thermostat | In-Game |
 | `R` | Rotate blueprint 90 degrees clockwise | While stamping or moving room |
 | `Shift+Click` | Stamp multiple room copies in a row | While stamping blueprint |
-| `F8` | Toggle Hospital Director Dashboard | In-Game |
-| `F7` | Toggle Hospital Rush Control Panel | In-Game |
+| `Ctrl+F8` | Toggle Hospital Director Dashboard | In-Game |
+| `Ctrl+F7` | Toggle Hospital Rush Control Panel | In-Game |
 | `Ctrl+Shift+T` | Toggle Living Staff Roster & Hall of Fame | In-Game |
 | `Ctrl+Shift+M` | Toggle Rival Hospitals & Medical Market | In-Game |
 | `Ctrl+Shift+J` | Toggle Visual Juice Settings & Quick Speed | In-Game |
 | `Right-Click` / `Esc` | Cancel active blueprint/move overlay or close dialog | In-Game |
 
-All mod actions are also accessible from the in-game top-bar **MODS** menu (and **Mod Manager (F9)** appears in both the Main Menu and **OPTIONS** menu).
+All mod actions are also accessible from the in-game top-bar **MODS** menu (and **Mod Manager (Ctrl+F9)** appears in both the Main Menu and **OPTIONS** menu).
 
 ---
 

@@ -103,6 +103,7 @@ local store = {
   snapshot_seq = 0,
   snapshots = {},
 }
+local store_loaded = false
 
 -- Active in-memory market state for the current game world
 local state = nil
@@ -137,7 +138,7 @@ function M.unwrapStr(val, fallback)
   return tostring(val)
 end
 
--- Sanitize strings for Font01V (delegates to ModLoader.sanitizeFont01V when available, also strips #)
+-- Sanitize strings for Font01V (delegates to ModLoader.sanitizeFont01V when available, also strips # and ^)
 function M.safeFontText(str)
   if ModLoader and type(ModLoader.sanitizeFont01V) == "function" then
     str = ModLoader.sanitizeFont01V(str)
@@ -153,10 +154,62 @@ function M.safeFontText(str)
     str = str:gsub("<", "(")
     str = str:gsub(">", ")")
     str = str:gsub("~", "-")
+    str = str:gsub("%^", "")
     str = str:gsub("[^\32-\126]", "")
   end
   str = str:gsub("#", "")
+  str = str:gsub("%^", "")
   return str
+end
+
+function M.trimFit(s, max_len)
+  s = M.safeFontText(s or "")
+  if #s <= max_len then return s end
+  local cut = s:sub(1, max_len)
+  if s:sub(max_len + 1, max_len + 1) == " " then
+    cut = cut:gsub("%s+$", "")
+    local tail = cut:sub(-1)
+    while tail == "-" or tail == "," or tail == ":" or tail == ";" or tail == " " do
+      cut = cut:sub(1, -2)
+      tail = cut:sub(-1)
+    end
+    return cut
+  end
+  local last_sp = cut:match("^(.*)%s+%S*$")
+  if last_sp and #last_sp >= math.floor(max_len * 0.55) then
+    last_sp = last_sp:gsub("%s+$", "")
+    local tail = last_sp:sub(-1)
+    while tail == "-" or tail == "," or tail == ":" or tail == ";" or tail == " " do
+      last_sp = last_sp:sub(1, -2)
+      tail = last_sp:sub(-1)
+    end
+    return last_sp
+  end
+  return cut
+end
+
+function M.wrapTwoLines(text, max_len)
+  local s = M.safeFontText(text or ""):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+  if #s <= max_len then
+    return s, ""
+  end
+  local cut = s:sub(1, max_len)
+  local line1, rest
+  if s:sub(max_len + 1, max_len + 1) == " " then
+    line1 = cut:gsub("%s+$", "")
+    rest = s:sub(max_len + 2):gsub("^%s+", "")
+  else
+    local sp = cut:match("^(.*)%s+%S*$")
+    if sp and #sp >= math.floor(max_len * 0.45) then
+      line1 = sp:gsub("%s+$", "")
+      rest = s:sub(#sp + 1):gsub("^%s+", "")
+    else
+      line1 = cut
+      rest = s:sub(max_len + 1):gsub("^%s+", "")
+    end
+  end
+  local line2 = M.trimFit(rest, max_len)
+  return line1, line2
 end
 
 function M.formatCash(amount)
@@ -530,15 +583,30 @@ local function sanitizeState(raw, world)
     bindRivalsToWorldAI(s.rivals, world)
   end
 
+  if type(raw.diplomacy) == "table" then
+    for _, tpl in ipairs(RIVAL_ARCHETYPES) do
+      local rd = raw.diplomacy[tpl.id]
+      if type(rd) == "table" then
+        s.diplomacy[tpl.id] = {
+          allied = rd.allied == true,
+          ally_stamp = M.safeFontText(rd.ally_stamp or ""),
+          last_pr_month = math.max(0, math.floor(tonumber(rd.last_pr_month) or 0)),
+        }
+      end
+    end
+  end
+
   if type(raw.patents) == "table" then
     for _, p in ipairs(raw.patents) do
       if type(p) == "table" and type(p.disease_id) == "string" and #s.patents < MAX_ACTIVE_PATENTS then
+        local rid = type(p.rival_id) == "string" and p.rival_id or "apex_research"
+        local max_roy = (s.diplomacy[rid] and s.diplomacy[rid].allied) and 690 or 600
         s.patents[#s.patents + 1] = {
           disease_id = p.disease_id,
           disease_name = M.safeFontText(p.disease_name or p.disease_id),
-          rival_id = type(p.rival_id) == "string" and p.rival_id or "apex_research",
+          rival_id = rid,
           rival_name = M.safeFontText(p.rival_name or "Apex Research"),
-          royalty = math.max(250, math.min(600, math.floor(tonumber(p.royalty) or 350))),
+          royalty = math.max(250, math.min(max_roy, math.floor(tonumber(p.royalty) or 350))),
           effectiveness = math.max(50, math.min(100, math.floor(tonumber(p.effectiveness) or 90))),
           licensed_stamp = M.safeFontText(p.licensed_stamp or "Y1 M1 D1"),
         }
@@ -616,19 +684,6 @@ local function sanitizeState(raw, world)
           stamp = M.safeFontText(e.stamp or "Y1 M1 D1"),
           tag = M.safeFontText(e.tag or "MARKET"),
           text = M.safeFontText(e.text),
-        }
-      end
-    end
-  end
-
-  if type(raw.diplomacy) == "table" then
-    for _, tpl in ipairs(RIVAL_ARCHETYPES) do
-      local rd = raw.diplomacy[tpl.id]
-      if type(rd) == "table" then
-        s.diplomacy[tpl.id] = {
-          allied = rd.allied == true,
-          ally_stamp = M.safeFontText(rd.ally_stamp or ""),
-          last_pr_month = math.max(0, math.floor(tonumber(rd.last_pr_month) or 0)),
         }
       end
     end
@@ -792,7 +847,9 @@ local function pruneSnapshots()
   end
 end
 
-local function loadStore()
+local function loadStore(force)
+  if store_loaded and not force then return end
+  store_loaded = true
   local loaded = ModLoader.loadData(MOD_ID, SAVE_FILE)
   if type(loaded) == "table" then
     store.snapshot_seq = math.max(0, math.floor(tonumber(loaded.snapshot_seq) or 0))
@@ -802,8 +859,12 @@ end
 
 function M.saveSnapshot(world)
   local w = world or (rawget(_G, "TheApp") and TheApp.world)
-  if not state or not current_level_key then return false end
-  local snap_key = computeSnapshotKey(w, current_level_key)
+  if not state then return false end
+  loadStore(false)
+  local lk = current_level_key or computeLevelKey(w)
+  if not lk then return false end
+  current_level_key = lk
+  local snap_key = computeSnapshotKey(w, lk)
   if not snap_key then return false end
   store.snapshot_seq = store.snapshot_seq + 1
   store.snapshots[snap_key] = cloneStateForSave(state, store.snapshot_seq)
@@ -1214,7 +1275,16 @@ function M.hireHeadhuntCandidate(cand_id, ui, world)
       if not w.free_build_mode then
         hosp:spendMoney(cand.buyout, "Headhunt Buyout: " .. cand.name)
       end
+      local rival = M.getRival(cand.rival_id)
+      if rival then
+        rival.cash = rival.cash + cand.buyout
+        rival.reputation = math.max(100, rival.reputation - 8)
+      end
+      M.syncToAIHospitals(w)
       table.remove(st.headhunt_pool, idx)
+      if #st.headhunt_pool == 0 then
+        M.refreshHeadhuntPool(w)
+      end
       u:addWindow(UIPlaceStaffCls(u, profile, u.cursor_x or 200, u.cursor_y or 200))
       M.addLog("HEADHUNT", string.format("Headhunted %s from %s for %s.", cand.name, cand.rival_name, M.formatCash(cand.buyout)), w)
       M.notifyChanged()
@@ -1430,6 +1500,14 @@ function M.computeDiseaseRoyalty(casebook_entry, rival_id)
   return math.max(275, math.min(max_cap, rounded))
 end
 
+-- Next patent buyer cycles cleanly starting with Research Powerhouse rival
+function M.getNextPatentBuyer()
+  local st = M.getState()
+  local arch_order = { "research", "luxury", "budget" }
+  local buyer_arch = arch_order[(#st.patents % #arch_order) + 1]
+  return M.getRivalByArchetype(buyer_arch)
+end
+
 -- Returns sorted list of genuinely discovered non-pseudo diseases eligible for patent licensing
 function M.getLicensableCures(hospital)
   local w = rawget(_G, "TheApp") and TheApp.world
@@ -1438,6 +1516,8 @@ function M.getLicensableCures(hospital)
   if not h or type(h.disease_casebook) ~= "table" then
     return list
   end
+  local next_buyer = M.getNextPatentBuyer()
+  local buyer_id = next_buyer and next_buyer.id or nil
   for disease_id, info in pairs(h.disease_casebook) do
     if type(info) == "table" and info.discovered == true and not info.pseudo and info.disease then
       if not M.isDiseasePatented(disease_id) then
@@ -1445,7 +1525,7 @@ function M.getLicensableCures(hospital)
         list[#list + 1] = {
           disease_id = disease_id,
           disease_name = dname,
-          royalty = M.computeDiseaseRoyalty(info),
+          royalty = M.computeDiseaseRoyalty(info, buyer_id),
           effectiveness = math.floor(tonumber(info.cure_effectiveness) or 100),
         }
       end
@@ -1495,9 +1575,7 @@ function M.licenseCurePatent(disease_id, ui, world)
   end
 
   -- Research Powerhouse rival is primary patent buyer, cycling cleanly with others
-  local arch_order = { "research", "luxury", "budget" }
-  local buyer_arch = arch_order[(#st.patents % #arch_order) + 1]
-  local rival = M.getRivalByArchetype(buyer_arch)
+  local rival = M.getNextPatentBuyer()
   local cb_entry = hosp.disease_casebook and hosp.disease_casebook[chosen.disease_id]
   local final_royalty = cb_entry and M.computeDiseaseRoyalty(cb_entry, rival.id) or chosen.royalty
 
@@ -1601,22 +1679,25 @@ end
 --------------------------------------------------------------------------------
 
 local function findConsultantByBid(hospital, bid)
-  if not hospital or not hospital.staff or not bid then
+  if not hospital or type(hospital.staff) ~= "table" or not bid then
     return nil
   end
   local cached = poach_target_weak.staff
-  if cached and not cached.fired and not cached.dead and not cached.going_home and cached.hospital == hospital then
-    return cached
-  end
   for _, s in ipairs(hospital.staff) do
-    if s and not s.fired and not s.dead and not s.going_home and s.profile then
+    if s and not s.fired and not s.dead and not s.going_home and s.profile
+        and s.profile.humanoid_class == "Doctor" and s.profile.is_consultant then
       local fname = M.safeFontText(s.profile:getFullName())
-      if fname == bid.staff_name and (bid.staff_seed == 0 or s.profile.name_seed == bid.staff_seed) then
+      local seed_ok = (bid.staff_seed == 0 or s.profile.name_seed == bid.staff_seed)
+      if fname == bid.staff_name and seed_ok then
+        if s == cached then
+          return s
+        end
         poach_target_weak.staff = s
         return s
       end
     end
   end
+  poach_target_weak.staff = nil
   return nil
 end
 
@@ -1649,6 +1730,14 @@ function M.validatePoachingBid(hospital, world)
   local w = world or (hospital and hospital.world) or (rawget(_G, "TheApp") and TheApp.world)
   local h = hospital or (w and w.getLocalPlayerHospital and w:getLocalPlayerHospital())
   if not state or not state.poach_bid then return nil end
+  if state.poach_bid.rival_id and M.isAllied(state.poach_bid.rival_id) then
+    state.poach_bid = nil
+    poach_target_weak.staff = nil
+    return nil
+  end
+  if not h or type(h.staff) ~= "table" then
+    return state.poach_bid
+  end
   local staff = findConsultantByBid(h, state.poach_bid)
   if not staff then
     local old_name = state.poach_bid.staff_name
@@ -1731,6 +1820,9 @@ local function releasePoachedStaff(staff, world)
   end
   if staff.setMood then
     pcall(staff.setMood, staff, "exit", "activate")
+  end
+  if staff.setDynamicInfoText then
+    pcall(staff.setDynamicInfoText, staff, "Leaving for rival")
   end
   staff.fired = true
   staff.going_home = true
@@ -1996,7 +2088,7 @@ end
 --------------------------------------------------------------------------------
 
 function M.onWorldCreated(world)
-  loadStore()
+  loadStore(true)
   poach_target_weak.staff = nil
   if world and world.map and world.map.level_number ~= "MAP EDITOR" then
     current_level_key = computeLevelKey(world)
@@ -2014,7 +2106,7 @@ function M.onWorldCreated(world)
 end
 
 function M.onWorldLoaded(world)
-  loadStore()
+  loadStore(true)
   poach_target_weak.staff = nil
   if world and world.map and world.map.level_number ~= "MAP EDITOR" then
     current_level_key = computeLevelKey(world)

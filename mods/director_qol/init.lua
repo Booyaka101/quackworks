@@ -93,10 +93,10 @@ if ModLoader and ModLoader.registerHudPill then
       local hosp = (ui and ui.hospital) or (world and world.getLocalPlayerHospital and world:getLocalPlayerHospital())
       local n = countActiveUnbuiltRooms(hosp)
       if n > 0 then
-        return string.format("Alert: %s with patients waiting - Click to open Unbuilt Cures (F8)",
+        return string.format("Alert: %s with patients waiting - Click to open Unbuilt Cures (Ctrl+F8)",
           state.plural(n, "unbuilt room"))
       end
-      return "Open Hospital Director Dashboard (F8)"
+      return "Open Hospital Director Dashboard (Ctrl+F8)"
     end,
     on_click = function(ui)
       openDashboard(ui, "unbuilt")
@@ -104,11 +104,11 @@ if ModLoader and ModLoader.registerHudPill then
   })
 end
 
-ModLoader.registerHotkey("f8", nil, "Hospital Director Dashboard", function(ui)
+ModLoader.registerHotkey("f8", { "ctrl" }, "Hospital Director Dashboard", function(ui)
   return toggleDashboard(ui)
 end, { ingame_only = true })
 
-ModLoader.addMenuAction("Hospital Director Dashboard (F8)", function(ui)
+ModLoader.addMenuAction("Hospital Director Dashboard (Ctrl+F8)", function(ui)
   toggleDashboard(ui)
 end)
 
@@ -185,4 +185,4 @@ ModLoader.on("world_tick", function(world)
   end
 end, state.MOD_ID)
 
-ModLoader.log(state.MOD_ID, "Hospital Director QoL initialized (F8 Dashboard, Bulk Casebook, Traffic/Triage, Auto-Pause, Audio QoL).")
+ModLoader.log(state.MOD_ID, "Hospital Director QoL initialized (Ctrl+F8 Dashboard, Bulk Casebook, Traffic/Triage, Auto-Pause, Audio QoL).")

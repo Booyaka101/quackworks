@@ -1,17 +1,11 @@
--- Bulk Price Controls for Drug Casebook (GitHub #2316).
--- Docks a clean, transient UIResizable companion bar alongside UICasebook with
--- -10%, +10%, Reset 100%, and Fair Max bulk actions respecting CorsixTH bounds & reputation logic.
+-- Bulk Price Controls for Drug Casebook.
+-- Docks cleanly to the LEFT of vanilla UICasebook via ModLoader.attachDockCard
+-- (never covers vanilla UI or collides with UICasebookExpansionCard on the right).
+-- Uses ModLoader.THEME, header X dismiss button, 100% closure-free callbacks, Font01V-safe ASCII.
 
 local state = ModLoader.requireModFile("director_qol", "state.lua")
 
 local M = {}
-
-local col_bg = { red = 78, green = 114, blue = 162 }
-local col_caption = { red = 54, green = 88, blue = 136 }
-local col_btn = { red = 98, green = 138, blue = 188 }
-local col_btn_warn = { red = 182, green = 128, blue = 48 }
-local col_btn_good = { red = 56, green = 148, blue = 88 }
-local col_info = { red = 62, green = 96, blue = 144 }
 
 local function round2(val)
   return math.floor(val * 100 + 0.5) / 100
@@ -134,70 +128,70 @@ function M.getCasebookPriceStats(hospital)
   return count, avg_pct, over_count
 end
 
--- Native CorsixTH companion toolbar for UICasebook (transient: auto-closed on save_pre)
+-- Native CorsixTH companion card docked left of UICasebook via ModLoader.attachDockCard
 class "UIDirectorCasebookBar" (UIResizable)
 
 ---@type UIDirectorCasebookBar
 local UIDirectorCasebookBar = _G["UIDirectorCasebookBar"]
 
 function UIDirectorCasebookBar:UIDirectorCasebookBar(ui, casebook_window)
-  self:UIResizable(ui, 212, 134, col_bg)
+  local T = state.getTheme()
+  self:UIResizable(ui, 196, 130, T.bg)
   self.ui = ui
   self.hospital = ui.hospital
   self.casebook_window = casebook_window
   self.default_button_sound = "selectx.wav"
-  self.on_top = true
   self.esc_closes = false
   self.resizable = false
+  self.draggable = false
   self.mod_transient = true
 
-  self:addBevelPanel(6, 6, 200, 18, col_caption):setLabel("Bulk Price Controls"):setAutoClip(true).lowered = true
+  -- Header (y = 6, h = 18) + X dismiss button
+  self:addBevelPanel(6, 6, 160, 18, T.header)
+    :setLabel("Bulk Price Controls"):setAutoClip(true).lowered = true
+  self:addBevelPanel(170, 6, 20, 18, T.close_btn):setLabel("X")
+    :makeButton(0, 0, 20, 18, nil, self.close)
+    :setTooltip("Dismiss Bulk Price Controls for this Casebook window")
 
-  self.summary_panel = self:addBevelPanel(6, 28, 200, 20, col_info)
+  self.summary_panel = self:addBevelPanel(6, 28, 184, 18, T.row)
   self.summary_panel:setAutoClip(true)
   self.summary_panel.lowered = true
 
-  self.warn_panel = self:addBevelPanel(6, 50, 200, 18, col_info)
+  self.warn_panel = self:addBevelPanel(6, 50, 184, 18, T.inset)
   self.warn_panel:setAutoClip(true)
   self.warn_panel.lowered = true
 
-  -- Row 1: -10%, Reset 100%, +10%
-  self:addBevelPanel(6, 74, 62, 24, col_btn):setLabel("-10%")
-    :makeButton(0, 0, 62, 24, nil, self.onDecreaseAll)
+  -- Row 1: -10%, Reset 100%, +10% (y = 74, h = 22)
+  self:addBevelPanel(6, 74, 58, 22, T.accent):setLabel("-10%")
+    :makeButton(0, 0, 58, 22, nil, self.onDecreaseAll)
     :setTooltip("Lower ALL discovered disease prices by 10% (min 50%)")
 
-  self:addBevelPanel(74, 74, 64, 24, col_btn_warn):setLabel("100%")
-    :makeButton(0, 0, 64, 24, nil, self.onResetAll)
+  self:addBevelPanel(68, 74, 60, 22, T.warn):setLabel("100%")
+    :makeButton(0, 0, 60, 22, nil, self.onResetAll)
     :setTooltip("Reset ALL discovered disease prices to 100%")
 
-  self:addBevelPanel(144, 74, 62, 24, col_btn):setLabel("+10%")
-    :makeButton(0, 0, 62, 24, nil, self.onIncreaseAll)
+  self:addBevelPanel(132, 74, 58, 22, T.accent):setLabel("+10%")
+    :makeButton(0, 0, 58, 22, nil, self.onIncreaseAll)
     :setTooltip("Raise ALL discovered disease prices by 10% (max 200%)")
 
-  -- Row 2: Smart Fair Max (reputation-safe)
-  self:addBevelPanel(6, 102, 200, 24, col_btn_good):setLabel("Set Fair Max (Rep-Safe)")
-    :makeButton(0, 0, 200, 24, nil, self.onFairMaxAll)
+  -- Row 2: Smart Fair Max (y = 100, h = 24)
+  self:addBevelPanel(6, 100, 184, 24, T.btn_primary):setLabel("Set Fair Max (Rep-Safe)")
+    :makeButton(0, 0, 184, 24, nil, self.onFairMaxAll)
     :setTooltip("Auto-tune every discovered disease to the highest price without over-priced reputation penalties")
-
-  -- Dock cleanly on the left spine of UICasebook (does not cover any vanilla UI)
-  if casebook_window and casebook_window.x and casebook_window.y then
-    self:setPosition(casebook_window.x + 12, casebook_window.y + 18)
-  else
-    self:setPosition(16, 40)
-  end
 
   self:refreshSummary()
 end
 
 function UIDirectorCasebookBar:refreshSummary()
+  local T = state.getTheme()
   local count, avg_pct, over_count = M.getCasebookPriceStats(self.hospital)
   self.summary_panel:setLabel(string.format("%s - Avg: %d%%", state.plural(count, "entry", "entries"), avg_pct))
   if over_count > 0 then
     self.warn_panel:setLabel(string.format("Warn: %d may hurt rep", over_count))
-    self.warn_panel:setColour(col_btn_warn)
+    self.warn_panel:setColour(T.warn)
   else
     self.warn_panel:setLabel("All prices rep-safe")
-    self.warn_panel:setColour(col_btn_good)
+    self.warn_panel:setColour(T.ok)
   end
 end
 
@@ -236,111 +230,33 @@ function UIDirectorCasebookBar:onFairMaxAll()
   self:notifyCasebookUpdated(changed)
 end
 
-function UIDirectorCasebookBar:onTick()
-  local UICasebook = rawget(_G, "UICasebook")
-  local active_cb = UICasebook and self.ui and self.ui:getWindow(UICasebook) or nil
-  if not active_cb or active_cb.closed or (self.casebook_window and active_cb ~= self.casebook_window) then
-    self:close()
-    return
-  end
-  return UIResizable.onTick(self)
-end
-
-local function closeBarsForCasebook(ui, casebook_window)
-  if not ui then
-    return
-  end
-  local bars = ui.getWindows and ui:getWindows(UIDirectorCasebookBar) or nil
-  if bars then
-    for _, bar in ipairs(bars) do
-      if not bar.closed and (not casebook_window or bar.casebook_window == casebook_window) then
-        bar:close()
-      end
-    end
-  else
-    local bar = ui:getWindow(UIDirectorCasebookBar)
-    if bar and not bar.closed and (not casebook_window or bar.casebook_window == casebook_window) then
-      bar:close()
-    end
-  end
-end
-
-local function openBarForCasebook(ui, casebook_window)
-  if not ui or not casebook_window or casebook_window.closed or not ui.hospital then
-    return
-  end
-  if not state.data.policies.casebook_bulk_bar then
-    return
-  end
-  local existing = ui:getWindow(UIDirectorCasebookBar)
-  if existing then
-    if existing.casebook_window == casebook_window and not existing.closed then
-      return
-    end
-    existing:close()
-  end
-  ModLoader.openWindow(ui, UIDirectorCasebookBar(ui, casebook_window))
-end
-
 function M.installHooks()
-  local UI = rawget(_G, "UI")
-  local UICasebook = rawget(_G, "UICasebook")
-  if not UICasebook then
-    return
-  end
-
-  if UI then
-    ModLoader.wrapMethod(UI, "addWindow", function(orig, self, window, ...)
-      local r1, r2 = orig(self, window, ...)
-      if window and not window.closed then
-        if class.is(window, UICasebook) then
-          openBarForCasebook(self, window)
-        elseif window.modal_class == "fullscreen" then
-          -- Any other fullscreen dialog replaces UICasebook; ensure no orphaned bar remains
-          local active_cb = self:getWindow(UICasebook)
-          if not active_cb or active_cb.closed then
-            closeBarsForCasebook(self, nil)
+  if ModLoader and ModLoader.attachDockCard then
+    ModLoader.attachDockCard(state.MOD_ID, {
+      host_class = "UICasebook",
+      side = "left",
+      gap = 8,
+      min_screen_width = 840,
+      can_dock = function(host_win, ui)
+        return state.data.policies.casebook_bulk_bar == true
+            and host_win ~= nil and not host_win.closed
+            and ui ~= nil and ui.hospital ~= nil
+      end,
+      create_card = function(host_win, ui)
+        return UIDirectorCasebookBar(ui, host_win)
+      end,
+      sync_card = function(card, host_win)
+        if card then
+          card.casebook_window = host_win
+          if card.refreshSummary then
+            card:refreshSummary()
           end
         end
-      end
-      return r1, r2
-    end, state.MOD_ID)
-
-    ModLoader.wrapMethod(UI, "removeWindow", function(orig, self, closing_window)
-      local res = orig(self, closing_window)
-      if closing_window and class.is(closing_window, UICasebook) then
-        closeBarsForCasebook(self, closing_window)
-      end
-      return res
-    end, state.MOD_ID)
+      end,
+    })
   end
-
-  ModLoader.wrapMethod(UICasebook, "close", function(orig, self)
-    if self.ui then
-      closeBarsForCasebook(self.ui, self)
-    end
-    return orig(self)
-  end, state.MOD_ID)
-
-  -- Ensure no orphaned bulk bar ever survives leaving a level
-  ModLoader.on("world_exited", function(_, app)
-    local ui = app and app.ui or (TheApp and TheApp.ui)
-    if ui then
-      closeBarsForCasebook(ui, nil)
-    end
-  end, state.MOD_ID)
-
-  -- Re-dock the transient bulk bar if player saved while Drug Casebook was open
-  ModLoader.on("save_post", function(app)
-    local ui = app and app.ui
-    if not ui then
-      return
-    end
-    local cb = ui:getWindow(UICasebook)
-    if cb and not cb.closed then
-      openBarForCasebook(ui, cb)
-    end
-  end, state.MOD_ID)
 end
+
+M.UIDirectorCasebookBar = UIDirectorCasebookBar
 
 return M

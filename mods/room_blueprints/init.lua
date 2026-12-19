@@ -120,10 +120,10 @@ local function makeUniqueName(base_name)
     return base_name
   end
   local n = 2
-  while exists[base_name .. " #" .. n] do
+  while exists[base_name .. " " .. n] do
     n = n + 1
   end
-  return base_name .. " #" .. n
+  return base_name .. " " .. n
 end
 
 local function isGameplayUI(ui)
@@ -137,10 +137,28 @@ local function isGameplayUI(ui)
 end
 
 local function closeOverlay()
-  if active_overlay and not active_overlay.closed then
-    active_overlay:close()
-  end
+  local ov = active_overlay
   active_overlay = nil
+  if not ov then return end
+  if not ov.closed and ov.close then
+    ov:close()
+  elseif ov.cleanup then
+    ov:cleanup()
+  end
+end
+
+local function reactivateRoomClean(world, room)
+  if not world or not room then return end
+  if world.rooms and world.rooms[room.id] == room and not room.is_active and not room.crashed then
+    if room.staff_member_set then
+      for staff, state in pairs(room.staff_member_set) do
+        if state == "abort" then
+          room.staff_member_set[staff] = "ready"
+        end
+      end
+    end
+    world:markRoomAsBuilt(room)
+  end
 end
 
 local function cancelPendingOp(restore_room)
@@ -148,17 +166,7 @@ local function cancelPendingOp(restore_room)
   local op = pending_op
   pending_op = nil
   if restore_room and op.kind == "move" and op.source_room and op.world then
-    local room = op.source_room
-    if op.world.rooms and op.world.rooms[room.id] == room and not room.is_active and not room.crashed then
-      if room.staff_member_set then
-        for staff, state in pairs(room.staff_member_set) do
-          if state == "abort" then
-            room.staff_member_set[staff] = "ready"
-          end
-        end
-      end
-      op.world:markRoomAsBuilt(room)
-    end
+    reactivateRoomClean(op.world, op.source_room)
   end
 end
 
@@ -201,9 +209,7 @@ local function executeMoveNow(ui, source_room, bp, tx, ty, rotation_steps)
 
   local val = Core.validatePlacement(bp, tx, ty, world, hospital, source_room, rot_n)
   if not val.valid then
-    if not source_room.is_active then
-      world:markRoomAsBuilt(source_room)
-    end
+    reactivateRoomClean(world, source_room)
     ui:playSound("wrong2.wav")
     ModLoader.notify(ui, "Cannot move room: " .. tostring(val.reason or "invalid destination"))
     return false
@@ -212,9 +218,7 @@ local function executeMoveNow(ui, source_room, bp, tx, ty, rotation_steps)
   -- Re-capture exact object states (machine strength/times_used, plant state) right before teardown
   local fresh_bp, saved_states = Core.captureRoom(source_room, world, true)
   if not fresh_bp then
-    if not source_room.is_active then
-      world:markRoomAsBuilt(source_room)
-    end
+    reactivateRoomClean(world, source_room)
     ui:playSound("wrong2.wav")
     ModLoader.notify(ui, "Move failed: could not capture room state.")
     return false
@@ -479,14 +483,15 @@ end
 function Controller.onWingStampConfirmed(ui, wing, tx, ty)
   if not isGameplayUI(ui) or not wing then return end
   local built_rooms, placed_corr, spent, err = Wing.buildWing(wing, tx, ty, ui.app.world, ui.hospital, ui)
-  if not built_rooms or #built_rooms == 0 then
+  if err or not built_rooms or #built_rooms == 0 then
     ui:playSound("wrong2.wav")
     ModLoader.notify(ui, "Wing stamp failed: " .. tostring(err or "invalid location"))
     return
   end
   ui:playSound("cashreg.wav")
-  ModLoader.notify(ui, string.format("Stamped %s (%d rooms, %d items, $%d)!",
-      Core.unwrapString(wing.name, "Wing"), #built_rooms, placed_corr, spent))
+  local cost_part = (spent > 0 and not ui.app.world.free_build_mode) and (", $" .. tostring(spent)) or ""
+  ModLoader.notify(ui, string.format("Stamped %s (%d rooms, %d items%s)!",
+      Core.unwrapString(wing.name, "Wing"), #built_rooms, placed_corr, cost_part))
 end
 
 function Controller.openShareExport(ui, bp)
@@ -763,7 +768,7 @@ ModLoader.on("world_tick", function(world)
   end
 end, MOD_ID)
 
--- Escape cancels active overlay; R rotates 90 degrees clockwise during Stamp/Move
+-- Escape cancels active overlay; R rotates 90 degrees clockwise ONLY during Stamp/Move/Wing Stamp
 ModLoader.on("key_press", function(key, modifiers)
   if not active_overlay or active_overlay.closed then
     return
@@ -776,11 +781,47 @@ ModLoader.on("key_press", function(key, modifiers)
     return true
   end
   if key == "r" and (not modifiers or (not modifiers.ctrl and not modifiers.alt and not modifiers.shift)) then
-    if active_overlay:rotate90() then
+    local mode = active_overlay.mode
+    if (mode == "stamp" or mode == "move" or mode == "stamp_wing") and active_overlay:rotate90() then
       return true
     end
   end
 end, MOD_ID)
+
+-- Guarantee overlay cleanup on fullscreen / conflicting window open or external UI:removeWindow
+if type(rawget(_G, "UI")) == "table" then
+  local UICls = _G["UI"]
+  if type(UICls.addWindow) == "function" then
+    ModLoader.wrapMethod(UICls, "addWindow", function(orig, self, win, ...)
+      if active_overlay and not active_overlay.closed and win ~= active_overlay and self == active_overlay.ui then
+        local UIFullscreenCls = rawget(_G, "UIFullscreen")
+        local UIBuildRoomCls = rawget(_G, "UIBuildRoom")
+        local UIEditRoomCls = rawget(_G, "UIEditRoom")
+        local UIFurnishCorridorCls = rawget(_G, "UIFurnishCorridor")
+        local conflicts = (UIFullscreenCls and class.is(win, UIFullscreenCls))
+            or (UIBuildRoomCls and class.is(win, UIBuildRoomCls))
+            or (UIEditRoomCls and class.is(win, UIEditRoomCls))
+            or (UIFurnishCorridorCls and class.is(win, UIFurnishCorridorCls))
+        if conflicts then
+          closeOverlay()
+        end
+      end
+      return orig(self, win, ...)
+    end, MOD_ID)
+  end
+  if type(UICls.removeWindow) == "function" then
+    ModLoader.wrapMethod(UICls, "removeWindow", function(orig, self, win, ...)
+      if active_overlay and win == active_overlay then
+        local ov = active_overlay
+        active_overlay = nil
+        if ov.cleanup then
+          ov:cleanup()
+        end
+      end
+      return orig(self, win, ...)
+    end, MOD_ID)
+  end
+end
 
 -- Save-game safety: always close overlays (clearing layer 4) and restore any pending room before persist.dump
 ModLoader.on("save_pre", function()
@@ -795,8 +836,8 @@ ModLoader.on("world_exited", function()
   Furnisher.resetThermostatThrottle()
 end, MOD_ID)
 
--- Register hotkeys
-ModLoader.registerHotkey("f6", nil, "Room Blueprints & Relocator", function(ui)
+-- Register hotkeys (Ctrl+F6 preserves vanilla F6 Research screen!)
+ModLoader.registerHotkey("f6", { "ctrl" }, "Room Blueprints & Relocator", function(ui)
   if not isGameplayUI(ui) then return false end
   Controller.toggleLibrary(ui)
   return true
@@ -813,7 +854,7 @@ ModLoader.registerHotkey("f", { "ctrl", "shift" }, "Corridor Auto-Furnisher", fu
 end, { ingame_only = true })
 
 -- Register Mods menu actions
-ModLoader.addMenuAction("Room Blueprints Library (F6)", function(ui)
+ModLoader.addMenuAction("Room Blueprints Library (Ctrl+F6)", function(ui)
   Controller.openLibrary(ui, "blueprints")
 end)
 
@@ -918,7 +959,7 @@ if ModLoader.registerHudPill then
     get_text = function()
       return string.format("Rooms (%d)", #blueprints)
     end,
-    tooltip = "Room Blueprints, Pro Starters & Corridor Auto-Furnisher (F6)",
+    tooltip = "Room Blueprints, Pro Starters & Corridor Auto-Furnisher (Ctrl+F6)",
     on_click = function(ui)
       if not isGameplayUI(ui) then return end
       Controller.openLibrary(ui, "blueprints")

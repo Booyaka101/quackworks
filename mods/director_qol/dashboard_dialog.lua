@@ -12,30 +12,31 @@ local unwrapStr = state.unwrapStr
 local plural = state.plural
 local formatMoney = state.formatMoney
 
-local col_bg = { red = 154, green = 146, blue = 198 }
-local col_caption = { red = 114, green = 106, blue = 162 }
-local col_panel = { red = 138, green = 130, blue = 182 }
-local col_row = { red = 148, green = 140, blue = 192 }
-local col_row_alt = { red = 136, green = 128, blue = 180 }
-local col_shadow = { red = 120, green = 112, blue = 166 }
+local T = state.getTheme()
+local col_bg = T.bg
+local col_caption = T.header
+local col_panel = T.panel
+local col_row = T.row
+local col_row_alt = T.row_alt
+local col_shadow = T.inset
 
-local col_tab = { red = 134, green = 126, blue = 178 }
-local col_tab_active = { red = 78, green = 124, blue = 196 }
+local col_tab = T.panel
+local col_tab_active = T.accent
 
-local col_btn = { red = 96, green = 136, blue = 194 }
-local col_ok = { red = 52, green = 148, blue = 78 }
-local col_warn = { red = 196, green = 142, blue = 36 }
-local col_crit = { red = 198, green = 58, blue = 58 }
-local col_neutral = { red = 112, green = 112, blue = 144 }
+local col_btn = T.accent
+local col_ok = T.ok
+local col_warn = T.warn
+local col_crit = T.danger
+local col_neutral = T.neutral
 
 local VISIBLE_ROWS = 10
 local ROW_HEIGHT = 24
 local ROW_STEP = 26
 
 local TABS = {
-  { id = "unbuilt", label = "Unbuilt", tooltip = "Discovered or active diseases missing cure or diagnosis rooms (#3132)" },
+  { id = "unbuilt", label = "Unbuilt", tooltip = "Discovered or active diseases missing cure or diagnosis rooms" },
   { id = "alerts", label = "Alerts", tooltip = "Queues, unstaffed rooms, worn machines (under 40%), low-health patients" },
-  { id = "vip", label = "VIP Audit", tooltip = "Live checklist of CorsixTH VIP rating criteria & last visit summary (#2657)" },
+  { id = "vip", label = "VIP Audit", tooltip = "Live checklist of CorsixTH VIP rating criteria & last visit summary" },
   { id = "handymen", label = "Handymen", tooltip = "Assign handymen to owned hospital plots & inspect tasks" },
   { id = "policies", label = "Policies", tooltip = "Configure Traffic, Triage, Badges, Radar, Auto-Pause & Audio QoL" },
   { id = "rules", label = "Rules", tooltip = "Smart Auto-Hire targets, Patient Flow, Earthquakes, Emergencies & Sandbox" },
@@ -61,7 +62,7 @@ function UIDirectorDashboard:UIDirectorDashboard(ui, initial_tab)
   self.refresh_tick = 0
 
   -- Header Bar (y = 8, h = 22)
-  self:addBevelPanel(10, 8, 446, 22, col_caption):setLabel("Hospital Director Dashboard (F8)"):setAutoClip(true).lowered = true
+  self:addBevelPanel(10, 8, 446, 22, col_caption):setLabel("Hospital Director Dashboard (Ctrl+F8)"):setAutoClip(true).lowered = true
 
   self:addBevelPanel(462, 8, 74, 22, col_btn):setLabel("Refresh")
     :makeButton(0, 0, 74, 22, nil, self.onRefreshClick)
@@ -227,7 +228,7 @@ function UIDirectorDashboard:buildPolicyItems(hosp)
     raise_tip = raise_tip .. " - Last: " .. rt.auto_raise_last
   end
   items[#items + 1] = makePolicyRow(pol, "auto_raise",
-    string.format("Auto-Grant Raises (#2649) - %d granted", rt.auto_raise_count or 0),
+    string.format("Auto-Grant Raises - %d granted", rt.auto_raise_count or 0),
     raise_tip,
     "cycle_raise_cap", policies.getRaiseCapLabel(),
     "Click to cycle maximum % raise auto-granted (larger requests still prompt)")
@@ -257,8 +258,8 @@ function UIDirectorDashboard:buildPolicyItems(hosp)
     "Show non-blocking Epidemic Radar panel with jump-to-patient and syringe controls")
 
   items[#items + 1] = makePolicyRow(pol, "casebook_bulk_bar",
-    "Drug Casebook Bulk Bar (#2316)",
-    "Show docked -10%, 100%, +10%, Fair Max bar in Drug Casebook",
+    "Drug Casebook Bulk Price Bar",
+    "Show docked -10%, 100%, +10%, Fair Max bar beside Drug Casebook",
     "open_casebook", "Casebook",
     "Open Drug Casebook now to adjust all disease prices")
 
@@ -279,15 +280,15 @@ function UIDirectorDashboard:buildPolicyItems(hosp)
     "Automatically pause once when a machine drops under 4 uses and starts smoking")
 
   items[#items + 1] = makePolicyRow(pol, "pause_music_on_pause",
-    "Pause Music on Game Pause (#3140)",
+    "Pause Music on Game Pause",
     "Automatically pause and resume background music when the game pauses")
 
   items[#items + 1] = makePolicyRow(pol, "focus_loss_mute",
-    "Auto-Mute on Focus Loss (#2370)",
+    "Auto-Mute on Focus Loss",
     "Mute game audio when alt-tabbed out and restore exact prior state on return")
 
   items[#items + 1] = makePolicyRow(pol, "focus_loss_pause",
-    "Auto-Pause on Focus Loss (#2370)",
+    "Auto-Pause on Focus Loss",
     "Pause the game when alt-tabbed out and restore prior speed on return")
 
   return items

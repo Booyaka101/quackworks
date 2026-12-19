@@ -10,15 +10,27 @@ class "UIVisualJuice" (UIResizable)
 ---@type UIVisualJuice
 local UIVisualJuice = _G["UIVisualJuice"]
 
-local col_bg = { red = 46, green = 54, blue = 78 }
-local col_header = { red = 70, green = 84, blue = 122 }
-local col_box = { red = 58, green = 68, blue = 96 }
-local col_on = { red = 58, green = 142, blue = 86 }
-local col_off = { red = 112, green = 68, blue = 74 }
-local col_btn = { red = 76, green = 90, blue = 126 }
-local col_accent = { red = 154, green = 116, blue = 48 }
-local col_turbo = { red = 188, green = 94, blue = 52 }
-local col_slow = { red = 62, green = 132, blue = 166 }
+local T = (ModLoader and ModLoader.THEME) or {
+  bg        = { red = 154, green = 146, blue = 198 },
+  header    = { red = 174, green = 166, blue = 218 },
+  panel     = { red = 134, green = 126, blue = 178 },
+  btn       = { red = 154, green = 146, blue = 198 },
+  ok        = { red = 94,  green = 164, blue = 112 },
+  warn      = { red = 204, green = 152, blue = 68  },
+  danger    = { red = 198, green = 84,  blue = 90  },
+  neutral   = { red = 127, green = 123, blue = 149 },
+  accent    = { red = 104, green = 148, blue = 192 },
+}
+
+local col_bg     = T.bg
+local col_header = T.header
+local col_box    = T.panel
+local col_on     = T.ok
+local col_off    = T.neutral
+local col_btn    = T.btn
+local col_accent = T.warn
+local col_turbo  = T.danger
+local col_slow   = T.accent
 
 local function setPanelColor(panel, col)
   panel:setColour(col)

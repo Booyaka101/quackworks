@@ -1,9 +1,12 @@
 --[[ QuackWorks Native HUD Quick-Bar (UICorsixQuickBar)
-  Compact, toggleable top-left HUD pill bar (x = 8, y = 22) providing 1-click
-  access to all QuackWorks mods and live status alerts without memorizing hotkeys.
+  Sleek, collapsible top-left HUD pill bar (x = 8, y = 22) using ModLoader.THEME.
 
+  - Default collapsed ("Minimal"): shows compact "QW +" toggle pill PLUS only
+    currently active or alert pills (where spec.get_alert returns truthy).
+    Idle/OFF pills stay tucked cleanly inside the expanded drawer.
+  - Expanded ("Full"): shows "QW -" toggle pill first, followed by all mod pills.
   - Auto-hides on UIFullscreen dialogs, Map Editor, and Main Menu.
-  - Toggleable via Ctrl+Shift+B, Mods menu, or Mod Manager (persisted).
+  - Toggleable via Ctrl+Shift+B (expand/collapse), Mods menu, or Mod Manager.
   - Save-safe: mod_transient = true (auto-closed on save_pre), zero button closures.
   - 100% Font01V-safe ASCII; crisp at both 640x480@1x and 3840x2160@3x.
 --]]
@@ -23,26 +26,42 @@ local ROW_GAP = 3
 local BAR_PAD_X = 3
 local MIN_PILL_W = 36
 local MAX_PILL_W = 114
+local TOGGLE_PILL_ID = "__qw_toggle"
 
-local COL = {
-  bg      = { red = 78,  green = 72,  blue = 116 },
-  normal  = { red = 136, green = 128, blue = 184 },
-  danger  = { red = 198, green = 84,  blue = 90  },
-  warn    = { red = 204, green = 152, blue = 68  },
-  active  = { red = 94,  green = 164, blue = 112 },
-}
+local function getTheme()
+  return (ModLoader and ModLoader.THEME) or {
+    bg          = { red = 154, green = 146, blue = 198 },
+    header      = { red = 174, green = 166, blue = 218 },
+    panel       = { red = 134, green = 126, blue = 178 },
+    row         = { red = 144, green = 136, blue = 188 },
+    row_alt     = { red = 133, green = 128, blue = 183 },
+    inset       = { red = 118, green = 110, blue = 162 },
+    btn         = { red = 154, green = 146, blue = 198 },
+    btn_primary = { red = 98,  green = 158, blue = 118 },
+    ok          = { red = 94,  green = 164, blue = 112 },
+    warn        = { red = 204, green = 152, blue = 68  },
+    danger      = { red = 198, green = 84,  blue = 90  },
+    neutral     = { red = 127, green = 123, blue = 149 },
+    accent      = { red = 104, green = 148, blue = 192 },
+    close_btn   = { red = 186, green = 96,  blue = 102 },
+  }
+end
 
 local function alertToColour(alert)
+  local T = getTheme()
   if not alert then
-    return COL.normal, "normal"
+    return T.btn, "normal"
   end
   if alert == "warn" or alert == "amber" or alert == "gold" then
-    return COL.warn, "warn"
+    return T.warn, "warn"
   end
   if alert == "active" or alert == "green" or alert == "ok" then
-    return COL.active, "active"
+    return T.ok, "active"
   end
-  return COL.danger, "danger"
+  if alert == "accent" or alert == "info" then
+    return T.accent, "accent"
+  end
+  return T.danger, "danger"
 end
 
 local function isAnyFullscreenOpen(ui)
@@ -63,9 +82,10 @@ local function isAnyFullscreenOpen(ui)
 end
 
 function UICorsixQuickBar:UICorsixQuickBar(ui)
-  self:UIResizable(ui, 120, BAR_H, COL.bg, true)
-  self:overrideMinSize(40, BAR_H)
-  self:setSize(120, BAR_H)
+  local T = getTheme()
+  self:UIResizable(ui, 48, BAR_H, T.inset, true)
+  self:overrideMinSize(36, BAR_H)
+  self:setSize(48, BAR_H)
 
   self.default_button_sound = "selectx.wav"
   self.esc_closes = false
@@ -81,12 +101,15 @@ function UICorsixQuickBar:UICorsixQuickBar(ui)
     if ok then self.measure_font = f end
   end
 
-  self.pill_entries = {}  -- array of { id, panel, button, last_text, last_alert_key, last_tip, width }
+  self.pill_entries = {}  -- array of visible entries: { id, spec, is_toggle, panel, button, last_text, last_alert_key, last_tip, width }
   self.pill_by_id = {}
   self.last_pill_sig = ""
+  self.last_bar_w = 0
+  self.last_bar_h = 0
+  self._alert_cache = {}
+  self._visible_specs = {}
 
   self:setPosition(BAR_X, BAR_Y)
-  self:rebuildPills()
   self:syncVisibilityAndContent(true)
 end
 
@@ -113,17 +136,40 @@ function UICorsixQuickBar:clearPillWidgets()
   self.pill_by_id = {}
 end
 
-function UICorsixQuickBar:rebuildPills()
+function UICorsixQuickBar:rebuildVisiblePills(visible_specs, expanded)
   self:clearPillWidgets()
+  local T = getTheme()
 
-  local pills = ModLoader.getHudPills()
-  local sig_parts = {}
-  for i = 1, #pills do
-    local p = pills[i]
+  -- 1. Leading compact toggle pill ("QW +" when collapsed, "QW -" when expanded)
+  local toggle_label = expanded and "QW -" or "QW +"
+  local toggle_col = expanded and T.panel or T.accent
+  local toggle_panel = self:addBevelPanel(BAR_PAD_X, PILL_Y, 42, PILL_H, toggle_col)
+  toggle_panel:setLabel(toggle_label, nil, "center"):setAutoClip(true)
+  local toggle_btn = toggle_panel:makeButton(0, 0, 42, PILL_H, nil, self.onClickPill)
+  toggle_btn.pill_id = TOGGLE_PILL_ID
+
+  local toggle_entry = {
+    id = TOGGLE_PILL_ID,
+    spec = nil,
+    is_toggle = true,
+    panel = toggle_panel,
+    button = toggle_btn,
+    last_text = toggle_label,
+    last_alert_key = expanded and "expanded" or "collapsed",
+    last_tip = nil,
+    width = 42,
+  }
+  self.pill_entries[1] = toggle_entry
+  self.pill_by_id[TOGGLE_PILL_ID] = toggle_entry
+
+  -- 2. Visible mod pills
+  local sig_parts = { expanded and "E" or "C" }
+  for i = 1, #visible_specs do
+    local p = visible_specs[i]
     sig_parts[#sig_parts + 1] = p.id .. ":" .. tostring(p.order or 100)
 
     local init_label = ModLoader.sanitizeFont01V(p.label or p.id)
-    local panel = self:addBevelPanel(BAR_PAD_X, PILL_Y, 64, PILL_H, COL.normal)
+    local panel = self:addBevelPanel(BAR_PAD_X, PILL_Y, 64, PILL_H, T.btn)
     panel:setLabel(init_label, nil, "center"):setAutoClip(true)
     local btn = panel:makeButton(0, 0, 64, PILL_H, nil, self.onClickPill)
     btn.pill_id = p.id
@@ -131,6 +177,7 @@ function UICorsixQuickBar:rebuildPills()
     local entry = {
       id = p.id,
       spec = p,
+      is_toggle = false,
       panel = panel,
       button = btn,
       last_text = init_label,
@@ -150,7 +197,7 @@ function UICorsixQuickBar:layoutPills()
   local entries = self.pill_entries
   local count = #entries
   if count == 0 then
-    self:setSize(40, BAR_H)
+    self:setSize(36, BAR_H)
     return
   end
 
@@ -163,7 +210,8 @@ function UICorsixQuickBar:layoutPills()
   for i = 1, count do
     local e = entries[i]
     local w = self:measureTextWidth(e.last_text or "")
-    if w < MIN_PILL_W then w = MIN_PILL_W end
+    local min_w = e.is_toggle and 36 or MIN_PILL_W
+    if w < min_w then w = min_w end
     if w > MAX_PILL_W then w = MAX_PILL_W end
     e.width = w
     total_w = total_w + w
@@ -220,6 +268,13 @@ function UICorsixQuickBar:layoutPills()
     local bar_h = PILL_Y * 2 + PILL_H * 2 + ROW_GAP
     self:setSize(bar_w, bar_h)
     self:setPosition(BAR_X, BAR_Y)
+    if bar_w ~= self.last_bar_w or bar_h ~= self.last_bar_h then
+      self.last_bar_w = bar_w
+      self.last_bar_h = bar_h
+      if ModLoader and type(ModLoader.repositionDockCards) == "function" then
+        ModLoader.repositionDockCards()
+      end
+    end
     return
   end
 
@@ -249,6 +304,13 @@ function UICorsixQuickBar:layoutPills()
 
   self:setSize(total_w, BAR_H)
   self:setPosition(BAR_X, BAR_Y)
+  if total_w ~= self.last_bar_w or BAR_H ~= self.last_bar_h then
+    self.last_bar_w = total_w
+    self.last_bar_h = BAR_H
+    if ModLoader and type(ModLoader.repositionDockCards) == "function" then
+      ModLoader.repositionDockCards()
+    end
+  end
 end
 
 function UICorsixQuickBar:syncVisibilityAndContent(force)
@@ -263,29 +325,95 @@ function UICorsixQuickBar:syncVisibilityAndContent(force)
     and not isAnyFullscreenOpen(ui)
 
   if not should_show then
+    local was_visible = self.visible
     self.visible = false
+    if was_visible and ModLoader and type(ModLoader.repositionDockCards) == "function" then
+      ModLoader.repositionDockCards()
+    end
     return
   end
+  local was_hidden = not self.visible
   self.visible = true
 
-  -- Check if pill registry changed (e.g. late registration/unregistration)
-  local pills = ModLoader.getHudPills()
-  local needs_rebuild = (#pills ~= #self.pill_entries)
+  -- Evaluate alerts across all registered pills and compute currently visible set
+  local expanded = ModLoader.isHudBarExpanded()
+  local all_pills = ModLoader.getHudPills()
+  local alert_cache = self._alert_cache
+  local visible_specs = self._visible_specs
+  for k in pairs(alert_cache) do alert_cache[k] = nil end
+  for i = #visible_specs, 1, -1 do visible_specs[i] = nil end
+
+  for i = 1, #all_pills do
+    local spec = all_pills[i]
+    local alert_val = false
+    if type(spec.get_alert) == "function" then
+      local ok, res = xpcall(spec.get_alert, debug.traceback, ui, world)
+      if ok then
+        alert_val = res or false
+      else
+        ModLoader.log(spec.mod_id, "ERROR (hud_pill:get_alert:" .. spec.id .. "): " .. tostring(res))
+      end
+    end
+    alert_cache[spec.id] = alert_val
+    if expanded or alert_val then
+      visible_specs[#visible_specs + 1] = spec
+    end
+  end
+
+  -- Rebuild widgets only when expanded state or visible pill IDs/order changed
+  local expected_count = #visible_specs + 1
+  local needs_rebuild = (expected_count ~= #self.pill_entries)
   if not needs_rebuild then
-    for i = 1, #pills do
-      if not self.pill_entries[i] or self.pill_entries[i].id ~= pills[i].id then
+    local first = self.pill_entries[1]
+    if not first or not first.is_toggle then
+      needs_rebuild = true
+    elseif (expanded and first.last_alert_key ~= "expanded") or ((not expanded) and first.last_alert_key ~= "collapsed") then
+      needs_rebuild = true
+    end
+  end
+  if not needs_rebuild then
+    for i = 1, #visible_specs do
+      local e = self.pill_entries[i + 1]
+      if not e or e.id ~= visible_specs[i].id then
         needs_rebuild = true
         break
       end
     end
   end
+
   if needs_rebuild then
-    self:rebuildPills()
+    self:rebuildVisiblePills(visible_specs, expanded)
     force = true
   end
 
-  local needs_layout = force == true
-  for i = 1, #self.pill_entries do
+  local T = getTheme()
+  local needs_layout = (force == true) or was_hidden
+
+  -- Update leading toggle pill tooltip & label
+  local toggle_entry = self.pill_entries[1]
+  if toggle_entry and toggle_entry.is_toggle then
+    local t_label = expanded and "QW -" or "QW +"
+    local t_key = expanded and "expanded" or "collapsed"
+    local t_tip = expanded
+      and "Collapse QuackWorks Quick-Bar (Ctrl+Shift+B)"
+      or "Expand QuackWorks Quick-Bar (Ctrl+Shift+B)"
+    if toggle_entry.last_text ~= t_label or force then
+      toggle_entry.last_text = t_label
+      toggle_entry.panel:setLabel(t_label, nil, "center")
+      needs_layout = true
+    end
+    if toggle_entry.last_alert_key ~= t_key or force then
+      toggle_entry.last_alert_key = t_key
+      toggle_entry.panel:setColour(expanded and T.panel or T.accent)
+    end
+    if toggle_entry.last_tip ~= t_tip or force then
+      toggle_entry.last_tip = t_tip
+      toggle_entry.button:setTooltip(t_tip, math.floor(toggle_entry.button.x + toggle_entry.width / 2), (self.height or BAR_H) + 18)
+    end
+  end
+
+  -- Update visible mod pills
+  for i = 2, #self.pill_entries do
     local e = self.pill_entries[i]
     local spec = e.spec
 
@@ -306,23 +434,15 @@ function UICorsixQuickBar:syncVisibilityAndContent(force)
       needs_layout = true
     end
 
-    -- Dynamic alert color
-    local alert_val = false
-    if type(spec.get_alert) == "function" then
-      local ok, res = xpcall(spec.get_alert, debug.traceback, ui, world)
-      if ok then
-        alert_val = res
-      else
-        ModLoader.log(spec.mod_id, "ERROR (hud_pill:get_alert:" .. spec.id .. "): " .. tostring(res))
-      end
-    end
+    -- Dynamic alert color (reusing evaluated alert_cache)
+    local alert_val = alert_cache[spec.id] or false
     local col, alert_key = alertToColour(alert_val)
     if alert_key ~= e.last_alert_key or force then
       e.last_alert_key = alert_key
       e.panel:setColour(col)
     end
 
-    -- Tooltip (static string or dynamic function; anchor below bar so it never clips top of screen)
+    -- Tooltip (anchor below bar so it never clips top of screen)
     local tip = spec.tooltip
     if type(tip) == "function" then
       local ok, res = xpcall(tip, debug.traceback, ui, world)
@@ -355,6 +475,10 @@ end
 
 function UICorsixQuickBar:onClickPill(_, btn)
   if not btn or not btn.pill_id then return end
+  if btn.pill_id == TOGGLE_PILL_ID then
+    ModLoader.setHudBarExpanded(not ModLoader.isHudBarExpanded())
+    return
+  end
   local entry = self.pill_by_id[btn.pill_id]
   if not entry or not entry.spec or type(entry.spec.on_click) ~= "function" then
     return

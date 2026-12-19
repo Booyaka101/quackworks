@@ -768,9 +768,9 @@ if Machine then
   -- Career repairs + Master Mechanic (+15% bonus strength/durability restoration)
   if type(Machine.machineRepaired) == "function" then
     ModLoader.wrapMethod(Machine, "machineRepaired", function(orig, self, room, strength_reducible, ...)
-      local repairer = self.repairing
+      local repairer = self.repairing or self.user
       local r1, r2 = orig(self, room, strength_reducible, ...)
-      if repairer and isInGameplay(self) then
+      if repairer and isInGameplay(self) and (not Handyman or class.is(repairer, Handyman)) then
         Career.recordRepair(repairer)
         if not (room and room.crashed) and Traits.hasTrait(repairer, "master_mechanic")
             and type(self.strength) == "number" and self.strength > 0 then
@@ -859,7 +859,7 @@ end
 local Plant = rawget(_G, "Plant")
 if Plant and type(Plant.restoreToFullHealth) == "function" then
   ModLoader.wrapMethod(Plant, "restoreToFullHealth", function(orig, self, ...)
-    local hm = self.reserved_for or self.user
+    local hm = self.user or self.reserved_for
     local r1, r2 = orig(self, ...)
     if hm and Handyman and class.is(hm, Handyman) and isInGameplay(self) then
       Career.recordPlantWatered(hm)
@@ -977,7 +977,7 @@ if using_shared_dock then
     y_offset = 4,
     can_dock = function(host_win)
       local st = host_win and host_win.staff
-      return st ~= nil and not st.fired and not st.dead
+      return st ~= nil and not st.fired and not st.dead and not st.going_home
     end,
     create_card = function(host_win, ui)
       return TraitCard.UIStaffTraitCard(ui, "staff", host_win, true)

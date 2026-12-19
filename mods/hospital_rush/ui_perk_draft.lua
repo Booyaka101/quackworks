@@ -10,16 +10,17 @@ class "UIRushPerkDraft" (UIResizable)
 ---@type UIRushPerkDraft
 local UIRushPerkDraft = _G["UIRushPerkDraft"]
 
-local col_bg = { red = 46, green = 54, blue = 78 }
-local col_header = { red = 70, green = 84, blue = 122 }
-local col_sub = { red = 56, green = 66, blue = 94 }
-local col_card = { red = 60, green = 70, blue = 98 }
-local col_title = { red = 78, green = 92, blue = 128 }
-local col_inset = { red = 40, green = 48, blue = 70 }
-local col_select = { red = 58, green = 138, blue = 84 }
-local col_preview = { red = 78, green = 104, blue = 152 }
-local col_reroll = { red = 138, green = 112, blue = 52 }
-local col_close = { red = 132, green = 66, blue = 66 }
+local T = (ModLoader and ModLoader.THEME) or {}
+local col_bg = T.bg or { red = 154, green = 146, blue = 198 }
+local col_header = T.header or { red = 174, green = 166, blue = 218 }
+local col_sub = T.panel or { red = 134, green = 126, blue = 178 }
+local col_card = T.row or { red = 144, green = 136, blue = 188 }
+local col_title = T.header or { red = 174, green = 166, blue = 218 }
+local col_inset = T.inset or { red = 118, green = 110, blue = 162 }
+local col_select = T.btn_primary or { red = 98, green = 158, blue = 118 }
+local col_preview = T.accent or { red = 104, green = 148, blue = 192 }
+local col_reroll = T.warn or { red = 204, green = 152, blue = 68 }
+local col_close = T.close_btn or { red = 186, green = 96, blue = 102 }
 
 function UIRushPerkDraft:UIRushPerkDraft(ui, is_test_mode, header_text, reopen_panel)
   self:UIResizable(ui, 560, 330, col_bg)

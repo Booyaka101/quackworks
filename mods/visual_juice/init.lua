@@ -249,10 +249,10 @@ local function installHooks()
     return r1, r2
   end, MOD_ID)
 
-  -- 7. Track external World:setSpeed calls so Turbo 5x indicator stays accurate
+  -- 7. Track external World:setSpeed calls so Turbo 5x survives Pause/Unpause & stays accurate
   ModLoader.wrapMethod(World, "setSpeed", function(orig, self, new_speed, ...)
-    Popups.onExternalSetSpeed()
     local r1, r2 = orig(self, new_speed, ...)
+    Popups.onExternalSetSpeed(self, new_speed)
     local u = TheApp and TheApp.ui
     if u and u.getWindow then
       local dlg = u:getWindow(UIVisualJuice)
@@ -314,6 +314,10 @@ end, MOD_ID)
 
 ModLoader.on("save_post", function()
   Popups.onSavePost()
+end, MOD_ID)
+
+ModLoader.on("world_loaded", function()
+  Popups.onWorldExited()
 end, MOD_ID)
 
 ModLoader.on("world_exited", function()

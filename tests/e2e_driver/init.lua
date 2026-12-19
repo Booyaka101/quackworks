@@ -169,6 +169,27 @@ local function isFinite(x)
   return type(x) == "number" and x == x and x ~= math.huge and x ~= -math.huge
 end
 
+local function rectsOverlap(a, b)
+  if not a or not b then return false end
+  local ax, ay, aw, ah = a.x or 0, a.y or 0, a.width or 0, a.height or 0
+  local bx, by, bw, bh = b.x or 0, b.y or 0, b.width or 0, b.height or 0
+  if aw <= 0 or ah <= 0 or bw <= 0 or bh <= 0 then return false end
+  return ax < (bx + bw) and (ax + aw) > bx and ay < (by + bh) and (ay + ah) > by
+end
+
+local function fmtRect(w)
+  if not w then return "nil" end
+  return string.format("(%d,%d %dx%d)",
+    math.floor(w.x or 0), math.floor(w.y or 0),
+    math.floor(w.width or 0), math.floor(w.height or 0))
+end
+
+local function assertNoOverlap(a, b, label)
+  local ok = (a ~= nil and b ~= nil and not rectsOverlap(a, b))
+  assert_ok(ok, label, string.format("A=%s B=%s", fmtRect(a), fmtRect(b)))
+  return ok
+end
+
 local steps = {}
 
 -- Step 1: Verify Loader Round 4 shared utilities & all 6 flagship mods active
@@ -185,17 +206,32 @@ steps[#steps + 1] = function(app, world, ui)
     end
   end
   assert_ok(type(ModLoader.sanitizeFont01V) == "function", "ModLoader.sanitizeFont01V present")
-  local san = ModLoader.sanitizeFont01V("A -> B | [OK] / ~1")
-  assert_ok(type(san) == "string" and not san:find("[|/%[%]~<>]"), "ModLoader.sanitizeFont01V strips unsafe glyphs ('" .. tostring(san) .. "')")
+  local san = ModLoader.sanitizeFont01V("A -> B | [OK] / ~1 #3 ^up")
+  assert_ok(type(san) == "string" and not san:find("[|/%[%]~<>#^]") and san:find("No. 3", 1, true) ~= nil,
+    "ModLoader.sanitizeFont01V strips unsafe glyphs incl. # and ^ ('" .. tostring(san) .. "')")
+  assert_ok(type(ModLoader.THEME) == "table" and ModLoader.THEME.bg ~= nil and ModLoader.THEME.close_btn ~= nil,
+    "ModLoader.THEME exported with cohesive palette")
+  assert_ok(type(ModLoader.getHudSafeTopY) == "function" and type(ModLoader.getRightHudSafeTopY) == "function",
+    "ModLoader HUD safe-area helpers exported")
   assert_ok(type(ModLoader.formatMoney) == "function"
       and ModLoader.formatMoney(12345) == "$12,345"
       and ModLoader.formatMoney(-500) == "-$500",
     "ModLoader.formatMoney formats positive and negative cash cleanly")
   assert_ok(ModLoader.isMapEditor(ui) == false, "ModLoader.isMapEditor(ui) == false in game")
+
+  -- Phase 3 check (a): Quick-Bar starts collapsed by default with compact width <= 260 logical px
+  local UIFax0 = rawget(_G, "UIFax")
+  local fx0 = UIFax0 and ui:getWindow(UIFax0)
+  if fx0 then fx0:close() end
+  local UICorsixQuickBar = rawget(_G, "UICorsixQuickBar")
+  local init_bar = UICorsixQuickBar and ui:getWindow(UICorsixQuickBar)
+  assert_ok(ModLoader.isHudBarExpanded and ModLoader.isHudBarExpanded() == false
+      and init_bar ~= nil and init_bar.visible ~= false and (init_bar.width or 999) <= 260,
+    "UICorsixQuickBar starts collapsed by default (width=" .. tostring(init_bar and init_bar.width) .. " <= 260)")
   wait_until_tick = tick_counter + 6
 end
 
--- Step 2: Mod Manager (F9) with Defaults button + 6 flagship mods
+-- Step 2: Mod Manager (Ctrl+F9) + Vanilla F6/F7/F8/F9 non-collision + Ctrl+F7 Hospital Rush
 steps[#steps + 1] = function(app, world, ui)
   close_transient_windows(ui)
   local UIFax = rawget(_G, "UIFax")
@@ -203,31 +239,85 @@ steps[#steps + 1] = function(app, world, ui)
     local fx = ui:getWindow(UIFax)
     if fx then fx:close() end
   end
-  fire_hotkey(ui, "f9")
+  fire_hotkey(ui, "f9", { ctrl = true })
   wait_until_tick = tick_counter + 8
 end
 steps[#steps + 1] = function(app, world, ui)
   local UIModManager = rawget(_G, "UIModManager")
   local win = UIModManager and ui:getWindow(UIModManager)
-  assert_ok(win ~= nil, "Mod Manager (F9) opened cleanly")
+  assert_ok(win ~= nil, "Mod Manager (Ctrl+F9) opened cleanly")
   if win then
     assert_ok(type(win.onResetDefaults) == "function", "UIModManager Defaults button handler present")
     win:close()
   end
+
+  -- Phase 3 check (e): Unmodified vanilla F6 / F7 / F8 / F9 must NOT open mod dialogs
+  -- and MUST open vanilla Research / Status (UIProgressReport) / Charts (UIGraphs) / Policy (UIPolicy)!
+  local UIRoomBlueprints = rawget(_G, "UIRoomBlueprints")
+  local UIRushPanel = rawget(_G, "UIRushPanel")
+  local UIDirectorDashboard = rawget(_G, "UIDirectorDashboard")
+  local UIResearch = rawget(_G, "UIResearch")
+  local UIProgressReport = rawget(_G, "UIProgressReport")
+  local UIGraphs = rawget(_G, "UIGraphs")
+  local UIPolicy = rawget(_G, "UIPolicy")
+
+  -- Bare F6 -> vanilla Research (not UIRoomBlueprints)
+  fire_hotkey(ui, "f6")
+  local f6_mod = UIRoomBlueprints and ui:getWindow(UIRoomBlueprints)
+  local f6_van = UIResearch and ui:getWindow(UIResearch)
+  local f6_ok = (f6_mod == nil) and ((not ui.hospital.research_dep_built) or (f6_van ~= nil))
+  assert_ok(f6_ok, "Bare F6 did not open UIRoomBlueprints (vanilla Research preserved)",
+    string.format("mod=%s van=%s res_built=%s", tostring(f6_mod ~= nil), tostring(f6_van ~= nil), tostring(ui.hospital.research_dep_built)))
+  if f6_van then f6_van:close() end
+  if f6_mod then f6_mod:close() end
+
+  -- Bare F7 -> vanilla Status / UIProgressReport (not UIRushPanel)
+  fire_hotkey(ui, "f7")
+  local f7_mod = UIRushPanel and ui:getWindow(UIRushPanel)
+  local f7_van = UIProgressReport and ui:getWindow(UIProgressReport)
+  assert_ok(f7_mod == nil and f7_van ~= nil, "Bare F7 opened vanilla UIProgressReport (not UIRushPanel)",
+    string.format("mod=%s van=%s", tostring(f7_mod ~= nil), tostring(f7_van ~= nil)))
+  if f7_van then f7_van:close() end
+  if f7_mod then f7_mod:close() end
+
+  -- Bare F8 -> vanilla Charts / UIGraphs (not UIDirectorDashboard)
+  fire_hotkey(ui, "f8")
+  local f8_mod = UIDirectorDashboard and ui:getWindow(UIDirectorDashboard)
+  local f8_van = UIGraphs and ui:getWindow(UIGraphs)
+  assert_ok(f8_mod == nil and f8_van ~= nil, "Bare F8 opened vanilla UIGraphs (not UIDirectorDashboard)",
+    string.format("mod=%s van=%s", tostring(f8_mod ~= nil), tostring(f8_van ~= nil)))
+  if f8_van then f8_van:close() end
+  if f8_mod then f8_mod:close() end
+
+  -- Bare F9 -> vanilla Policy / UIPolicy (not UIModManager)
+  fire_hotkey(ui, "f9")
+  local f9_mod = UIModManager and ui:getWindow(UIModManager)
+  local f9_van = UIPolicy and ui:getWindow(UIPolicy)
+  assert_ok(f9_mod == nil and f9_van ~= nil, "Bare F9 opened vanilla UIPolicy (not UIModManager)",
+    string.format("mod=%s van=%s", tostring(f9_mod ~= nil), tostring(f9_van ~= nil)))
+  if f9_van then f9_van:close() end
+  if f9_mod then f9_mod:close() end
+
+  -- Ctrl+F7 -> Hospital Rush Panel
+  fire_hotkey(ui, "f7", { ctrl = true })
+  local rush_w = UIRushPanel and ui:getWindow(UIRushPanel)
+  assert_ok(rush_w ~= nil, "Hospital Rush Panel (Ctrl+F7) opened cleanly")
+  if rush_w then rush_w:close() end
+
   wait_until_tick = tick_counter + 6
 end
 
--- Step 3: Room Blueprints Round 4 - Custom-named CTHBP1 Share Code + 1-click Paste & Import + 6 Starters
+-- Step 3: Room Blueprints Round 4 - Custom-named CTHBP1 Share Code + 1-click Paste & Import + 8 Starters
 steps[#steps + 1] = function(app, world, ui)
   ctx.bp_core = ModLoader.requireModFile("room_blueprints", "blueprint_core.lua")
   ctx.bp_furnisher = ModLoader.requireModFile("room_blueprints", "corridor_furnisher.lua")
-  fire_hotkey(ui, "f6")
+  fire_hotkey(ui, "f6", { ctrl = true })
   wait_until_tick = tick_counter + 8
 end
 steps[#steps + 1] = function(app, world, ui)
   local UIRoomBlueprints = rawget(_G, "UIRoomBlueprints")
   local win = UIRoomBlueprints and ui:getWindow(UIRoomBlueprints)
-  assert_ok(win ~= nil, "Room Blueprints (F6) opened cleanly")
+  assert_ok(win ~= nil, "Room Blueprints (Ctrl+F6) opened cleanly")
   if win then
     ctx.bp_controller = win.controller
     win:onClickTabStarters()
@@ -426,6 +516,96 @@ steps[#steps + 1] = function(app, world, ui)
   assert_ok(world:isPaused() == false, "#3140+#2370: Unpause restored running speed cleanly")
   assert_ok(pcall(alerts_audio.syncMusicWithPause, world), "#3140 syncMusicWithPause ran cleanly")
 
+  -- Paused staff pickup QoL: idle/cosmetic staff grab immediately at 0 ticks; busy/uninterruptible staff show queued hint
+  local UIPlaceStaff = rawget(_G, "UIPlaceStaff")
+  local orig_allow_paused = app.config.allow_user_actions_while_paused
+  app.config.allow_user_actions_while_paused = true
+  world:setSpeed("Pause")
+  assert_ok(world:isPaused() == true and world.user_actions_allowed == true,
+    "Paused staff pickup: world paused with user actions allowed")
+
+  local idle_target = nil
+  for _, s in ipairs(ui.hospital.staff or {}) do
+    if s and not s.fired and not s.dead and not s.user_of and not s.pickup then
+      local cur = s.getCurrentAction and s:getCurrentAction() or nil
+      if cur and cur.name == "idle" and not cur.after_use and not cur.uninterruptible then
+        idle_target = s
+        break
+      end
+    end
+  end
+  if not idle_target then
+    for _, s in ipairs(ui.hospital.staff or {}) do
+      if s and not s.fired and not s.dead and not s.user_of and not s.pickup and not (s.getRoom and s:getRoom()) then
+        s:setNextAction(IdleAction():setCount(20))
+        idle_target = s
+        break
+      end
+    end
+  end
+  assert_ok(idle_target ~= nil and UIPlaceStaff ~= nil, "Paused staff pickup: found live idle staff target")
+  if idle_target and UIPlaceStaff then
+    idle_target:setPickup(ui, nil)
+    local pw = ui:getWindow(UIPlaceStaff)
+    local cur1 = idle_target:getCurrentAction()
+    assert_ok(pw ~= nil and idle_target.pickup == true and cur1 ~= nil and cur1.name == "pickup",
+      "Paused staff pickup: first grab opens UIPlaceStaff immediately (0 ticks)")
+    if pw then pw:close() end
+    assert_ok(idle_target.pickup == false and ui:getWindow(UIPlaceStaff) == nil,
+      "Paused staff pickup: closing UIPlaceStaff releases pickup flag cleanly")
+
+    -- Re-grab immediately while still paused (MeanderAction rolls either IdleAction or a truncatable WalkAction;
+    -- CorsixTH's high-priority pickup interrupt finishes both immediately at 0 ticks).
+    local cur_before_regrab = idle_target:getCurrentAction()
+    idle_target:setPickup(ui, nil)
+    local pw2 = ui:getWindow(UIPlaceStaff)
+    local cur2 = idle_target:getCurrentAction()
+    if cur_before_regrab and cur_before_regrab.name == "walk" and pw2 == nil then
+      assert_ok(idle_target.pickup == true and idle_target.dynamic_text == "Pickup queued (unpause to grab)",
+        "Paused staff pickup: second grab on non-truncatable walk shows queued hint safely",
+        string.format("pickup=%s cur=%s dyn=%s", tostring(idle_target.pickup),
+          tostring(cur2 and cur2.name), tostring(idle_target.dynamic_text)))
+      idle_target.pickup = false
+      if idle_target.setDynamicInfoText then idle_target:setDynamicInfoText("") end
+      if ui.adviser and ui.adviser.clear then pcall(ui.adviser.clear, ui.adviser) end
+    else
+      assert_ok(pw2 ~= nil and idle_target.pickup == true and cur2 ~= nil and cur2.name == "pickup",
+        "Paused staff pickup: second grab opens UIPlaceStaff immediately (0 ticks)",
+        string.format("prev=%s pw=%s pickup=%s cur=%s dyn=%s",
+          tostring(cur_before_regrab and cur_before_regrab.name),
+          tostring(pw2 ~= nil), tostring(idle_target.pickup),
+          tostring(cur2 and cur2.name), tostring(idle_target.dynamic_text)))
+      if pw2 then pw2:close() end
+    end
+
+    -- Busy/uninterruptible guard while paused: must not force-finish, must surface queued hint
+    local busy_act = IdleAction():setCount(5)
+    busy_act.uninterruptible = true
+    idle_target:setNextAction(busy_act)
+    idle_target:setPickup(ui, nil)
+    local pw_busy = ui:getWindow(UIPlaceStaff)
+    local cur_busy = idle_target:getCurrentAction()
+    assert_ok(pw_busy == nil and idle_target.pickup == true
+      and idle_target.dynamic_text == "Pickup queued (unpause to grab)",
+      "Paused staff pickup: uninterruptible staff keeps task safe and shows queued hint",
+      string.format("pw=%s pickup=%s cur=%s dyn=%s",
+        tostring(pw_busy ~= nil), tostring(idle_target.pickup),
+        tostring(cur_busy and cur_busy.name), tostring(idle_target.dynamic_text)))
+    if pw_busy then pw_busy:close() end
+    busy_act.uninterruptible = false
+    idle_target.pickup = false
+    idle_target:setNextAction(MeanderAction())
+    if idle_target:getCurrentAction() == busy_act and idle_target.setTimer then
+      idle_target:setTimer(1, idle_target.finishAction)
+    end
+    if idle_target.setDynamicInfoText then idle_target:setDynamicInfoText("") end
+    if ui.adviser and ui.adviser.clear then pcall(ui.adviser.clear, ui.adviser) end
+  end
+
+  app.config.allow_user_actions_while_paused = orig_allow_paused
+  world:setSpeed(orig_speed)
+  assert_ok(world:isPaused() == false, "Paused staff pickup: unpaused cleanly after test")
+
   -- Triage inactive-room guard: mark stamped_room inactive temporarily and run rebalance/triage
   if ctx.stamped_room then
     ctx.stamped_room.is_active = false
@@ -436,14 +616,14 @@ steps[#steps + 1] = function(app, world, ui)
     ctx.stamped_room.is_active = true
   end
 
-  -- Assign Handyman #1 to Plot 1 via F8 Dashboard
-  fire_hotkey(ui, "f8")
+  -- Assign Handyman #1 to Plot 1 via Ctrl+F8 Dashboard
+  fire_hotkey(ui, "f8", { ctrl = true })
   wait_until_tick = tick_counter + 8
 end
 steps[#steps + 1] = function(app, world, ui)
   local UIDirectorDashboard = rawget(_G, "UIDirectorDashboard")
   local win = UIDirectorDashboard and ui:getWindow(UIDirectorDashboard)
-  assert_ok(win ~= nil, "Director QoL Dashboard (F8) opened cleanly")
+  assert_ok(win ~= nil, "Director QoL Dashboard (Ctrl+F8) opened cleanly")
   if win then
     local qol_analytics = ModLoader.requireModFile("director_qol", "analytics.lua")
     local unbuilt = qol_analytics.getUnbuiltCureRooms(ui.hospital)
@@ -555,7 +735,13 @@ end
 steps[#steps + 1] = function(app, world, ui)
   local UIStaff = rawget(_G, "UIStaff")
   local UIStaffTraitCard = rawget(_G, "UIStaffTraitCard")
-  assert_ok(ui:getWindow(UIStaffTraitCard) ~= nil, "Living Staff docked UIStaffTraitCard on Doctor UIStaff")
+  local UICorsixQuickBar = rawget(_G, "UICorsixQuickBar")
+  local scard = UIStaffTraitCard and ui:getWindow(UIStaffTraitCard)
+  local qbar = UICorsixQuickBar and ui:getWindow(UICorsixQuickBar)
+  assert_ok(scard ~= nil, "Living Staff docked UIStaffTraitCard on Doctor UIStaff")
+  if qbar and qbar.visible ~= false and scard then
+    assertNoOverlap(qbar, scard, "Quick-Bar <-> UIStaffTraitCard non-overlap")
+  end
   take_shot(ui, "11_living_staff_card.png")
   local sd = UIStaff and ui:getWindow(UIStaff)
   if sd then sd:close() end
@@ -675,8 +861,42 @@ steps[#steps + 1] = function(app, world, ui)
   assert_ok(vj ~= nil, "Visual Juice Settings (Ctrl+Shift+J) opened cleanly")
   if vj then
     vj:onTestPopups()
+    -- Phase 3 check (f): Speed changes must NOT emit "Visual Juice:" Adviser spam!
+    local adv = ui.adviser
+    local prev_speech = adv and adv.speech or nil
+    local prev_q_len = (adv and adv.queued_messages) and #adv.queued_messages or 0
+    local prev_hist_len = (adv and adv.message_history) and #adv.message_history or 0
     ctx.vj_popups.setSpeedMode("turbo", ui)
+    ctx.vj_popups.setSpeedMode("slow", ui)
     ctx.vj_popups.setSpeedMode("normal", ui)
+    local has_spam, spam_detail = false, nil
+    if adv then
+      if adv.speech ~= prev_speech and type(adv.speech) == "string" and adv.speech:find("Visual Juice:", 1, true) then
+        has_spam, spam_detail = true, "speech=" .. adv.speech
+      end
+      if not has_spam then
+        for i = prev_q_len + 1, #(adv.queued_messages or {}) do
+          local qm = adv.queued_messages[i]
+          local s = type(qm) == "table" and qm.speech or qm
+          if type(s) == "string" and s:find("Visual Juice:", 1, true) then
+            has_spam, spam_detail = true, "queued=" .. s
+            break
+          end
+        end
+      end
+      if not has_spam then
+        local hist = adv.message_history or {}
+        local added = #hist - prev_hist_len
+        for i = 1, math.min(math.max(0, added), #hist) do
+          local s = hist[i]
+          if type(s) == "string" and s:find("Visual Juice:", 1, true) then
+            has_spam, spam_detail = true, "history=" .. s
+            break
+          end
+        end
+      end
+    end
+    assert_ok(not has_spam, "Visual Juice speed mode changes emit zero Adviser spam", spam_detail)
   end
   wait_until_tick = tick_counter + 4
 end
@@ -686,45 +906,96 @@ steps[#steps + 1] = function(app, world, ui)
   wait_until_tick = tick_counter + 6
 end
 
--- Step 8b: Round 6 Native Base-Game Integration & Shared Dock/HUD Framework!
--- 1. UICorsixQuickBar (16_hud_quickbar.png) + Ctrl+Shift+B toggle + persistence
+-- Step 8b: Round 6 + Phase 3 Native Base-Game Integration & Shared Dock/HUD Framework!
+-- 1. UICorsixQuickBar (16_hud_quickbar.png) collapsed default + Ctrl+Shift+B expand/collapse + hide/show
 steps[#steps + 1] = function(app, world, ui)
   local UICorsixQuickBar = rawget(_G, "UICorsixQuickBar")
   local qbar = UICorsixQuickBar and ui:getWindow(UICorsixQuickBar)
-  assert_ok(qbar ~= nil, "UICorsixQuickBar visible on hospital map")
+  assert_ok(qbar ~= nil and qbar.visible ~= false, "UICorsixQuickBar visible on hospital map")
   local pills = ModLoader.getHudPills and ModLoader.getHudPills() or {}
   assert_ok(#pills >= 7, "UICorsixQuickBar registered all 6 mod pills + Mods (" .. tostring(#pills) .. ")")
+
+  -- Phase 3 check (a): Collapsed default (<= 260px) -> Ctrl+Shift+B expand/collapse -> setHudBarEnabled hide/restore
+  local collapsed_w = qbar and qbar.width or 999
+  assert_ok(ModLoader.isHudBarExpanded() == false and collapsed_w <= 260,
+    "UICorsixQuickBar collapsed default width <= 260 (" .. tostring(collapsed_w) .. ")")
   take_shot(ui, "16_hud_quickbar.png")
 
-  -- Test Ctrl+Shift+B toggle OFF -> ON
   fire_hotkey(ui, "b", { ctrl = true, shift = true })
+  local qbar_exp = ui:getWindow(UICorsixQuickBar)
+  local expanded_w = qbar_exp and qbar_exp.width or 0
+  assert_ok(ModLoader.isHudBarExpanded() == true and qbar_exp ~= nil and qbar_exp.visible ~= false
+      and expanded_w > collapsed_w,
+    string.format("Ctrl+Shift+B expanded UICorsixQuickBar cleanly (%d -> %d)", collapsed_w, expanded_w))
+
+  fire_hotkey(ui, "b", { ctrl = true, shift = true })
+  local qbar_col = ui:getWindow(UICorsixQuickBar)
+  local recollapsed_w = qbar_col and qbar_col.width or 999
+  assert_ok(ModLoader.isHudBarExpanded() == false and qbar_col ~= nil and qbar_col.visible ~= false
+      and recollapsed_w <= 260,
+    "Ctrl+Shift+B collapsed UICorsixQuickBar cleanly (width=" .. tostring(recollapsed_w) .. " <= 260)")
+
+  ModLoader.setHudBarEnabled(false)
   local qbar_off = ui:getWindow(UICorsixQuickBar)
   assert_ok(ModLoader.isHudBarEnabled() == false and (qbar_off == nil or qbar_off.visible == false),
-    "Ctrl+Shift+B cleanly toggled UICorsixQuickBar OFF")
-  fire_hotkey(ui, "b", { ctrl = true, shift = true })
+    "ModLoader.setHudBarEnabled(false) cleanly hid UICorsixQuickBar")
+  ModLoader.setHudBarEnabled(true)
   local qbar_on = ui:getWindow(UICorsixQuickBar)
   assert_ok(ModLoader.isHudBarEnabled() == true and qbar_on ~= nil and qbar_on.visible == true,
-    "Ctrl+Shift+B cleanly toggled UICorsixQuickBar back ON")
+    "ModLoader.setHudBarEnabled(true) cleanly restored UICorsixQuickBar")
 
-  -- 2. Vanilla UIBuildRoom -> UIBuildRoomBlueprintsCard (zero orphan)
+  -- 2. Vanilla UIBuildRoom -> UIBuildRoomBlueprintsCard: non-overlap (collapsed & expanded) + X dismissal check (g)
   local UIBuildRoom = rawget(_G, "UIBuildRoom")
   local UIBuildRoomBlueprintsCard = rawget(_G, "UIBuildRoomBlueprintsCard")
   if UIBuildRoom then
     local br = UIBuildRoom(ui)
     ui:addWindow(br)
-    assert_ok(ui:getWindow(UIBuildRoomBlueprintsCard) ~= nil, "UIBuildRoom docked UIBuildRoomBlueprintsCard cleanly")
+    local brcard = ui:getWindow(UIBuildRoomBlueprintsCard)
+    assert_ok(brcard ~= nil, "UIBuildRoom docked UIBuildRoomBlueprintsCard cleanly")
+    if brcard and qbar_on then
+      assertNoOverlap(qbar_on, brcard, "Quick-Bar (collapsed) <-> UIBuildRoomBlueprintsCard non-overlap")
+      -- Also verify non-overlap when Quick-Bar is expanded full-width!
+      ModLoader.setHudBarExpanded(true)
+      local qbar_wide = ui:getWindow(UICorsixQuickBar)
+      assertNoOverlap(qbar_wide, brcard, "Quick-Bar (expanded) <-> UIBuildRoomBlueprintsCard non-overlap")
+      ModLoader.setHudBarExpanded(false)
+      -- Phase 3 check (g1): Closing dock card (header X) keeps host open and marks host dismissed!
+      brcard:close()
+      assert_ok(ui:getWindow(UIBuildRoom) ~= nil and ui:getWindow(UIBuildRoomBlueprintsCard) == nil,
+        "Dock card X close left UIBuildRoom host open and dismissed card")
+      if ModLoader.repositionDockCards then ModLoader.repositionDockCards() end
+      assert_ok(ui:getWindow(UIBuildRoomBlueprintsCard) == nil,
+        "Dismissed UIBuildRoomBlueprintsCard stayed closed on host")
+    end
     br:close()
     assert_ok(ui:getWindow(UIBuildRoomBlueprintsCard) == nil, "UIBuildRoomBlueprintsCard closed with zero orphan")
   end
 
-  -- 3. Vanilla UIFurnishCorridor -> UIFurnishCorridorPlusCard (zero orphan)
+  -- 3. Vanilla UIFurnishCorridor -> UIFurnishCorridorPlusCard + global Side Panels toggle check (g2)
   local UIFurnishCorridor = rawget(_G, "UIFurnishCorridor")
   local UIFurnishCorridorPlusCard = rawget(_G, "UIFurnishCorridorPlusCard")
   if UIFurnishCorridor then
     local fc = UIFurnishCorridor(ui)
     ui:addWindow(fc)
     assert_ok(ui:getWindow(UIFurnishCorridorPlusCard) ~= nil, "UIFurnishCorridor docked UIFurnishCorridorPlusCard cleanly")
+    -- Toggle global Side Panels OFF -> active dock card closes immediately while host stays open
+    ModLoader.setDockCardsEnabled(false)
+    assert_ok(ModLoader.isDockCardsEnabled() == false
+        and ui:getWindow(UIFurnishCorridor) ~= nil
+        and ui:getWindow(UIFurnishCorridorPlusCard) == nil,
+      "ModLoader.setDockCardsEnabled(false) closed active dock card cleanly")
     fc:close()
+    -- Re-open host while Side Panels OFF -> no dock card spawns
+    local fc2 = UIFurnishCorridor(ui)
+    ui:addWindow(fc2)
+    assert_ok(ui:getWindow(UIFurnishCorridorPlusCard) == nil,
+      "ModLoader.setDockCardsEnabled(false) prevented new dock card spawn")
+    -- Toggle global Side Panels back ON -> dock card restores cleanly!
+    ModLoader.setDockCardsEnabled(true)
+    assert_ok(ModLoader.isDockCardsEnabled() == true
+        and ui:getWindow(UIFurnishCorridorPlusCard) ~= nil,
+      "ModLoader.setDockCardsEnabled(true) restored dock card cleanly")
+    fc2:close()
     assert_ok(ui:getWindow(UIFurnishCorridorPlusCard) == nil, "UIFurnishCorridorPlusCard closed with zero orphan")
   end
 
@@ -751,10 +1022,15 @@ steps[#steps + 1] = function(app, world, ui)
   local UIEditRoom = rawget(_G, "UIEditRoom")
   local UIEditRoomActionsCard = rawget(_G, "UIEditRoomActionsCard")
   local UIRoomBlueprintOverlay = rawget(_G, "UIRoomBlueprintOverlay")
+  local UICorsixQuickBar = rawget(_G, "UICorsixQuickBar")
   local ed = UIEditRoom and ui:getWindow(UIEditRoom)
   local card = UIEditRoomActionsCard and ui:getWindow(UIEditRoomActionsCard)
+  local qbar = UICorsixQuickBar and ui:getWindow(UICorsixQuickBar)
   assert_ok(ed ~= nil and card ~= nil, "UIEditRoom on existing room docked UIEditRoomActionsCard cleanly")
   if card then
+    if qbar and qbar.visible ~= false then
+      assertNoOverlap(qbar, card, "Quick-Bar <-> UIEditRoomActionsCard non-overlap")
+    end
     take_shot(ui, "20_edit_room_blueprints.png")
     card:onClickMove()
     local ov = UIRoomBlueprintOverlay and ui:getWindow(UIRoomBlueprintOverlay)
@@ -793,10 +1069,15 @@ end
 steps[#steps + 1] = function(app, world, ui)
   local UIPatient = rawget(_G, "UIPatient")
   local UIDirectorPatientCard = rawget(_G, "UIDirectorPatientCard")
+  local UICorsixQuickBar = rawget(_G, "UICorsixQuickBar")
   local pw = UIPatient and ui:getWindow(UIPatient)
   local pcard = UIDirectorPatientCard and ui:getWindow(UIDirectorPatientCard)
-  assert_ok(pw ~= nil and pcard ~= nil, "UIPatient docked UIDirectorPatientCard (#2064 Insurance & Triage)")
+  local qbar = UICorsixQuickBar and ui:getWindow(UICorsixQuickBar)
+  assert_ok(pw ~= nil and pcard ~= nil, "UIPatient docked UIDirectorPatientCard (Insurance & Triage)")
   if pcard then
+    if qbar and qbar.visible ~= false then
+      assertNoOverlap(qbar, pcard, "Quick-Bar <-> UIDirectorPatientCard non-overlap")
+    end
     take_shot(ui, "17_patient_insurance_triage.png")
     pcall(pcard.onPrioritizeClick, pcard)
   end
@@ -976,12 +1257,25 @@ end
 steps[#steps + 1] = function(app, world, ui)
   local UICasebook = rawget(_G, "UICasebook")
   local UICasebookExpansionCard = rawget(_G, "UICasebookExpansionCard")
+  local UIDirectorCasebookBar = rawget(_G, "UIDirectorCasebookBar")
   local cb = UICasebook and ui:getWindow(UICasebook)
   local cbcard = UICasebookExpansionCard and ui:getWindow(UICasebookExpansionCard)
-  assert_ok(cb ~= nil and cbcard ~= nil, "UICasebook displays Strange Symptoms disease & docked UICasebookExpansionCard")
+  local cbbar = UIDirectorCasebookBar and ui:getWindow(UIDirectorCasebookBar)
+  assert_ok(cb ~= nil and cbcard ~= nil and cbbar ~= nil,
+    "UICasebook displays Strange Symptoms & dual-docked UIDirectorCasebookBar (left) + UICasebookExpansionCard (right)")
+  -- Phase 3 check (d): Dual-dock zero bounding-box overlap against UICasebook and each other!
+  if cb and cbbar and cbcard then
+    assertNoOverlap(cbbar, cb, "UIDirectorCasebookBar <-> UICasebook non-overlap")
+    assertNoOverlap(cbcard, cb, "UICasebookExpansionCard <-> UICasebook non-overlap")
+    assertNoOverlap(cbbar, cbcard, "UIDirectorCasebookBar <-> UICasebookExpansionCard non-overlap")
+    assert_ok((cbbar.x + cbbar.width) <= cb.x and cbcard.x >= (cb.x + cb.width),
+      string.format("UICasebook dual-dock flanking cleanly (left=%s host=%s right=%s)",
+        fmtRect(cbbar), fmtRect(cb), fmtRect(cbcard)))
+  end
   take_shot(ui, "25_strange_symptoms_casebook.png")
   if cb then cb:close() end
-  assert_ok(ui:getWindow(UICasebookExpansionCard) == nil, "UICasebookExpansionCard closed with zero orphan")
+  assert_ok(ui:getWindow(UICasebookExpansionCard) == nil and ui:getWindow(UIDirectorCasebookBar) == nil,
+    "UICasebook dual-dock cards both closed with zero orphan")
 
   -- 2. Unified Floor Heatmaps (ModLoader.registerMapOverlay): Thermal -> Queues -> Hygiene -> Zones -> OFF
   local overlays = ModLoader.getMapOverlays and ModLoader.getMapOverlays() or {}
@@ -1211,9 +1505,21 @@ steps[#steps + 1] = function(app, world, ui)
 end
 steps[#steps + 1] = function(app, world, ui)
   local UIEpidemicRadar = rawget(_G, "UIEpidemicRadar")
+  local UIRushHud = rawget(_G, "UIRushHud")
   if ctx.triggered_epidemic then
     local er = UIEpidemicRadar and ui:getWindow(UIEpidemicRadar)
+    local rh = UIRushHud and ui:getWindow(UIRushHud)
     assert_ok(er ~= nil, "Live Epidemic auto-opened UIEpidemicRadar cleanly")
+    -- Phase 3 check (c): Zero UIRushHud <-> UIEpidemicRadar collision (radar below Rush HUD)!
+    if er and rh and rh.visible ~= false then
+      assertNoOverlap(rh, er, "UIRushHud <-> UIEpidemicRadar non-overlap")
+      assert_ok((er.y or 0) >= ((rh.y or 0) + (rh.height or 0)),
+        string.format("UIEpidemicRadar clears UIRushHud vertically (radar.y=%d >= rush_bottom=%d)",
+          math.floor(er.y or 0), math.floor((rh.y or 0) + (rh.height or 0))))
+    else
+      assert_ok(false, "Both UIRushHud and UIEpidemicRadar visible for collision check",
+        string.format("rh=%s er=%s", fmtRect(rh), fmtRect(er)))
+    end
     take_shot(ui, "27_epidemic_radar.png")
     -- Clean up epidemic cleanly before stress test & verify radar closes!
     if ui.hospital.epidemic and ui.hospital.epidemic.cancelEpidemic then

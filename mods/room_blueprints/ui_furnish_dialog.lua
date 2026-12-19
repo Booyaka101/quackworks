@@ -4,13 +4,26 @@
 
 local Furnisher = ModLoader.requireModFile("room_blueprints", "corridor_furnisher.lua")
 
-local COL_BG     = { red = 138, green = 148, blue = 186 }
-local COL_HEADER = { red = 78,  green = 96,  blue = 142 }
-local COL_PANEL  = { red = 104, green = 116, blue = 154 }
-local COL_GREEN  = { red = 64,  green = 146, blue = 96  }
-local COL_BLUE   = { red = 78,  green = 118, blue = 172 }
-local COL_AMBER  = { red = 184, green = 128, blue = 56  }
-local COL_RED    = { red = 176, green = 74,  blue = 74  }
+local T = (ModLoader and ModLoader.THEME) or {
+  bg          = { red = 154, green = 146, blue = 198 },
+  header      = { red = 174, green = 166, blue = 218 },
+  panel       = { red = 134, green = 126, blue = 178 },
+  btn_primary = { red = 98,  green = 158, blue = 118 },
+  ok          = { red = 94,  green = 164, blue = 112 },
+  warn        = { red = 204, green = 152, blue = 68  },
+  danger      = { red = 198, green = 84,  blue = 90  },
+  accent      = { red = 104, green = 148, blue = 192 },
+  close_btn   = { red = 186, green = 96,  blue = 102 },
+}
+
+local COL_BG     = T.bg
+local COL_HEADER = T.header
+local COL_PANEL  = T.panel
+local COL_GREEN  = T.btn_primary
+local COL_OK     = T.ok
+local COL_BLUE   = T.accent
+local COL_AMBER  = T.warn
+local COL_CLOSE  = T.close_btn
 
 if not rawget(_G, "UICorridorFurnisher") then
   class "UICorridorFurnisher" (UIResizable)
@@ -52,7 +65,7 @@ function UICorridorFurnisher:UICorridorFurnisher(ui, controller, initial_parcel_
   self:addBevelPanel(10, 8, 404, 24, COL_HEADER)
       :setLabel("Corridor Auto-Furnisher & Thermostat", self.font, "center").lowered = true
 
-  self:addBevelPanel(418, 8, 32, 24, COL_RED)
+  self:addBevelPanel(418, 8, 32, 24, COL_CLOSE)
       :setLabel("X", self.font, "center")
       :makeButton(0, 0, 32, 24, nil, self.close)
       :setTooltip("Close Corridor Auto-Furnisher (Esc)")
@@ -64,7 +77,7 @@ function UICorridorFurnisher:UICorridorFurnisher(ui, controller, initial_parcel_
       :setTooltip("Select previous owned plot")
 
   self.plot_label_panel = self:addBevelPanel(62, 38, 224, 24, COL_PANEL)
-      :setLabel("Plot #1", self.font, "center")
+      :setLabel("Plot 1", self.font, "center")
       :setAutoClip(true)
   self.plot_label_panel.lowered = true
 
@@ -106,9 +119,10 @@ function UICorridorFurnisher:UICorridorFurnisher(ui, controller, initial_parcel_
       :setTooltip("Center camera on the selected plot")
 
   self.back_panel = self:addBevelPanel(324, 222, 126, 28, COL_AMBER)
-      :setLabel("Library (F6)", self.font, "center")
+      :setLabel("Library (Ctrl+F6)", self.font, "center")
+      :setAutoClip(true)
   self.back_btn = self.back_panel:makeButton(0, 0, 126, 28, nil, self.onClickLibrary)
-      :setTooltip("Return to Room Blueprints Library")
+      :setTooltip("Return to Room Blueprints Library (Ctrl+F6)")
 
   -- Status bar (y = 256, h = 24)
   self.status_panel = self:addBevelPanel(10, 256, 440, 24, COL_HEADER)
@@ -139,7 +153,7 @@ function UICorridorFurnisher:refreshThermostatBar()
   end
   self.thermo_info_panel:setLabel(info, self.font, "left")
   self.thermo_btn_panel:setLabel(on and "Thermostat: ON" or "Thermostat: OFF", self.font, "center")
-  self.thermo_btn_panel:setColour(on and COL_GREEN or COL_BLUE)
+  self.thermo_btn_panel:setColour(on and COL_OK or COL_BLUE)
 end
 
 function UICorridorFurnisher:refreshPlan()
@@ -167,7 +181,7 @@ function UICorridorFurnisher:refreshPlan()
   self.jump_btn:enable(true)
 
   self.plot_label_panel:setLabel(
-      string.format("Plot #%d (%d corridor tiles)", plot.parcel_id, plot.corridor_tiles),
+      string.format("Plot %d (%d corridor tiles)", plot.parcel_id, plot.corridor_tiles),
       self.font, "center")
 
   local plan, err = Furnisher.planPlot(self.world, self.hospital, plot.parcel_id)
@@ -210,9 +224,10 @@ function UICorridorFurnisher:refreshPlan()
   local can_furnish = (plan.affordable_count > 0)
   self.furnish_btn:enable(can_furnish)
   if can_furnish then
-    self.furnish_panel:setLabel(
-        string.format("Furnish (%d - $%d)", plan.affordable_count, plan.affordable_cost),
-        self.font, "center")
+    local lbl = self.world.free_build_mode
+        and string.format("Furnish (%d - FREE)", plan.affordable_count)
+        or string.format("Furnish (%d - $%d)", plan.affordable_count, plan.affordable_cost)
+    self.furnish_panel:setLabel(lbl, self.font, "center")
   else
     self.furnish_panel:setLabel("Nothing to Place", self.font, "center")
   end
@@ -246,7 +261,7 @@ function UICorridorFurnisher:onClickJumpPlot()
   if not plot then return end
   local sx, sy = self.ui.app.map:WorldToScreen(plot.center_x, plot.center_y)
   self.ui:scrollMapTo(sx, sy)
-  self:setStatus(string.format("Centered camera on Plot #%d.", plot.parcel_id))
+  self:setStatus(string.format("Centered camera on Plot %d.", plot.parcel_id))
 end
 
 function UICorridorFurnisher:onClickToggleThermostat()
@@ -266,9 +281,13 @@ function UICorridorFurnisher:onClickFurnish()
   local placed, spent, err = Furnisher.applyPlan(self.world, self.hospital, self.current_plan)
   if placed > 0 then
     self.ui:playSound("cashreg.wav")
+    local pid = self.current_plan and self.current_plan.parcel_id or 0
     self:refreshPlan()
-    self:setStatus(string.format("Furnished Plot #%d: placed %d items for $%d!",
-        self.current_plan and self.current_plan.parcel_id or 0, placed, spent))
+    if self.world.free_build_mode or spent == 0 then
+      self:setStatus(string.format("Furnished Plot %d: placed %d items!", pid, placed))
+    else
+      self:setStatus(string.format("Furnished Plot %d: placed %d items for $%d!", pid, placed, spent))
+    end
   else
     self.ui:playSound("wrong2.wav")
     self:setStatus(err or "Could not place items on this plot.")

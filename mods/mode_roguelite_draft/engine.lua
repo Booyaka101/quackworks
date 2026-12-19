@@ -556,13 +556,17 @@ function M.syncAvailableDiseases(world, hospital)
   if not state or not world then return {} end
   local source = (baseline and baseline.original_diseases) or world.available_diseases or {}
   local curable = {}
-  local curable_map = {}
 
   for _, d in ipairs(source) do
     if isDiseaseCurableWithRooms(d, state.unlocked_rooms) then
       curable[#curable + 1] = d
-      curable_map[d.id] = d
     end
+  end
+
+  local ss_engine = ModLoader.isModEnabled and ModLoader.isModEnabled("strange_symptoms")
+      and ModLoader.requireModFile("strange_symptoms", "engine.lua")
+  if ss_engine and type(ss_engine.buildFilteredAvailableDiseases) == "function" and #curable > 0 then
+    curable = ss_engine.buildFilteredAvailableDiseases(curable) or curable
   end
 
   if type(world.available_diseases) == "table" then
@@ -715,13 +719,13 @@ function M.getCurrentDraftKind()
   return state.pending_drafts[1]
 end
 
-function M.rollChoices(force_reroll, kind_override)
+function M.rollChoices(force_reroll, kind_override, is_preview)
   local app = rawget(_G, "TheApp")
   local world = app and app.world
   local hospital = world and world.hospitals and world.hospitals[1]
   if not state then return {} end
 
-  if not force_reroll and type(state.current_choices) == "table" and #state.current_choices == 3 then
+  if not is_preview and not force_reroll and type(state.current_choices) == "table" and #state.current_choices == 3 then
     return state.current_choices
   end
 
@@ -783,11 +787,58 @@ function M.rollChoices(force_reroll, kind_override)
     for _, g in ipairs(grants) do addCard("grant", g.id) end
   end
 
-  state.current_choices = chosen
+  if not is_preview then
+    state.current_choices = chosen
+  end
   return chosen
 end
 
-function M.describeChoice(choice, hospital)
+local function wrapWords(text, max_len)
+  local lines = {}
+  local cur = ""
+  for word in tostring(text or ""):gmatch("%S+") do
+    if cur == "" then
+      cur = word
+    elseif #cur + 1 + #word <= max_len then
+      cur = cur .. " " .. word
+    else
+      lines[#lines + 1] = cur
+      cur = word
+    end
+  end
+  if cur ~= "" then
+    lines[#lines + 1] = cur
+  end
+  return lines
+end
+
+local function countNewPackDiseases(world, hospital, pack)
+  if not baseline or not baseline.original_diseases or not pack or not pack.rooms or not state then
+    return 0, nil
+  end
+  local simulated = {}
+  for k, v in pairs(state.unlocked_rooms) do
+    if v then simulated[k] = true end
+  end
+  for _, r_id in ipairs(pack.rooms) do
+    if not hospital or not hospital.room_discoveries or hospital.room_discoveries[r_id] then
+      simulated[r_id] = true
+    end
+  end
+  local count = 0
+  local first_name = nil
+  for _, d in ipairs(baseline.original_diseases) do
+    if isDiseaseCurableWithRooms(d, simulated) and not isDiseaseCurableWithRooms(d, state.unlocked_rooms) then
+      count = count + 1
+      if not first_name then
+        first_name = unwrapStr(d.name, d.id)
+      end
+    end
+  end
+  return count, first_name
+end
+
+function M.describeChoice(choice, hospital, world)
   if not choice then return nil end
   if choice.kind == "pack" then
     local p = Data.PACK_BY_ID[choice.id]
@@ -799,18 +850,45 @@ function M.describeChoice(choice, hospital)
         room_labels[#room_labels + 1] = Data.getRoomShortName(r_id)
       end
     end
-    local eff = p.summary
-    if #room_labels > 0 and not p.is_land_grant then
-      eff = "Rooms: " .. table.concat(room_labels, ", ")
+
+    local lines = {}
+    if p.is_land_grant then
+      local plot_num = findNextUnownedPlot(world, hospital)
+      lines[#lines + 1] = plot_num and ("Plot: Free Plot " .. tostring(plot_num)) or "Plot: Next Free Wing"
+      lines[#lines + 1] = "Space: Expand Hospital"
+      lines[#lines + 1] = "Bonus: +$" .. Data.formatNumber(p.cash_bonus or 0)
+    else
+      local r_text = (#room_labels > 0) and table.concat(room_labels, ", ") or p.summary
+      local wrapped_rooms = wrapWords("Rooms: " .. r_text, 22)
+      for i = 1, math.min(2, #wrapped_rooms) do
+        lines[#lines + 1] = wrapped_rooms[i]
+      end
+      local d_count, first_d = countNewPackDiseases(world, hospital, p)
+      if d_count == 1 and first_d then
+        lines[#lines + 1] = "Disease: " .. first_d
+      elseif d_count > 1 then
+        lines[#lines + 1] = string.format("Diseases: %d New", d_count)
+      elseif p.id == "diagnostics_cardio" then
+        lines[#lines + 1] = "Role: Faster Diagnosis"
+      elseif p.id == "surgical_suite" then
+        lines[#lines + 1] = "Role: Pairs with Ward"
+      else
+        lines[#lines + 1] = "Role: Dept Upgrade"
+      end
       if (p.cash_bonus or 0) > 0 then
-        eff = eff .. " + $" .. Data.formatNumber(p.cash_bonus)
+        lines[#lines + 1] = "Bonus: +$" .. Data.formatNumber(p.cash_bonus)
+      else
+        lines[#lines + 1] = "Bonus: Unlocks Dept"
       end
     end
+
+    local eff = table.concat(lines, " - ")
     return {
       kind = "pack",
       id = p.id,
       badge = p.category,
       title = p.name,
+      effect_lines = lines,
       effect = eff,
       flavor = p.flavor,
       accent = p.accent,
@@ -818,11 +896,16 @@ function M.describeChoice(choice, hospital)
   elseif choice.kind == "relic" then
     local r = Data.RELIC_BY_ID[choice.id]
     if not r then return nil end
+    local lines = wrapWords("Effect: " .. r.effect, 22)
+    if #lines < 4 then
+      lines[#lines + 1] = "Type: Permanent Relic"
+    end
     return {
       kind = "relic",
       id = r.id,
       badge = r.category,
       title = r.name,
+      effect_lines = lines,
       effect = r.effect,
       flavor = r.flavor,
       accent = r.accent,
@@ -830,11 +913,16 @@ function M.describeChoice(choice, hospital)
   elseif choice.kind == "grant" then
     local g = Data.GRANT_BY_ID[choice.id]
     if not g then return nil end
+    local lines = wrapWords("Reward: " .. g.effect, 22)
+    if #lines < 4 then
+      lines[#lines + 1] = "Type: Supply Grant"
+    end
     return {
       kind = "grant",
       id = g.id,
       badge = g.category,
       title = g.name,
+      effect_lines = lines,
       effect = g.effect,
       flavor = g.flavor,
       accent = g.accent,
@@ -931,7 +1019,7 @@ function M.selectDraftChoice(choice_index, is_test_mode, ui)
         if world.ui and world.ui.applyTransparency then
           pcall(world.ui.applyTransparency, world.ui)
         end
-        unlocked_names[#unlocked_names + 1] = "Plot #" .. tostring(plot_num)
+        unlocked_names[#unlocked_names + 1] = "Plot " .. tostring(plot_num)
       end
     end
 
@@ -1168,7 +1256,7 @@ function M.onActivate(world, hospital, ui, is_new_game)
   notifyUI()
 
   if is_new_game and state.pending_drafts and #state.pending_drafts > 0 and ui and ui_callbacks.onOpenDraft then
-    ui_callbacks.onOpenDraft(ui, false, "STARTER DRAFT #1 - PICK DEPARTMENT PACK")
+    ui_callbacks.onOpenDraft(ui, false, "STARTER DRAFT 1 - PICK DEPARTMENT PACK")
   end
 end
 
@@ -1272,13 +1360,7 @@ function M.installHooks()
       -- spawn from the curable pool anyway so the hospital never deadlocks!
       if not patient and hosp and hosp.hasReceptionDesk and hosp:hasReceptionDesk(true)
           and self.spawn_points and #self.spawn_points > 0 then
-        local spawn_pool = curable
-        local bd_engine = ModLoader.isModEnabled and ModLoader.isModEnabled("strange_symptoms")
-            and ModLoader.requireModFile("strange_symptoms", "engine.lua")
-        if bd_engine and type(bd_engine.buildFilteredAvailableDiseases) == "function" then
-          spawn_pool = bd_engine.buildFilteredAvailableDiseases(curable) or curable
-        end
-        local disease = spawn_pool[math.random(1, #spawn_pool)]
+        local disease = curable[math.random(1, #curable)]
         if disease and self.newEntity then
           local spawns = self.spawn_points
           local sp = spawns[math.random(1, #spawns)]

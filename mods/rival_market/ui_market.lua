@@ -5,26 +5,43 @@
 local Rivals = ModLoader.requireModFile("rival_market", "rivals.lua")
 local Contracts = ModLoader.requireModFile("rival_market", "contracts.lua")
 
--- Palette (cohesive dark navy/slate medical exchange theme)
-local col_bg = { red = 44, green = 52, blue = 76 }
-local col_header = { red = 66, green = 80, blue = 118 }
-local col_subhdr = { red = 56, green = 68, blue = 102 }
-local col_panel = { red = 52, green = 62, blue = 90 }
-local col_row = { red = 62, green = 72, blue = 104 }
-local col_row_alt = { red = 54, green = 64, blue = 92 }
-local col_player_row = { red = 46, green = 98, blue = 112 }
-local col_shadow = { red = 34, green = 40, blue = 58 }
+-- Palette harmonized with ModLoader.THEME (with clean fallback if ModLoader.THEME is nil)
+local T = (ModLoader and type(ModLoader.THEME) == "table") and ModLoader.THEME or {
+  bg          = { red = 154, green = 146, blue = 198 },
+  header      = { red = 174, green = 166, blue = 218 },
+  panel       = { red = 134, green = 126, blue = 178 },
+  row         = { red = 144, green = 136, blue = 188 },
+  row_alt     = { red = 133, green = 128, blue = 183 },
+  inset       = { red = 118, green = 110, blue = 162 },
+  btn         = { red = 154, green = 146, blue = 198 },
+  btn_primary = { red = 98,  green = 158, blue = 118 },
+  ok          = { red = 94,  green = 164, blue = 112 },
+  warn        = { red = 204, green = 152, blue = 68  },
+  danger      = { red = 198, green = 84,  blue = 90  },
+  neutral     = { red = 127, green = 123, blue = 149 },
+  accent      = { red = 104, green = 148, blue = 192 },
+  close_btn   = { red = 186, green = 96,  blue = 102 },
+}
 
-local col_tab = { red = 62, green = 74, blue = 106 }
-local col_tab_active = { red = 78, green = 128, blue = 186 }
+local col_bg = T.bg
+local col_header = T.header
+local col_subhdr = T.panel
+local col_panel = T.inset
+local col_row = T.row
+local col_row_alt = T.row_alt
+local col_player_row = T.accent
+local col_shadow = { red = 96, green = 88, blue = 138 }
 
-local col_btn = { red = 76, green = 116, blue = 176 }
-local col_ok = { red = 52, green = 142, blue = 82 }
-local col_warn = { red = 182, green = 132, blue = 42 }
-local col_crit = { red = 168, green = 62, blue = 62 }
-local col_purple = { red = 118, green = 82, blue = 162 }
-local col_cyan = { red = 48, green = 132, blue = 148 }
-local col_neutral = { red = 84, green = 92, blue = 118 }
+local col_tab = T.panel
+local col_tab_active = T.accent
+
+local col_btn = T.btn
+local col_ok = T.btn_primary
+local col_warn = T.warn
+local col_crit = T.danger
+local col_purple = { red = 132, green = 96, blue = 172 }
+local col_cyan = { red = 68, green = 146, blue = 160 }
+local col_neutral = T.neutral
 
 local LIST_ROWS = 9
 local LIST_ROW_H = 26
@@ -99,7 +116,7 @@ function UIRivalMarket:UIRivalMarket(ui, initial_tab)
   btn_ref_p:makeButton(0, 0, 74, 22, nil, self.onRefreshClick)
     :setTooltip("Refresh market leaderboard, offers, and live counters")
 
-  local btn_x_p = self:addBevelPanel(542, 8, 28, 22, col_crit)
+  local btn_x_p = self:addBevelPanel(542, 8, 28, 22, T.close_btn)
   btn_x_p:setLabel("X", font, "center")
   btn_x_p:makeButton(0, 0, 28, 22, nil, self.close)
     :setTooltip("Close Rival Market (Esc)")

@@ -5,14 +5,14 @@
 --   - Nurses NEVER roll Doctor-only machine, surgery, research, or training traits.
 --   - Doctors operate medical machines, diagnose, perform surgery, research, and train.
 -- 100% strict.lua & persistance.lua compliant (zero fields/closures on game objects).
--- Strictly Font01V-safe ASCII (no |, /, [, ], <, >).
+-- Strictly Font01V-safe ASCII (no #, /, |, [, ], <, >, ~, ^).
 
 local M = {}
 
 M.MOD_ID = "living_staff"
 
 --------------------------------------------------------------------------------
--- Class-Authentic Trait Roster (18 Traits, Zero Cross-Class Nonsense)
+-- Class-Authentic Trait Roster (21 Traits, Zero Cross-Class Nonsense)
 --------------------------------------------------------------------------------
 
 M.TRAITS = {
@@ -24,6 +24,7 @@ M.TRAITS = {
     classes = { Receptionist = true },
     short_effect = "+35% faster patient check-in",
     compact_effect = "+35% check-in",
+    badge_label = "Fast Typist: +35% check-in",
     card_lines = { "+35% faster patient check-in", "Clears reception queues fast" },
     detail = "Processes incoming patients 35% faster at Reception Desk.",
     accent = { red = 62, green = 136, blue = 192 },
@@ -36,6 +37,7 @@ M.TRAITS = {
     classes = { Receptionist = true },
     short_effect = "+15% patient happiness & calm wait",
     compact_effect = "+15% happy, calm",
+    badge_label = "Warm Welcome: +15% happy",
     card_lines = { "+15% happiness on check-in", "Calms waiting impatience" },
     detail = "Incoming patients gain +15% happiness and calmer impatience.",
     accent = { red = 54, green = 148, blue = 142 },
@@ -48,6 +50,7 @@ M.TRAITS = {
     classes = { Receptionist = true },
     short_effect = "+15% GP price tolerance & VIP charm",
     compact_effect = "+15% GP pay, VIP+",
+    badge_label = "Silver Tongue: +15% GP, VIP+",
     card_lines = { "+15% GP price tolerance", "Smoother VIP desk greeting" },
     detail = "Patients accept higher GP prices and VIPs rate higher.",
     accent = { red = 142, green = 104, blue = 186 },
@@ -60,6 +63,7 @@ M.TRAITS = {
     classes = { Receptionist = true },
     short_effect = "-15% wage, -20% check-in speed",
     compact_effect = "-15% wage, -20% desk",
+    badge_label = "Desk Gossip: -15% pay, -20%",
     card_lines = { "-20% slower desk check-in", "15% cheaper starting wage!" },
     detail = "Chats with patients (-20% check-in speed), 15% cheaper wage.",
     accent = { red = 176, green = 82, blue = 68 },
@@ -76,6 +80,7 @@ M.TRAITS = {
     classes = { Handyman = true },
     short_effect = "+30% repair speed & +15% durability",
     compact_effect = "+30% rep, +str",
+    badge_label = "Master Mechanic: +30% rep",
     card_lines = { "+30% faster machine repairs", "Restores +15% bonus strength" },
     detail = "Repairs machines 30% faster and restores +15% durability.",
     accent = { red = 58, green = 134, blue = 184 },
@@ -88,6 +93,7 @@ M.TRAITS = {
     classes = { Handyman = true },
     short_effect = "+35% plant watering & hydration",
     compact_effect = "+35% plants",
+    badge_label = "Green Thumb: +35% plants",
     card_lines = { "+35% faster plant watering", "Plants stay hydrated longer" },
     detail = "Waters plants 35% faster and keeps them healthy longer.",
     accent = { red = 54, green = 152, blue = 92 },
@@ -100,6 +106,7 @@ M.TRAITS = {
     classes = { Handyman = true },
     short_effect = "+35% litter & vomit sweep speed",
     compact_effect = "+35% sweeping",
+    badge_label = "Spotless Sweeper: +35% sweep",
     card_lines = { "+35% faster floor sweeping", "Clears litter & vomit fast" },
     detail = "Sweeps corridor litter and vomit 35% faster.",
     accent = { red = 62, green = 148, blue = 128 },
@@ -112,6 +119,7 @@ M.TRAITS = {
     classes = { Handyman = true },
     short_effect = "-15% wage, tires 20% faster",
     compact_effect = "-15% wage, +tire",
+    badge_label = "Tea Breaker: -15% pay, +tire",
     card_lines = { "+20% faster fatigue buildup", "15% cheaper starting wage!" },
     detail = "Loves the staff room (+20% fatigue), 15% cheaper wage.",
     accent = { red = 176, green = 82, blue = 68 },
@@ -128,6 +136,7 @@ M.TRAITS = {
     classes = { Nurse = true },
     short_effect = "+15% cure rate & extra recovery",
     compact_effect = "+15% cure, +heal",
+    badge_label = "Angel of Mercy: +15% cure+",
     card_lines = { "+15% cure in Ward & Clinics", "Extra patient health boost" },
     detail = "+15% cure success in Ward, Pharmacy & Fracture + recovery.",
     accent = { red = 52, green = 152, blue = 104 },
@@ -140,6 +149,7 @@ M.TRAITS = {
     classes = { Nurse = true },
     short_effect = "+25% speed in Ward, Pharmacy & Cast",
     compact_effect = "+25% care speed",
+    badge_label = "Swift Dispenser: +25% care",
     card_lines = { "+25% faster patient care", "Ward, Pharmacy & Fracture" },
     detail = "Works 25% faster in Pharmacy, Ward, and Fracture Clinic.",
     accent = { red = 66, green = 132, blue = 192 },
@@ -152,6 +162,7 @@ M.TRAITS = {
     classes = { Nurse = true },
     short_effect = "-15% wage, -15% treatment speed",
     compact_effect = "-15% wage, -15% care",
+    badge_label = "Fussy Care: -15% pay, -15%",
     card_lines = { "-15% slower care procedures", "15% cheaper starting wage!" },
     detail = "Double-checks every bandage (-15% speed), 15% cheaper wage.",
     accent = { red = 176, green = 82, blue = 68 },
@@ -168,6 +179,7 @@ M.TRAITS = {
     classes = { Doctor = true },
     short_effect = "+20% diagnosis certainty progress",
     compact_effect = "+20% diag",
+    badge_label = "Sharp Diag: +20% diagnosis",
     card_lines = { "+20% diagnosis certainty", "Faster GP & diagnosis rooms" },
     detail = "Gains +20% diagnosis certainty in GP and diagnosis rooms.",
     accent = { red = 66, green = 138, blue = 194 },
@@ -180,6 +192,7 @@ M.TRAITS = {
     classes = { Doctor = true },
     short_effect = "+15% cure success & surgery skill",
     compact_effect = "+15% cure",
+    badge_label = "Steady Hands: +15% cure",
     card_lines = { "+15% cure success bonus", "Cure rooms & Op. Theatre" },
     detail = "+15% cure success bonus in treatment rooms and surgery.",
     accent = { red = 48, green = 148, blue = 98 },
@@ -192,6 +205,7 @@ M.TRAITS = {
     classes = { Doctor = true },
     short_effect = "-30% medical machine wear chance",
     compact_effect = "-30% wear",
+    badge_label = "Careful Operator: -30% wear",
     card_lines = { "-30% machine wear chance", "Gentler on clinic machines" },
     detail = "30% chance to avoid wear when operating medical machines.",
     accent = { red = 78, green = 132, blue = 168 },
@@ -204,6 +218,7 @@ M.TRAITS = {
     classes = { Doctor = true },
     short_effect = "+25% learn, +35% teach in Training",
     compact_effect = "+train & teach",
+    badge_label = "Born Academic: +train, teach",
     card_lines = { "+25% learning as trainee", "+35% teaching as Consultant" },
     detail = "Learns 25% faster in Training Room, teaches 35% faster.",
     accent = { red = 138, green = 98, blue = 186 },
@@ -216,6 +231,7 @@ M.TRAITS = {
     classes = { Doctor = true },
     short_effect = "+25% research points in Research",
     compact_effect = "+25% research",
+    badge_label = "Eureka Mind: +25% research",
     card_lines = { "+25% research output bonus", "Speeds up Research Dept" },
     detail = "Generates +25% research points in the Research Department.",
     accent = { red = 152, green = 104, blue = 178 },
@@ -228,6 +244,7 @@ M.TRAITS = {
     classes = { Doctor = true },
     short_effect = "-15% wage, +20% machine wear",
     compact_effect = "-15% pay, +20% wear",
+    badge_label = "Heavy-Handed: -15% pay, +wear",
     card_lines = { "+20% medical machine wear", "15% cheaper starting wage!" },
     detail = "15% cheaper starting wage, but +20% medical machine wear.",
     accent = { red = 176, green = 78, blue = 68 },
@@ -244,6 +261,7 @@ M.TRAITS = {
     classes = { Doctor = true, Nurse = true },
     short_effect = "+Patient happiness & slower wait",
     compact_effect = "+happy, calm",
+    badge_label = "Bedside Manner: +happy, calm",
     card_lines = { "+Patient happiness in room", "Slows waiting impatience" },
     detail = "Boosts patient happiness and slows waiting impatience.",
     accent = { red = 62, green = 136, blue = 178 },
@@ -256,6 +274,7 @@ M.TRAITS = {
     classes = { Doctor = true, Nurse = true, Handyman = true },
     short_effect = "+20% walking speed across hospital",
     compact_effect = "+20% speed",
+    badge_label = "Brisk Stride: +20% speed",
     card_lines = { "+20% walking speed boost", "Faster between rooms & jobs" },
     detail = "Moves faster between rooms, corridors, and hospital tasks.",
     accent = { red = 68, green = 122, blue = 196 },
@@ -268,6 +287,7 @@ M.TRAITS = {
     classes = { Doctor = true, Nurse = true, Handyman = true },
     short_effect = "-25% fatigue accumulation",
     compact_effect = "-25% fatigue",
+    badge_label = "Caffeine Fiend: -25% fatigue",
     card_lines = { "-25% fatigue accumulation", "Works longer between breaks" },
     detail = "Tires 25% slower while working shifts.",
     accent = { red = 178, green = 122, blue = 44 },
@@ -280,6 +300,7 @@ M.TRAITS = {
     classes = { Doctor = true, Nurse = true, Handyman = true, Receptionist = true },
     short_effect = "-35% pay-rise chance & smaller asks",
     compact_effect = "-35% raises",
+    badge_label = "Thrifty: -35% pay rises",
     card_lines = { "-35% pay-rise demand chance", "Asks for 35% smaller raises" },
     detail = "35% fewer raise demands and asks for 35% smaller raises.",
     accent = { red = 58, green = 146, blue = 128 },
@@ -483,17 +504,21 @@ function M.getProfileKey(staff_or_profile)
   end
 
   local name_str = M.unwrapStr(profile.name, "")
+  local initial = M.unwrapStr(profile.initial, "U")
+  local seed = math.floor(tonumber(profile.name_seed) or 0)
   local is_initialized = (name_str ~= "" and name_str ~= "Initialised")
   if is_initialized then
     local cached = profile_key_cache[profile]
-    if cached then
-      return cached
+    if cached and cached.name == name_str and cached.initial == initial and cached.seed == seed then
+      return cached.key
+    elseif cached then
+      -- Profile identity mutated after initial randomisation (e.g. Chief Surgeon RPG hero setup)
+      profile_traits_cache[profile] = nil
+      profile_bio_cache[profile] = nil
     end
   end
 
   local cls = M.normalizeClass(profile.humanoid_class)
-  local initial = M.unwrapStr(profile.initial, "U")
-  local seed = math.floor(tonumber(profile.name_seed) or 0)
   local hair = math.floor(tonumber(profile.hair_index) or 0)
   local face = math.floor(tonumber(profile.face_index) or 0)
   local chin = math.floor(tonumber(profile.chin_index) or 0)
@@ -501,7 +526,12 @@ function M.getProfileKey(staff_or_profile)
 
   local key = string.format("%s:%s.%s:%d:%d:%d:%d:%d", cls, initial, name_str, seed, hair, face, chin, atd)
   if is_initialized then
-    profile_key_cache[profile] = key
+    profile_key_cache[profile] = {
+      name = name_str,
+      initial = initial,
+      seed = seed,
+      key = key,
+    }
   end
   return key
 end
@@ -592,19 +622,21 @@ function M.getBio(staff_or_profile)
     return "Ready for hospital duty."
   end
   local name_str = M.unwrapStr(profile.name, "")
+  local seed = math.floor(tonumber(profile.name_seed) or 0)
+  local is_hero = isChiefSurgeonHero(profile)
   local is_initialized = (name_str ~= "" and name_str ~= "Initialised")
   if is_initialized then
     local cached = profile_bio_cache[profile]
-    if cached then
-      return cached
+    if cached and cached.name == name_str and cached.seed == seed and cached.is_hero == is_hero then
+      return cached.bio
     end
   end
 
   local cls = M.normalizeClass(profile.humanoid_class)
-  if isChiefSurgeonHero(profile) then
+  if is_hero then
     local bio = "Appointed Chief Surgeon leading clinical operations across the hospital."
     if is_initialized then
-      profile_bio_cache[profile] = bio
+      profile_bio_cache[profile] = { name = name_str, seed = seed, is_hero = true, bio = bio }
     end
     return bio
   end
@@ -614,7 +646,7 @@ function M.getBio(staff_or_profile)
   local idx = (math.floor(h / 256) % #bios) + 1
   local bio = bios[idx]
   if is_initialized then
-    profile_bio_cache[profile] = bio
+    profile_bio_cache[profile] = { name = name_str, seed = seed, is_hero = false, bio = bio }
   end
   return bio
 end
@@ -718,17 +750,18 @@ function M.getTraitIds(staff_or_profile)
   end
 
   local name_str = M.unwrapStr(profile.name, "")
+  local seed = math.floor(tonumber(profile.name_seed) or 0)
+  local no_drawbacks = isChiefSurgeonHero(profile)
   local is_initialized = (name_str ~= "" and name_str ~= "Initialised")
   if is_initialized then
     local cached = profile_traits_cache[profile]
-    if cached then
-      return cached
+    if cached and cached.name == name_str and cached.seed == seed and cached.no_drawbacks == no_drawbacks then
+      return cached.ids
     end
   end
 
   local key = M.getProfileKey(profile)
   local cls = M.normalizeClass(profile.humanoid_class)
-  local no_drawbacks = isChiefSurgeonHero(profile)
   local ids = key and saved_traits_by_key[key]
   if ids then
     -- Always enforce strict class validity on lookup too (defensive migration safety)
@@ -755,7 +788,12 @@ function M.getTraitIds(staff_or_profile)
   end
 
   if is_initialized then
-    profile_traits_cache[profile] = ids
+    profile_traits_cache[profile] = {
+      name = name_str,
+      seed = seed,
+      no_drawbacks = no_drawbacks,
+      ids = ids,
+    }
   end
   return ids
 end

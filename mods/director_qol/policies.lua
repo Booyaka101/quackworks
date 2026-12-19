@@ -6,6 +6,14 @@ local state = ModLoader.requireModFile("director_qol", "state.lua")
 
 local M = {}
 
+-- Cosmetic animations whose only timer callback is humanoid:finishAction().
+local COSMETIC_PAUSED_ACTIONS = {
+  check_watch = true,
+  yawn = true,
+  tap_foot = true,
+  shake_fist = true,
+}
+
 -- Weak-keyed tracker so Staff:requestRaise knows a raise was already auto-granted
 -- and clears quitting_in / pay_rise mood immediately without attaching fields to Staff.
 local auto_granted_staff = setmetatable({}, { __mode = "k" })
@@ -402,17 +410,19 @@ function M.runAutoReplaceMachines(hospital)
             local rem = obj.getRemainingUses and obj:getRemainingUses() or (obj.strength - used)
             if (used / obj.strength) >= 0.80 or rem < 3 then
               local prog = res_prog and obj.object_type and res_prog[obj.object_type]
-              local cost = free_build and 0 or (prog and prog.cost or 0)
-              if free_build or ((hospital.balance or 0) >= cost + 500) then
-                obj:replaceMachine(cost)
-                replaced = replaced + 1
-                state.runtime.auto_replaced_count = (state.runtime.auto_replaced_count or 0) + 1
-                if ModLoader and ModLoader.emit then
-                  ModLoader.emit("floating_text", {
-                    entity = obj,
-                    text = "AUTO-REPLACED!",
-                    color = "cyan",
-                  })
+              if prog and prog.start_strength then
+                local cost = free_build and 0 or (prog.cost or 0)
+                if free_build or ((hospital.balance or 0) >= cost + 500) then
+                  obj:replaceMachine(cost)
+                  replaced = replaced + 1
+                  state.runtime.auto_replaced_count = (state.runtime.auto_replaced_count or 0) + 1
+                  if ModLoader and ModLoader.emit then
+                    ModLoader.emit("floating_text", {
+                      entity = obj,
+                      text = "AUTO-REPLACED!",
+                      color = "cyan",
+                    })
+                  end
                 end
               end
             end
@@ -533,6 +543,43 @@ function M.onWorldTick(world)
   end
 end
 
+-- Finish deferred 1-tick/cosmetic actions immediately when picking up staff while paused,
+-- or show clear queued-pickup feedback if the staff member is genuinely mid-task.
+local function resolvePausedStaffPickup(staff, ui)
+  if not staff or not staff.pickup or not staff.world
+      or not staff.world.isPaused or not staff.world:isPaused() then
+    return
+  end
+
+  for _ = 1, 4 do
+    local act = staff.getCurrentAction and staff:getCurrentAction() or nil
+    if not act or act.name == "pickup" then
+      break
+    end
+    local safe = not act.uninterruptible and not act.after_use and not staff.user_of
+        and (((act.name == "idle" or act.name == "walk")
+              and staff.timer_function == staff.finishAction and staff.timer_time == 1)
+          or COSMETIC_PAUSED_ACTIONS[act.name])
+    if not safe then
+      break
+    end
+    if staff.setTimer then
+      staff:setTimer(nil)
+    end
+    staff:finishAction(act)
+  end
+
+  local cur = staff.getCurrentAction and staff:getCurrentAction() or nil
+  if staff.pickup and (not cur or cur.name ~= "pickup") then
+    if staff.setDynamicInfoText then
+      staff:setDynamicInfoText("Pickup queued (unpause to grab)")
+    end
+    local sname = (staff.profile and staff.profile.getFullName
+        and state.unwrapStr(staff.profile:getFullName(), "Staff")) or "Staff"
+    ModLoader.notify(ui, string.format("%s is mid-task; pickup queued for when you unpause.", sname))
+  end
+end
+
 function M.installHooks()
   local PlayerHospital = rawget(_G, "PlayerHospital")
   local Staff = rawget(_G, "Staff")
@@ -544,7 +591,8 @@ function M.installHooks()
       if staff and auto_granted_staff[staff] then
         return
       end
-      if state.data.policies.auto_raise and staff and staff.profile and type(amount) == "number" and amount > 0 then
+      if state.data.policies.auto_raise and staff and not staff.fired and not staff.dead
+          and staff.profile and type(amount) == "number" and amount > 0 then
         local free_build = self.world and self.world.free_build_mode
         local min_cash_floor = math.max(1000, amount * 3)
         local cash_ok = free_build or ((self.balance or 0) >= min_cash_floor)
@@ -599,6 +647,14 @@ function M.installHooks()
         self:setMood("pay_rise", "deactivate")
       end
     end, state.MOD_ID)
+
+    if type(Staff.setPickup) == "function" then
+      ModLoader.wrapMethod(Staff, "setPickup", function(orig, self, ui, window_to_close)
+        local res = orig(self, ui, window_to_close)
+        resolvePausedStaffPickup(self, ui)
+        return res
+      end, state.MOD_ID)
+    end
   end
 
   -- Capture VIP audit result when a VIP finishes evaluating the hospital

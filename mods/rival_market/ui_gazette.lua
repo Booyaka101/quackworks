@@ -1,35 +1,40 @@
 -- The Daily Quack: Native 1997 Hospital Gazette UIResizable Dialog (Ctrl+Shift+N)
 -- Dimensions: 580x420 logical pixels (crisp at ui_scale = 1, 2, 3 on 4K).
+-- Features clickable Chronicle Dispatches & Rival Gossip with a full 2-line Story Reader Strip.
 -- 100% strict.lua, persistance.lua (mod_transient = true, zero closures), and Font01V-safe ASCII.
 
 local Rivals = ModLoader.requireModFile("rival_market", "rivals.lua")
 local Gazette = ModLoader.requireModFile("rival_market", "gazette.lua")
 local UIRivalMarket = ModLoader.requireModFile("rival_market", "ui_market.lua")
 
--- Vintage 1997 Newsprint Palette (high-contrast dark sepia/burgundy for white Font01V text)
-local col_bg = { red = 62, green = 52, blue = 42 }
-local col_masthead = { red = 112, green = 38, blue = 38 }
-local col_dateline = { red = 48, green = 40, blue = 32 }
-local col_lead_hdr = { red = 138, green = 48, blue = 40 }
-local col_lead_body = { red = 76, green = 64, blue = 52 }
-local col_col_hdr = { red = 88, green = 72, blue = 56 }
-local col_row = { red = 72, green = 60, blue = 48 }
-local col_row_alt = { red = 60, green = 50, blue = 40 }
-local col_gossip = { red = 78, green = 62, blue = 48 }
-local col_record = { red = 54, green = 46, blue = 38 }
-local col_shadow = { red = 40, green = 32, blue = 26 }
+local DEFAULT_THEME = {
+  bg          = { red = 154, green = 146, blue = 198 },
+  header      = { red = 174, green = 166, blue = 218 },
+  panel       = { red = 134, green = 126, blue = 178 },
+  row         = { red = 144, green = 136, blue = 188 },
+  row_alt     = { red = 133, green = 128, blue = 183 },
+  inset       = { red = 118, green = 110, blue = 162 },
+  btn         = { red = 154, green = 146, blue = 198 },
+  btn_primary = { red = 98,  green = 158, blue = 118 },
+  ok          = { red = 94,  green = 164, blue = 112 },
+  warn        = { red = 204, green = 152, blue = 68  },
+  danger      = { red = 198, green = 84,  blue = 90  },
+  neutral     = { red = 127, green = 123, blue = 149 },
+  accent      = { red = 104, green = 148, blue = 192 },
+  close_btn   = { red = 186, green = 96,  blue = 102 },
+}
 
-local col_btn = { red = 76, green = 112, blue = 166 }
-local col_ok = { red = 56, green = 136, blue = 78 }
-local col_warn = { red = 172, green = 118, blue = 38 }
-local col_crit = { red = 158, green = 52, blue = 52 }
-local col_purple = { red = 116, green = 76, blue = 152 }
-local col_cyan = { red = 46, green = 124, blue = 138 }
-local col_neutral = { red = 86, green = 76, blue = 66 }
+local function getTheme()
+  return (ModLoader and type(ModLoader.THEME) == "table") and ModLoader.THEME or DEFAULT_THEME
+end
 
-local FEED_ROWS = 7
-local FEED_ROW_H = 26
-local FEED_ROW_STEP = 29
+local col_purple = { red = 132, green = 96, blue = 172 }
+local col_cyan   = { red = 68,  green = 146, blue = 160 }
+local col_shadow = { red = 96,  green = 88,  blue = 138 }
+
+local FEED_ROWS = 6
+local FEED_ROW_H = 28
+local FEED_ROW_STEP = 31
 
 local function setPanelColor(panel, col)
   if not panel or not col then return end
@@ -40,31 +45,18 @@ local function setPanelColor(panel, col)
   end
 end
 
-local function trimFit(s, max_len)
-  s = Rivals.safeFontText(s or "")
-  if #s <= max_len then return s end
-  local cut = s:sub(1, max_len)
-  local last_sp = cut:match("^(.*)%s+%S*$")
-  if last_sp and #last_sp >= math.floor(max_len * 0.55) then
-    last_sp = last_sp:gsub("%s+$", "")
-    local tail = last_sp:sub(-1)
-    while tail == "-" or tail == "," or tail == ":" or tail == ";" or tail == " " do
-      last_sp = last_sp:sub(1, -2)
-      tail = last_sp:sub(-1)
-    end
-    return last_sp
-  end
-  return cut
-end
+local trimFit = Rivals.trimFit
+local wrapTwoLines = Rivals.wrapTwoLines
 
 local function tagColor(tag)
-  if tag == "DISEASE" then return col_purple end
-  if tag == "STAFF" then return col_ok end
+  local T = getTheme()
+  if tag == "DISEASE" or tag == "CHIEF" then return col_purple end
+  if tag == "STAFF" or tag == "DRAFT" then return T.ok end
   if tag == "WING" then return col_cyan end
-  if tag == "BOSS" or tag == "SCOOP" then return col_crit end
-  if tag == "ALLY" or tag == "PATENT" then return col_warn end
-  if tag == "TRIAL" or tag == "TV CREW" then return col_btn end
-  return col_neutral
+  if tag == "BOSS" or tag == "SCOOP" or tag == "TRAUMA" or tag == "SYNDIC" then return T.danger end
+  if tag == "ALLY" or tag == "PATENT" then return T.warn end
+  if tag == "TRIAL" or tag == "TV CREW" then return T.accent end
+  return T.neutral
 end
 
 class "UIGazette" (UIResizable)
@@ -73,7 +65,8 @@ class "UIGazette" (UIResizable)
 local UIGazette = _G["UIGazette"]
 
 function UIGazette:UIGazette(ui)
-  self:UIResizable(ui, 580, 420, col_bg)
+  local T = getTheme()
+  self:UIResizable(ui, 580, 420, T.bg)
 
   self.ui = ui
   self.hospital = ui.hospital
@@ -83,6 +76,9 @@ function UIGazette:UIGazette(ui)
   self.resizable = false
   self.default_button_sound = "selectx.wav"
   self.feed_items = {}
+  self.gossip_items = {}
+  self.selected_kind = "feed"
+  self.selected_index = 1
   self.refresh_tick = 0
 
   local font = ui.app.gfx:loadFontAndSpriteTable(
@@ -90,108 +86,125 @@ function UIGazette:UIGazette(ui)
   )
   self.news_font = font
 
-  -- Masthead (y = 8, h = 26)
-  local mast = self:addBevelPanel(10, 8, 446, 26, col_masthead)
+  -- Masthead (y = 6, h = 22)
+  local mast = self:addBevelPanel(10, 6, 446, 22, T.danger)
   mast:setLabel("THE DAILY QUACK - MEDICAL CHRONICLE", font, "center"):setAutoClip(true)
   mast.lowered = true
 
-  self.edition_panel = self:addBevelPanel(460, 8, 78, 26, col_col_hdr)
+  self.edition_panel = self:addBevelPanel(460, 6, 78, 22, T.header)
   self.edition_panel:setLabel("Ed. 1", font, "center"):setAutoClip(true)
   self.edition_panel.lowered = true
 
-  local btn_x = self:addBevelPanel(542, 8, 28, 26, col_crit)
+  local btn_x = self:addBevelPanel(542, 6, 28, 22, T.close_btn)
   btn_x:setLabel("X", font, "center")
-  btn_x:makeButton(0, 0, 28, 26, nil, self.close)
+  btn_x:makeButton(0, 0, 28, 22, nil, self.close)
     :setTooltip("Close The Daily Quack (Esc)")
 
-  -- Dateline Subheader (y = 38, h = 18)
-  self.dateline_panel = self:addBevelPanel(10, 38, 560, 18, col_dateline)
+  -- Dateline Subheader (y = 30, h = 18)
+  self.dateline_panel = self:addBevelPanel(10, 30, 560, 18, T.inset)
   self.dateline_panel:setLabel("", font, "center"):setAutoClip(true)
   self.dateline_panel.lowered = true
 
-  -- Front-Page Lead Headline & Subhead (y = 60, 86)
-  self.lead_hdr_panel = self:addBevelPanel(10, 60, 560, 24, col_lead_hdr)
+  -- Front-Page Lead Headline & Subhead (y = 50, 72)
+  self.lead_hdr_panel = self:addBevelPanel(10, 50, 560, 20, T.header)
   self.lead_hdr_panel:setLabel("", font, "center"):setAutoClip(true)
 
-  self.lead_body_panel = self:addBevelPanel(10, 86, 560, 22, col_lead_body)
+  self.lead_body_panel = self:addBevelPanel(10, 72, 560, 18, T.panel)
   self.lead_body_panel:setLabel("", font, "center"):setAutoClip(true)
   self.lead_body_panel.lowered = true
 
-  -- Left Column: Chronicle Dispatches Feed (x = 10..324, y = 114..352)
-  local feed_hdr = self:addBevelPanel(10, 114, 314, 18, col_col_hdr)
+  -- Left Column: Clickable Chronicle Dispatches (x = 10..324, y = 94..299)
+  local feed_hdr = self:addBevelPanel(10, 94, 314, 18, T.header)
   feed_hdr:setLabel("LATEST MEDICAL DISPATCHES", font, "center"):setAutoClip(true)
   feed_hdr.lowered = true
 
   self.feed_rows = {}
   for i = 1, FEED_ROWS do
-    local ry = 136 + (i - 1) * FEED_ROW_STEP
-    local rcol = (i % 2 == 1) and col_row or col_row_alt
+    local ry = 116 + (i - 1) * FEED_ROW_STEP
+    local rcol = (i % 2 == 1) and T.row or T.row_alt
 
-    local tag_p = self:addBevelPanel(10, ry, 62, FEED_ROW_H, col_neutral)
+    local tag_p = self:addBevelPanel(10, ry, 58, FEED_ROW_H, T.neutral)
     tag_p:setLabel("", font, "center"):setAutoClip(true)
     tag_p.lowered = true
 
-    local txt_p = self:addBevelPanel(76, ry, 226, FEED_ROW_H, rcol)
+    local txt_p = self:addBevelPanel(72, ry, 230, FEED_ROW_H, rcol)
     txt_p:setLabel("", font, "left"):setAutoClip(true)
+    local txt_btn = txt_p:makeButton(0, 0, 230, FEED_ROW_H, nil, self.onSelectFeedRow)
+    txt_btn.row_index = i
 
     self.feed_rows[i] = {
       tag_panel = tag_p,
       text_panel = txt_p,
+      text_btn = txt_btn,
+      base_col = rcol,
     }
   end
 
-  self.feed_sb_base = self:addColourPanel(306, 136, 18, FEED_ROW_STEP * FEED_ROWS - 3,
+  self.feed_sb_base = self:addColourPanel(306, 116, 18, FEED_ROW_STEP * FEED_ROWS - 3,
     col_shadow.red, col_shadow.green, col_shadow.blue)
   self.feed_sb = self.feed_sb_base:makeScrollbar(
-    col_col_hdr, UIGazette.onStaticScroll, 1, 1, FEED_ROWS, 1
+    T.header, UIGazette.onStaticScroll, 1, 1, FEED_ROWS, 1
   )
 
-  -- Right Column Top: Rival Gossip & Scandals (x = 332..570, y = 114..224)
-  local gos_hdr = self:addBevelPanel(332, 114, 238, 18, col_col_hdr)
+  -- Right Column Top: Clickable Rival Gossip & Scandals (x = 332..570, y = 94..186)
+  local gos_hdr = self:addBevelPanel(332, 94, 238, 18, T.header)
   gos_hdr:setLabel("RIVAL GOSSIP & SCANDALS", font, "center"):setAutoClip(true)
   gos_hdr.lowered = true
 
   self.gossip_panels = {}
+  self.gossip_buttons = {}
   for i = 1, 3 do
-    local gy = 136 + (i - 1) * 30
-    local gp = self:addBevelPanel(332, gy, 238, 26, (i % 2 == 1) and col_gossip or col_row_alt)
+    local gy = 116 + (i - 1) * 24
+    local gcol = (i % 2 == 1) and T.row or T.row_alt
+    local gp = self:addBevelPanel(332, gy, 238, 22, gcol)
     gp:setLabel("", font, "left"):setAutoClip(true)
+    local gb = gp:makeButton(0, 0, 238, 22, nil, self.onSelectGossipRow)
+    gb.slot_index = i
     self.gossip_panels[i] = gp
+    self.gossip_buttons[i] = gb
   end
 
-  -- Right Column Bottom: All-Time Hospital Records (x = 332..570, y = 230..352)
-  local rec_hdr = self:addBevelPanel(332, 230, 238, 18, col_col_hdr)
+  -- Right Column Bottom: All-Time Hospital Records (x = 332..570, y = 190..304)
+  local rec_hdr = self:addBevelPanel(332, 190, 238, 18, T.header)
   rec_hdr:setLabel("ALL-TIME HOSPITAL RECORDS", font, "center"):setAutoClip(true)
   rec_hdr.lowered = true
 
   self.record_panels = {}
   for i = 1, 5 do
-    local ry = 252 + (i - 1) * 20
-    local rp = self:addBevelPanel(332, ry, 238, 18, (i % 2 == 1) and col_record or col_row_alt)
+    local ry = 210 + (i - 1) * 19
+    local rp = self:addBevelPanel(332, ry, 238, 18, (i % 2 == 1) and T.inset or T.panel)
     rp:setLabel("", font, "left"):setAutoClip(true)
     rp.lowered = true
     self.record_panels[i] = rp
   end
 
-  -- Footer Hint (y = 360, h = 20)
-  local foot = self:addBevelPanel(10, 360, 560, 20, col_dateline)
-  foot:setLabel("Hover any headline for full story. Press Ctrl+Shift+N to read anytime!", font, "center"):setAutoClip(true)
-  foot.lowered = true
+  -- Bottom 2-Line Story Reader Strip (y = 309..372, full 560px width)
+  self.reader_hdr = self:addBevelPanel(10, 309, 560, 18, T.header)
+  self.reader_hdr:setLabel("STORY READER - Click any dispatch or gossip above", font, "left"):setAutoClip(true)
+  self.reader_hdr.lowered = true
 
-  -- Bottom Action Bar (y = 386, h = 24)
-  local btn_mkt_p = self:addBevelPanel(10, 386, 176, 24, col_btn)
+  self.reader_line1 = self:addBevelPanel(10, 329, 560, 21, T.inset)
+  self.reader_line1:setLabel("", font, "left"):setAutoClip(true)
+  self.reader_line1.lowered = true
+
+  self.reader_line2 = self:addBevelPanel(10, 352, 560, 21, T.inset)
+  self.reader_line2:setLabel("", font, "left"):setAutoClip(true)
+  self.reader_line2.lowered = true
+
+  -- Bottom Action Bar (y = 381, h = 28)
+  local btn_mkt_p = self:addBevelPanel(10, 381, 176, 28, T.accent)
   btn_mkt_p:setLabel("Open Rival Market", font, "center")
-  btn_mkt_p:makeButton(0, 0, 176, 24, nil, self.onOpenMarket)
+  btn_mkt_p:makeButton(0, 0, 176, 28, nil, self.onOpenMarket)
     :setTooltip("Switch to Rival Hospitals & Medical Market (Ctrl+Shift+M)")
 
-  local btn_dip_p = self:addBevelPanel(192, 386, 176, 24, col_warn)
+  local btn_dip_p = self:addBevelPanel(192, 381, 176, 28, T.warn)
   btn_dip_p:setLabel("Diplomacy & PR", font, "center")
-  btn_dip_p:makeButton(0, 0, 176, 24, nil, self.onOpenDiplomacy)
+  btn_dip_p:makeButton(0, 0, 176, 28, nil, self.onOpenDiplomacy)
     :setTooltip("Sign Medical Alliances or publish Counter-PR scoops against rivals")
 
-  local btn_cls_p = self:addBevelPanel(374, 386, 196, 24, col_col_hdr)
+  local btn_cls_p = self:addBevelPanel(374, 381, 196, 28, T.btn)
   btn_cls_p:setLabel("Close Paper (Esc)", font, "center")
-  btn_cls_p:makeButton(0, 0, 196, 24, nil, self.close)
+  btn_cls_p:makeButton(0, 0, 196, 28, nil, self.close)
     :setTooltip("Close The Daily Quack")
 
   self:setDefaultPosition(0.5, 0.5)
@@ -240,7 +253,7 @@ function UIGazette:refresh()
   self.dateline_panel:setLabel(trimFit(string.format(
     "%s - %s Regional Edition - Price: 10p - 4 Hospitals",
     Rivals.formatDateStamp(world), hname
-  ), 76))
+  ), 74))
 
   -- Lead Headline & Body
   self.lead_hdr_panel:setLabel(trimFit(g.lead_headline or "MEDICAL CHRONICLE", 74))
@@ -252,23 +265,32 @@ function UIGazette:refresh()
   self.feed_items = g.feed or {}
   local max_val = math.max(1, #self.feed_items)
   self.feed_sb:setRange(1, max_val, FEED_ROWS, math.min(self.feed_sb.value or 1, max_val))
-  self:renderFeedRows()
 
-  -- Rival Gossip (3 rows)
+  -- Rival Gossip (3 clickable rows)
   if not g.gossip or #g.gossip == 0 then
     Gazette.refreshRivalGossip(world)
   end
-  for i = 1, 3 do
-    local gp = self.gossip_panels[i]
-    local item = g.gossip and g.gossip[i]
-    if item then
-      gp:setLabel(trimFit(item.short, 32))
-      gp:setTooltip(item.full)
-    else
-      gp:setLabel("Quiet week at rival clinics")
-      gp:setTooltip("Rival hospitals are keeping a low profile this month.")
+  self.gossip_items = g.gossip or {}
+
+  -- Keep selection valid
+  if self.selected_kind == "feed" then
+    if #self.feed_items == 0 then
+      self.selected_index = 1
+    elseif self.selected_index > #self.feed_items or self.selected_index < 1 then
+      self.selected_index = 1
+    end
+  elseif self.selected_kind == "gossip" then
+    if #self.gossip_items == 0 then
+      self.selected_kind = "feed"
+      self.selected_index = 1
+    elseif self.selected_index > #self.gossip_items or self.selected_index < 1 then
+      self.selected_index = 1
     end
   end
+
+  self:renderFeedRows()
+  self:renderGossipRows()
+  self:renderReaderStrip()
 
   -- All-Time Hospital Records (5 rows, <= 31 chars each!)
   local rec = g.records or {}
@@ -287,22 +309,105 @@ function UIGazette:refresh()
 end
 
 function UIGazette:renderFeedRows()
+  local T = getTheme()
   local offset = (self.feed_sb.value or 1) - 1
   for i = 1, FEED_ROWS do
     local row = self.feed_rows[i]
-    local item = self.feed_items[i + offset]
+    local item_idx = i + offset
+    local item = self.feed_items[item_idx]
     if item then
       row.tag_panel:setVisible(true)
       row.text_panel:setVisible(true)
+      row.text_btn:enable(true)
       row.tag_panel:setLabel(trimFit(item.tag or "NEWS", 7))
       setPanelColor(row.tag_panel, tagColor(item.tag))
-      row.text_panel:setLabel(trimFit(item.headline or "", 29))
-      row.text_panel:setTooltip(string.format("%s - %s: %s",
-        item.stamp or "", item.headline or "", item.body or ""))
+      row.text_panel:setLabel(trimFit(item.headline or "", 31))
+      local is_sel = (self.selected_kind == "feed" and self.selected_index == item_idx)
+      setPanelColor(row.text_panel, is_sel and T.accent or row.base_col)
+      local tip = string.format("%s - %s: %s (Click to read below)",
+        item.stamp or "", item.headline or "", item.body or "")
+      row.text_panel:setTooltip(tip)
+      row.text_btn:setTooltip(tip)
     else
       row.tag_panel:setVisible(false)
       row.text_panel:setVisible(false)
+      row.text_btn:enable(false)
     end
+  end
+end
+
+function UIGazette:renderGossipRows()
+  local T = getTheme()
+  for i = 1, 3 do
+    local gp = self.gossip_panels[i]
+    local gb = self.gossip_buttons[i]
+    local item = self.gossip_items[i]
+    local base_col = (i % 2 == 1) and T.row or T.row_alt
+    if item then
+      gp:setLabel(trimFit(item.short, 32))
+      local is_sel = (self.selected_kind == "gossip" and self.selected_index == i)
+      setPanelColor(gp, is_sel and T.accent or base_col)
+      local tip = item.full .. " (Click to read below)"
+      gp:setTooltip(tip)
+      gb:enable(true)
+      gb:setTooltip(tip)
+    else
+      gp:setLabel("Quiet week at rival clinics")
+      setPanelColor(gp, base_col)
+      gp:setTooltip("Rival hospitals are keeping a low profile this month.")
+      gb:enable(false)
+    end
+  end
+end
+
+function UIGazette:renderReaderStrip()
+  local hdr_text, body_text
+  if self.selected_kind == "gossip" and self.gossip_items[self.selected_index] then
+    local item = self.gossip_items[self.selected_index]
+    hdr_text = "RIVAL GOSSIP - " .. (item.short or "Scandal")
+    body_text = item.full or item.short or ""
+  elseif self.feed_items[self.selected_index] then
+    local item = self.feed_items[self.selected_index]
+    hdr_text = string.format("%s %s - %s", item.tag or "NEWS", item.stamp or "", item.headline or "")
+    body_text = item.body or item.headline or ""
+  else
+    hdr_text = "THE DAILY QUACK - Click any headline or gossip row to read full story"
+    body_text = "Press Ctrl+Shift+N anytime to inspect hospital milestones, scoops, and records."
+  end
+
+  local l1, l2 = wrapTwoLines(body_text, 76)
+  if l2 == "" then
+    l2 = "Click any dispatch or gossip above to read full story. Hotkey: Ctrl+Shift+N"
+  end
+
+  self.reader_hdr:setLabel(trimFit(hdr_text, 76))
+  self.reader_hdr:setTooltip(hdr_text .. " - " .. body_text)
+  self.reader_line1:setLabel(l1)
+  self.reader_line1:setTooltip(body_text)
+  self.reader_line2:setLabel(l2)
+  self.reader_line2:setTooltip(body_text)
+end
+
+function UIGazette:onSelectFeedRow(_, btn)
+  if not btn or not btn.row_index then return end
+  local idx = btn.row_index + (self.feed_sb.value or 1) - 1
+  if self.feed_items[idx] then
+    self.selected_kind = "feed"
+    self.selected_index = idx
+    self:renderFeedRows()
+    self:renderGossipRows()
+    self:renderReaderStrip()
+  end
+end
+
+function UIGazette:onSelectGossipRow(_, btn)
+  if not btn or not btn.slot_index then return end
+  if self.gossip_items[btn.slot_index] then
+    self.selected_kind = "gossip"
+    self.selected_index = btn.slot_index
+    self:renderFeedRows()
+    self:renderGossipRows()
+    self:renderReaderStrip()
   end
 end
 

@@ -101,9 +101,21 @@ local function triggerAutoPause(world, key, label)
   return true
 end
 
--- #3140: Sync background music pause state with game pause state.
+-- Sync background music (and focus-mute SFX) when pause or focus-mute policies change.
 function M.syncMusicWithPause(world)
-  reconcileMusicState(TheApp, world)
+  local app = TheApp
+  if not state.data.policies.focus_loss_mute and focus_muted_active and app and app.audio then
+    focus_muted_active = false
+    if app.config and saved_play_announcements ~= nil then
+      app.config.play_announcements = saved_play_announcements
+    end
+    if saved_play_sounds and app.audio.playSoundEffects then
+      pcall(app.audio.playSoundEffects, app.audio, true)
+    end
+    saved_play_sounds = nil
+    saved_play_announcements = nil
+  end
+  reconcileMusicState(app, world)
 end
 
 -- #2370: Handle SDL window focus gain/loss cleanly without touching mouse capture.

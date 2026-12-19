@@ -68,7 +68,7 @@ if type(ModLoader.registerGameMode) == "function" then
     name = "Back-Alley Syndicate",
     short_label = "Syndicate",
     tagline = "Smuggled machines, shady drugs, bribes & Ministry Raids",
-    description = "Run an underground black-market medical empire! Toggle Smuggled Surplus Gear (-40% machine cost, 65% durability, +5% Heat) and Cut-Rate Experimental Drugs (+55% cure profit, 10% side-effect risk). Bribe VIPs to Rating 1, launder records, take Off-Book VIP contracts (+$3,000), sabotage rivals in The Daily Quack, buy 3 permanent Syndicate upgrades, and survive 15-day Ministry Raids if Heat hits 85%!",
+    description = "Run an underground black-market medical empire! Toggle Smuggled Surplus Gear (-40% machine cost, 65% durability, +5% Heat) and Cut-Rate Experimental Drugs (+55% cure profit, 10% side-effect risk). Bribe VIPs to Top VIP Rating, launder records, take Off-Book VIP contracts (+$3,000), sabotage rivals in The Daily Quack, buy 3 permanent Syndicate upgrades, and survive 15-day Ministry Raids if Heat hits 85%!",
     accent = { red = 166, green = 58, blue = 78 },
     hotkey = "Ctrl+Shift+2",
     order = 20,
