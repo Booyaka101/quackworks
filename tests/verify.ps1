@@ -320,6 +320,9 @@ if ($E2E -and $script:Failures.Count -eq 0) {
             $proc = $null
             $startUtc = [DateTime]::UtcNow
             try {
+                # Start E2E with default loader settings (finally restores full $modDataBackup).
+                $loaderSettingsPath = Join-Path $modDataDir "loader\settings.lua"
+                if (Test-Path $loaderSettingsPath) { Remove-Item $loaderSettingsPath -Force -ErrorAction SilentlyContinue }
                 if (Test-Path $stagedDriverDir) { Remove-Item $stagedDriverDir -Recurse -Force }
                 Copy-Item -Path $driverTemplateDir -Destination $stagedDriverDir -Recurse -Force
 

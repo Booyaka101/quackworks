@@ -516,6 +516,96 @@ steps[#steps + 1] = function(app, world, ui)
   assert_ok(world:isPaused() == false, "#3140+#2370: Unpause restored running speed cleanly")
   assert_ok(pcall(alerts_audio.syncMusicWithPause, world), "#3140 syncMusicWithPause ran cleanly")
 
+  -- Paused staff pickup QoL: idle/cosmetic staff grab immediately at 0 ticks; busy/uninterruptible staff show queued hint
+  local UIPlaceStaff = rawget(_G, "UIPlaceStaff")
+  local orig_allow_paused = app.config.allow_user_actions_while_paused
+  app.config.allow_user_actions_while_paused = true
+  world:setSpeed("Pause")
+  assert_ok(world:isPaused() == true and world.user_actions_allowed == true,
+    "Paused staff pickup: world paused with user actions allowed")
+
+  local idle_target = nil
+  for _, s in ipairs(ui.hospital.staff or {}) do
+    if s and not s.fired and not s.dead and not s.user_of and not s.pickup then
+      local cur = s.getCurrentAction and s:getCurrentAction() or nil
+      if cur and cur.name == "idle" and not cur.after_use and not cur.uninterruptible then
+        idle_target = s
+        break
+      end
+    end
+  end
+  if not idle_target then
+    for _, s in ipairs(ui.hospital.staff or {}) do
+      if s and not s.fired and not s.dead and not s.user_of and not s.pickup and not (s.getRoom and s:getRoom()) then
+        s:setNextAction(IdleAction():setCount(20))
+        idle_target = s
+        break
+      end
+    end
+  end
+  assert_ok(idle_target ~= nil and UIPlaceStaff ~= nil, "Paused staff pickup: found live idle staff target")
+  if idle_target and UIPlaceStaff then
+    idle_target:setPickup(ui, nil)
+    local pw = ui:getWindow(UIPlaceStaff)
+    local cur1 = idle_target:getCurrentAction()
+    assert_ok(pw ~= nil and idle_target.pickup == true and cur1 ~= nil and cur1.name == "pickup",
+      "Paused staff pickup: first grab opens UIPlaceStaff immediately (0 ticks)")
+    if pw then pw:close() end
+    assert_ok(idle_target.pickup == false and ui:getWindow(UIPlaceStaff) == nil,
+      "Paused staff pickup: closing UIPlaceStaff releases pickup flag cleanly")
+
+    -- Re-grab immediately while still paused (MeanderAction rolls either IdleAction or a truncatable WalkAction;
+    -- CorsixTH's high-priority pickup interrupt finishes both immediately at 0 ticks).
+    local cur_before_regrab = idle_target:getCurrentAction()
+    idle_target:setPickup(ui, nil)
+    local pw2 = ui:getWindow(UIPlaceStaff)
+    local cur2 = idle_target:getCurrentAction()
+    if cur_before_regrab and cur_before_regrab.name == "walk" and pw2 == nil then
+      assert_ok(idle_target.pickup == true and idle_target.dynamic_text == "Pickup queued (unpause to grab)",
+        "Paused staff pickup: second grab on non-truncatable walk shows queued hint safely",
+        string.format("pickup=%s cur=%s dyn=%s", tostring(idle_target.pickup),
+          tostring(cur2 and cur2.name), tostring(idle_target.dynamic_text)))
+      idle_target.pickup = false
+      if idle_target.setDynamicInfoText then idle_target:setDynamicInfoText("") end
+      if ui.adviser and ui.adviser.clear then pcall(ui.adviser.clear, ui.adviser) end
+    else
+      assert_ok(pw2 ~= nil and idle_target.pickup == true and cur2 ~= nil and cur2.name == "pickup",
+        "Paused staff pickup: second grab opens UIPlaceStaff immediately (0 ticks)",
+        string.format("prev=%s pw=%s pickup=%s cur=%s dyn=%s",
+          tostring(cur_before_regrab and cur_before_regrab.name),
+          tostring(pw2 ~= nil), tostring(idle_target.pickup),
+          tostring(cur2 and cur2.name), tostring(idle_target.dynamic_text)))
+      if pw2 then pw2:close() end
+    end
+
+    -- Busy/uninterruptible guard while paused: must not force-finish, must surface queued hint
+    local busy_act = IdleAction():setCount(5)
+    busy_act.uninterruptible = true
+    idle_target:setNextAction(busy_act)
+    idle_target:setPickup(ui, nil)
+    local pw_busy = ui:getWindow(UIPlaceStaff)
+    local cur_busy = idle_target:getCurrentAction()
+    assert_ok(pw_busy == nil and idle_target.pickup == true
+      and idle_target.dynamic_text == "Pickup queued (unpause to grab)",
+      "Paused staff pickup: uninterruptible staff keeps task safe and shows queued hint",
+      string.format("pw=%s pickup=%s cur=%s dyn=%s",
+        tostring(pw_busy ~= nil), tostring(idle_target.pickup),
+        tostring(cur_busy and cur_busy.name), tostring(idle_target.dynamic_text)))
+    if pw_busy then pw_busy:close() end
+    busy_act.uninterruptible = false
+    idle_target.pickup = false
+    idle_target:setNextAction(MeanderAction())
+    if idle_target:getCurrentAction() == busy_act and idle_target.setTimer then
+      idle_target:setTimer(1, idle_target.finishAction)
+    end
+    if idle_target.setDynamicInfoText then idle_target:setDynamicInfoText("") end
+    if ui.adviser and ui.adviser.clear then pcall(ui.adviser.clear, ui.adviser) end
+  end
+
+  app.config.allow_user_actions_while_paused = orig_allow_paused
+  world:setSpeed(orig_speed)
+  assert_ok(world:isPaused() == false, "Paused staff pickup: unpaused cleanly after test")
+
   -- Triage inactive-room guard: mark stamped_room inactive temporarily and run rebalance/triage
   if ctx.stamped_room then
     ctx.stamped_room.is_active = false
