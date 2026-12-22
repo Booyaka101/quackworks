@@ -1,0 +1,66 @@
+{
+  "title": "QuackWorks",
+  "repo_slug": "quackworks",
+  "category": "GAME MOD SUITE",
+  "meta_right": "v1.1.0 · LUA 5.5 · MIT",
+  "tagline": "Unofficial pure-Lua mod loader, 7 expansion and QoL mods, and 4 Total-Conversion Game Modes for CorsixTH v0.70.3.",
+  "schematic": "game",
+  "status": "ok",
+  "metrics": [
+    ["TARGET", "CorsixTH v0.70.3"],
+    ["SUITE SIZE", "11 mods (7 + 4 modes)"],
+    ["CODEBASE", "79 Lua / 40,040 LOC"],
+    ["SAVES", "Vanilla-loadable"]
+  ],
+  "buttons": [
+    {"label": "RELEASE v1.1.0", "primary": true},
+    {"label": "QUICK START", "primary": false},
+    {"label": "HOTKEYS & MODS", "primary": false}
+  ],
+  "pipeline": [
+    {
+      "title": "Bootstrap",
+      "lines": ["CorsixTH.lua backup", "1 idempotent block"]
+    },
+    {
+      "title": "Mod Loader",
+      "lines": ["wrapMethod + event bus", "ModData .bak recovery"],
+      "accent": true
+    },
+    {
+      "title": "Core UI Layer",
+      "lines": ["Quick-Bar & Manager", "Game Modes Hub"]
+    },
+    {
+      "title": "11 Mods",
+      "lines": ["7 expansion & QoL mods", "4 isolated game modes"]
+    },
+    {
+      "title": "Save Guard",
+      "lines": ["Close transient UI", "Vanilla-safe saves"]
+    }
+  ],
+  "telemetry_chart": {
+    "subtitle": "LOCAL REPO AUDIT / LUA 5.5",
+    "rows": [
+      {"label": "Expansion & QoL (7)", "pct": 0.71, "value": "28,588 LOC (58 files)", "tone": "accent"},
+      {"label": "Game Modes (4)", "pct": 0.18, "value": "7,142 LOC (17 files)", "tone": "forest"},
+      {"label": "Loader & UI Shell", "pct": 0.11, "value": "4,310 LOC (4 files)", "tone": "neutral"},
+      {"label": "Total Suite (11 mods)", "pct": 1.0, "value": "40,040 LOC (79 files)", "tone": "forest"}
+    ]
+  },
+  "demo": {
+    "title": "quackworks · powershell",
+    "lines": [
+      {"kind": "cmd", "text": "powershell -ExecutionPolicy Bypass -File .\\install.ps1"},
+      {"kind": "ok", "text": "[OK] Created vanilla backup: CorsixTH.lua.vanilla"},
+      {"kind": "ok", "text": "[OK] Injected QuackWorks bootstrap into CorsixTH.lua"},
+      {"kind": "out", "text": "  Launch CorsixTH and click 'Mods' on the Main Menu or press Ctrl+F9 anytime."},
+      {"kind": "cmd", "text": "powershell -ExecutionPolicy Bypass -File .\\tests\\verify.ps1 -SkipLive -RequireAllMods"},
+      {"kind": "ok", "text": "ALL STATIC CHECKS PASSED"}
+    ]
+  },
+  "telemetry": {
+    "github_release": true
+  }
+}

@@ -1,10 +1,113 @@
-# QuackWorks
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/banner-light.svg">
+  <img alt="QuackWorks: Unofficial pure-Lua mod loader, 7 expansion and QoL mods, and 4 Total-Conversion Game Modes for CorsixTH v0.70.3." src=".github/assets/banner-dark.svg" width="100%">
+</picture>
+
+<p align="center">
+  <a href="https://github.com/Booyaka101/quackworks/releases/tag/v1.1.0"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-1-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-1-light.svg">
+    <img alt="Release v1.1.0" src=".github/assets/btn-1-dark.svg" height="34">
+  </picture></a>&nbsp;&nbsp;<a href="#quick-start"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-2-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-2-light.svg">
+    <img alt="Quick Start" src=".github/assets/btn-2-dark.svg" height="34">
+  </picture></a>&nbsp;&nbsp;<a href="#hotkeys"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-3-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-3-light.svg">
+    <img alt="Hotkeys &amp; Mods" src=".github/assets/btn-3-dark.svg" height="34">
+  </picture></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Booyaka101/quackworks/releases"><img alt="Release" src="https://img.shields.io/github/v/release/Booyaka101/quackworks?style=flat-square&label=release&labelColor=181816&color=c24d2c"></a>
+  <img alt="CorsixTH v0.70.3" src="https://img.shields.io/badge/CorsixTH-v0.70.3-1f6f4a?style=flat-square&labelColor=181816">
+  <img alt="Lua 5.5" src="https://img.shields.io/badge/Lua-5.5-5c5a54?style=flat-square&labelColor=181816">
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-5c5a54?style=flat-square&labelColor=181816"></a>
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick Start</a>&nbsp;&middot;&nbsp;<a href="#architecture">Architecture</a>&nbsp;&middot;&nbsp;<a href="#hotkeys">Hotkeys</a>&nbsp;&middot;&nbsp;<a href="#suite-overview">Mods &amp; Modes</a>&nbsp;&middot;&nbsp;<a href="#telemetry">Telemetry</a>&nbsp;&middot;&nbsp;<a href="#reference">Reference</a>
+</p>
 
 Unofficial pure-Lua Mod Loader, native Mod Manager UI, HUD Quick-Bar, Main Menu **Game Modes Hub**, seven flagship expansion and QoL mods, and four playable **Total-Conversion Game Modes** (11 mods total) for **CorsixTH v0.70.3** (Lua 5.5), built to feel native at both 640x480 (`ui_scale = 1`) and 4K (`ui_scale = 3`) while keeping savegames 100% vanilla-loadable.
 
 > **Disclaimer:** QuackWorks is an unofficial third-party mod suite for CorsixTH and is not affiliated with, endorsed by, or associated with the CorsixTH project or Electronic Arts. All included Lua code and custom text are original works distributed under the MIT License; no game assets are redistributed.
 
-## What's Included
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/demo-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/demo-light.svg">
+  <img alt="QuackWorks PowerShell install and verification replay" src=".github/assets/demo-dark.svg" width="100%">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/divider-light.svg">
+  <img alt="" src=".github/assets/divider-dark.svg" width="100%">
+</picture>
+
+## Quick Start
+
+**Prerequisites:** CorsixTH v0.70.3 installed on Windows (default path: `D:\SteamLibrary\steamapps\common\Theme Hospital\DOSBOX\`) and PowerShell 5.1+ (built into Windows).
+
+```powershell
+# Install QuackWorks (backs up vanilla CorsixTH.lua once and copies loader + 11 mods)
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+
+# Check install status
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -Status
+
+# Run static Lua 5.5 syntax, manifest, and strict.lua lints across all 11 mods
+powershell -ExecutionPolicy Bypass -File .\tests\verify.ps1 -SkipLive -RequireAllMods
+
+# Restore vanilla CorsixTH (preserves saved mods and ModData by default)
+powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
+```
+
+<details><summary><strong>Custom paths, full uninstall, and live E2E verification</strong></summary>
+
+Custom `GameDir` and `AppDataDir`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1 `
+  -GameDir "C:\Path\To\CorsixTH" `
+  -AppDataDir "$env:APPDATA\CorsixTH"
+```
+
+What `install.ps1` does:
+1. Backs up vanilla `CorsixTH.lua` to `CorsixTH.lua.vanilla` once (never overwrites an existing backup).
+2. Injects a single idempotent bootstrap block into `CorsixTH.lua` before `assert(TheApp:init())`.
+3. Copies `loader\mod_loader.lua`, `loader\mod_manager_dialog.lua`, `loader\hud_quickbar.lua`, and `loader\game_modes_dialog.lua` into `<GameDir>\Lua\`.
+4. Copies all mods from `mods\*` into `%APPDATA%\CorsixTH\Mods\` while preserving `%APPDATA%\CorsixTH\ModData\` and `mods_enabled.lua`.
+
+Remove installed mods and saved mod data during uninstall:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\uninstall.ps1 -RemoveMods -RemoveData
+```
+
+Run full live verification (uninstall/install round-trip, idempotency, real CorsixTH boot, automated in-game UI/feature tests across all 11 mods and 4 Total-Conversion Game Modes, save/load round-trip, Map Editor safety, and gamelog/stdout audit):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\tests\verify.ps1 -RequireAllMods -TestUninstall -E2E
+```
+
+</details>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/divider-light.svg">
+  <img alt="" src=".github/assets/divider-dark.svg" width="100%">
+</picture>
+
+## Architecture
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/pipeline-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/pipeline-light.svg">
+  <img alt="QuackWorks 5-stage bootstrap, loader, UI, mods, and save guard architecture" src=".github/assets/pipeline-dark.svg" width="100%">
+</picture>
 
 ### Mod Loader, Mod Manager, HUD Quick-Bar & Game Modes Hub (`loader/`)
 - Automatic mod discovery in `%APPDATA%\CorsixTH\Mods\<mod_id>\` via `mod.lua` manifests.
@@ -14,7 +117,62 @@ Unofficial pure-Lua Mod Loader, native Mod Manager UI, HUD Quick-Bar, Main Menu 
 - **Shared Rendering, Docking & Game-Mode Framework (`attachDockCard`, `registerHudPill`, `registerWorldCanvasLayer`, `registerMapOverlay`, `registerGameMode`)**: Fault-isolated docking onto vanilla CorsixTH dialogs with edge-flipping and zero-orphan cleanup, ordered world-space canvas layers strictly above the map and below all UI dialogs, an exclusive Layer-4 Floor Heatmap coordinator (`Ctrl+Shift+V`), and exclusive Total-Conversion Game Mode lifecycle management.
 - Fault-isolated `ModLoader.wrapMethod`, `ModLoader.on` / `ModLoader.emit` cross-mod event bus, `"window_focus"` alt-tab hook, `ModLoader.isMapEditor` isolation, `ModLoader.unwrapString` (`TH.stringProxy` helper), `ModLoader.sanitizeFont01V` and `ModLoader.formatMoney` UI helpers, pure-Lua GUI-safe clipboard helpers (`getClipboardText` / `setClipboardText`, mirrored to `%APPDATA%\CorsixTH\clipboard.txt`), crash-resilient per-mod storage under `%APPDATA%\CorsixTH\ModData\<mod_id>\` with `.bak` auto-recovery, and automatic pre-save cleanup of transient mod windows (`mod_transient = true`) so CorsixTH's `persistance.lua` savegames stay clean and vanilla-compatible even if mods are later disabled.
 
----
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/divider-light.svg">
+  <img alt="" src=".github/assets/divider-dark.svg" width="100%">
+</picture>
+
+## Hotkeys
+
+All mod actions are also accessible from the in-game top-bar **MODS** menu (and **Mod Manager (`Ctrl+F9`)** appears in both the Main Menu and **OPTIONS** menu).
+
+| Hotkey | Action | Scope |
+| --- | --- | --- |
+| <kbd>Ctrl</kbd>+<kbd>F9</kbd> | Toggle QuackWorks Mod Manager | Main Menu & In-Game |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> | Expand / Collapse QuackWorks HUD Quick-Bar | In-Game |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> | Cycle Floor Heatmaps (Thermal / Queues / Hygiene / Zones / OFF) | In-Game |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> | Toggle *The Daily Quack* Hospital Gazette | In-Game |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> | Toggle Strange Symptoms Disease Codex | In-Game |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>1</kbd> | Toggle 911 Trauma Command HUD (when mode active) | In-Game |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>2</kbd> | Toggle Back-Alley Syndicate HUD (when mode active) | In-Game |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>3</kbd> | Toggle Chief Surgeon RPG Command (when mode active) | In-Game |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>4</kbd> | Toggle Roguelite Draft Climb HUD (when mode active) | In-Game |
+| <kbd>Ctrl</kbd>+<kbd>F6</kbd> | Toggle Room Blueprints & Relocator | In-Game |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> | Copy hovered room to Blueprints (or open Pick Copy) | In-Game |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd> | Open Corridor Auto-Furnisher & Auto-Thermostat | In-Game |
+| <kbd>R</kbd> | Rotate blueprint 90 degrees clockwise | While stamping or moving room |
+| <kbd>Shift</kbd>+Click | Stamp multiple room copies in a row | While stamping blueprint |
+| <kbd>Ctrl</kbd>+<kbd>F8</kbd> | Toggle Hospital Director Dashboard | In-Game |
+| <kbd>Ctrl</kbd>+<kbd>F7</kbd> | Toggle Hospital Rush Control Panel | In-Game |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> | Toggle Living Staff Roster & Hall of Fame | In-Game |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> | Toggle Rival Hospitals & Medical Market | In-Game |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>J</kbd> | Toggle Visual Juice Settings & Quick Speed | In-Game |
+| Right-Click / <kbd>Esc</kbd> | Cancel active blueprint/move overlay or close dialog | In-Game |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/divider-light.svg">
+  <img alt="" src=".github/assets/divider-dark.svg" width="100%">
+</picture>
+
+## Suite Overview
+
+| Mod ID | Type | Version | Hotkey | Focus |
+| --- | --- | --- | --- | --- |
+| `room_blueprints` | Expansion & QoL | `v1.5.0` | `Ctrl+F6` | Room/wing copy, `CTHBP1:`/`CTHWP1:` share codes, rotation, heatmaps, auto-furnisher |
+| `director_qol` | Expansion & QoL | `v1.3.0` | `Ctrl+F8` | Patient/Machine/Policy docks, Casebook bulk pricing, Town Map+, Epidemic Radar |
+| `hospital_rush` | Expansion & QoL | `v1.1.0` | `Ctrl+F7` | Wave, mutator, mega-boss, and 3-choice perk draft challenge mode |
+| `living_staff` | Expansion & QoL | `v2.1.0` | `Ctrl+Shift+T` | 21 class-authentic traits, 40 bios, chemistry, commendations, Hall of Fame |
+| `rival_market` | Expansion & QoL | `v1.1.0` | `Ctrl+Shift+M` | Regional AI rivals (`#967`), patents, *The Daily Quack*, 4 side contracts |
+| `visual_juice` | Expansion & QoL | `v1.1.0` | `Ctrl+Shift+J` | Day/Night shift lighting, floating popups, quick speed controls |
+| `strange_symptoms` | Expansion & QoL | `v1.1.0` | `Ctrl+Shift+D` | 6 multi-stage diseases inside `TheApp.diseases` and Drug Casebook |
+| `mode_trauma_911` | Game Mode | `v1.1.0` | `Ctrl+Shift+1` | Emergency triage, DEFCON disaster waves, Golden Hour payouts |
+| `mode_black_market` | Game Mode | `v1.1.0` | `Ctrl+Shift+2` | Ministry Heat, smuggled gear, raids, underground ops |
+| `mode_chief_rpg` | Game Mode | `v1.1.0` | `Ctrl+Shift+3` | Physical Hero Doctor avatar (Lv 1-20), skill tree, active powers |
+| `mode_roguelite_draft` | Game Mode | `v1.1.0` | `Ctrl+Shift+4` | Procedural tech-tree lock, department packs, relics |
+
+<details><summary><strong>7 Expansion &amp; QoL Mods (full details)</strong></summary>
 
 ### 1. Room Blueprints & Relocator (`mods/room_blueprints/`)
 Solves CorsixTH's long-standing room-relocation, room-cloning, and corridor-furnishing tedium:
@@ -45,7 +203,7 @@ Addresses CorsixTH's top-voted community feature requests in one cohesive dashbo
 ### 3. Hospital Rush (`mods/hospital_rush/`)
 An endlessly replayable Wave, Mutator, and Perk Draft challenge mode playable on any campaign map, custom level, or sandbox:
 - **Rush Control Panel (`Ctrl+F7`) & Compact HUD Pill**: Start, Pause (cleanly suspending all modifiers), Resume, or Reset a Rush run on any map while tracking Wave, Quarter, countdown, arrival multiplier, active Mutator live Quarter Impact telemetry, stacked Perks, and high score.
-- **6 Quarterly Mutators**: *Flu Surge* (level-valid arrivals + cure bonus), *Heatwave* (counterable ambient warmth + drinks revenue boost), *Power Surge* (accelerated wear, quarterly stipend, faster repairs & repair cash bonuses), *Insurance Boom*, *VIP Audit Season*, and *Research Breakthrough* - each with exact 1:1 documented gameplay mechanics and smooth per-year wave escalation.
+- **6 Quarterly Mutators**: *Flu Surge* (level-valid arrivals + cure bonus), *Heatwave* (counterable ambient warmth + drinks revenue boost), *Power Surge* (accelerated wear, quarterly stipend, faster repairs & repair cash bonuses), *Insurance Boom*, *VIP Audit Season*, and *Research Breakthrough*. Each has exact 1:1 documented gameplay mechanics and smooth per-year wave escalation.
 - **Mega-Boss Waves (Wave 3, 6, 9...)**: Every 3rd wave climax triggers an iconic hospital crisis (*The Great Bloaty Blitz*, *Inspector General Audit*, or *Grid Overload Blackout*) awarding permanent **Boss Trophies**, double score, *The Daily Quack* headlines, and **Epic 2-Pick Perk Drafts**.
 - **3-Choice Perk Draft Dialog**: Triggers on run start (starter perk), at the end of every survived Rush year, or in read-only **Preview Perks** mode, offering 3 randomly drawn stackable perks (with 1 free reroll per draft and balanced multi-stack caps) from 8 perks: *Turbo Handymen*, *Research Grant*, *Ergonomic Chairs* (Doctors, Nurses & Handymen), *VIP Insurance Deals*, *Heavy-Duty Machinery*, *Fast-Track Residency*, *Hospital Prestige*, and *Bulk Medical Supply*.
 
@@ -79,9 +237,9 @@ Adds 6 brand-new, save-safe, animation-verified 1997-style multi-stage condition
 - **6 Multi-Stage Conditions**: *Chronic Indecision* (`Psych -> Ward`), *Acute Stage Fright* (`Pharmacy -> Psych`, transparent visuals), *Heavy Metal Toxicity* (`Decontamination -> Ward`, glowing effect), *Terminal Bureaucracy* (`Ward -> Op. Theatre`), *Disco Fever* (`Fracture Clinic -> Psych`), and *Soda Geyser* (`Inflation -> Pharmacy`, swollen head).
 - **Disease Codex (`Ctrl+Shift+D`) & Drug Casebook Guide**: Browse all 6 conditions, toggle individual diseases on/off, spawn test patients in Free Build, view a docked **Multi-Stage Cure Guide** inside vanilla `UICasebook`, and automatically publish first-discovery headlines to *The Daily Quack*.
 
----
+</details>
 
-## Total-Conversion Game Modes (Launch from Main Menu "Game Modes")
+<details><summary><strong>4 Total-Conversion Game Modes (launch from Main Menu "Game Modes")</strong></summary>
 
 Each mode is strictly isolated via `ModLoader.isGameModeActive(id)` and persisted per savegame snapshot, so Classic Theme Hospital saves stay 100% untouched unless you launch or activate a mode:
 
@@ -105,91 +263,51 @@ Reworks Theme Hospital's fixed room progression into a replayable roguelite deck
 - **Procedural Tech-Tree Lock & Stage Climb**: Starts fresh runs with only *GP Office*, *Staff Room*, and *Toilets* unlocked (filtering patient waves strictly to unlocked rooms so you never face impossible diseases), launching **Starter Draft #1** immediately and awarding new drafts on every Stage Clear (`10, 15, 20...` cures) or 35-day drop.
 - **8 Department Packs & 8 Game-Changing Relics**: Draft 1 of 3 Department Packs (including *Land Expansion Grant* for a free map plot) with 1 reroll per draft, plus powerful Relics (*Titanium Parts*, *Overclocked GP*, *Tax Haven*, *Patient Magnet*, *VIP Red Carpet*, *Zero-Interest Gov Grant*, *Instant Blueprints*, *Miracle Ward*) every 2nd Stage.
 
----
+</details>
 
-## Hotkeys & Menu Access
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/divider-light.svg">
+  <img alt="" src=".github/assets/divider-dark.svg" width="100%">
+</picture>
 
-| Hotkey | Action | Scope |
-| --- | --- | --- |
-| `Ctrl+F9` | Toggle QuackWorks Mod Manager | Main Menu & In-Game |
-| `Ctrl+Shift+B` | Expand / Collapse QuackWorks HUD Quick-Bar | In-Game |
-| `Ctrl+Shift+V` | Cycle Floor Heatmaps (Thermal / Queues / Hygiene / Zones / OFF) | In-Game |
-| `Ctrl+Shift+N` | Toggle *The Daily Quack* Hospital Gazette | In-Game |
-| `Ctrl+Shift+D` | Toggle Strange Symptoms Disease Codex | In-Game |
-| `Ctrl+Shift+1` | Toggle 911 Trauma Command HUD (when mode active) | In-Game |
-| `Ctrl+Shift+2` | Toggle Back-Alley Syndicate HUD (when mode active) | In-Game |
-| `Ctrl+Shift+3` | Toggle Chief Surgeon RPG Command (when mode active) | In-Game |
-| `Ctrl+Shift+4` | Toggle Roguelite Draft Climb HUD (when mode active) | In-Game |
-| `Ctrl+F6` | Toggle Room Blueprints & Relocator | In-Game |
-| `Ctrl+Shift+C` | Copy hovered room to Blueprints (or open Pick Copy) | In-Game |
-| `Ctrl+Shift+F` | Open Corridor Auto-Furnisher & Auto-Thermostat | In-Game |
-| `R` | Rotate blueprint 90 degrees clockwise | While stamping or moving room |
-| `Shift+Click` | Stamp multiple room copies in a row | While stamping blueprint |
-| `Ctrl+F8` | Toggle Hospital Director Dashboard | In-Game |
-| `Ctrl+F7` | Toggle Hospital Rush Control Panel | In-Game |
-| `Ctrl+Shift+T` | Toggle Living Staff Roster & Hall of Fame | In-Game |
-| `Ctrl+Shift+M` | Toggle Rival Hospitals & Medical Market | In-Game |
-| `Ctrl+Shift+J` | Toggle Visual Juice Settings & Quick Speed | In-Game |
-| `Right-Click` / `Esc` | Cancel active blueprint/move overlay or close dialog | In-Game |
+## Telemetry
 
-All mod actions are also accessible from the in-game top-bar **MODS** menu (and **Mod Manager (Ctrl+F9)** appears in both the Main Menu and **OPTIONS** menu).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/metrics-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/metrics-light.svg">
+  <img alt="QuackWorks local repository Lua line and file breakdown" src=".github/assets/metrics-dark.svg" width="100%">
+</picture>
 
----
+<details><summary><strong>Per-module Lua breakdown (79 files, 40,040 lines)</strong></summary>
 
-## Installation & Uninstallation
+| Component | Version | Lua Files | Lines |
+| --- | --- | ---: | ---: |
+| `loader/` | Core | 4 | 4,310 |
+| `mods/room_blueprints/` | `v1.5.0` | 12 | 7,666 |
+| `mods/director_qol/` | `v1.3.0` | 15 | 5,534 |
+| `mods/rival_market/` | `v1.1.0` | 8 | 5,364 |
+| `mods/living_staff/` | `v2.1.0` | 7 | 4,895 |
+| `mods/hospital_rush/` | `v1.1.0` | 6 | 2,303 |
+| `mods/strange_symptoms/` | `v1.1.0` | 5 | 1,437 |
+| `mods/visual_juice/` | `v1.1.0` | 5 | 1,389 |
+| `mods/mode_roguelite_draft/` | `v1.1.0` | 5 | 2,334 |
+| `mods/mode_black_market/` | `v1.1.0` | 4 | 1,770 |
+| `mods/mode_chief_rpg/` | `v1.1.0` | 4 | 1,676 |
+| `mods/mode_trauma_911/` | `v1.1.0` | 4 | 1,362 |
+| **Total (`loader/` + `mods/`)** | `v1.1.0` | **79** | **40,040** |
 
-### Prerequisites
-- CorsixTH v0.70.3 installed on Windows (default path: `D:\SteamLibrary\steamapps\common\Theme Hospital\DOSBOX\`).
-- PowerShell 5.1+ (built into Windows).
+</details>
 
-### Install
-```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/divider-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/divider-light.svg">
+  <img alt="" src=".github/assets/divider-dark.svg" width="100%">
+</picture>
 
-Optional custom paths:
-```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1 `
-  -GameDir "C:\Path\To\CorsixTH" `
-  -AppDataDir "$env:APPDATA\CorsixTH"
-```
+## Reference
 
-What `install.ps1` does:
-1. Backs up vanilla `CorsixTH.lua` to `CorsixTH.lua.vanilla` once (never overwrites an existing backup).
-2. Injects a single idempotent bootstrap block into `CorsixTH.lua` before `assert(TheApp:init())`.
-3. Copies `loader\mod_loader.lua`, `loader\mod_manager_dialog.lua`, `loader\hud_quickbar.lua`, and `loader\game_modes_dialog.lua` into `<GameDir>\Lua\`.
-4. Copies all mods from `mods\*` into `%APPDATA%\CorsixTH\Mods\` while preserving `%APPDATA%\CorsixTH\ModData\` and `mods_enabled.lua`.
-
-### Check Install Status
-```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -Status
-```
-
-### Uninstall
-Restore CorsixTH cleanly to vanilla (preserves your saved mods and data by default):
-```powershell
-powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
-```
-
-To also remove installed mods and saved mod data:
-```powershell
-powershell -ExecutionPolicy Bypass -File .\uninstall.ps1 -RemoveMods -RemoveData
-```
-
-### Verification Harness
-Run static Lua 5.5 syntax (against CorsixTH's bundled `lua.dll`), manifest, and `strict.lua` lints across all 11 mods:
-```powershell
-powershell -ExecutionPolicy Bypass -File .\tests\verify.ps1 -SkipLive -RequireAllMods
-```
-
-Run full live verification (uninstall/install round-trip, idempotency, real CorsixTH boot, automated in-game UI/feature tests across all 11 mods and 4 Total-Conversion Game Modes, save/load round-trip, Map Editor safety, and gamelog/stdout audit):
-```powershell
-powershell -ExecutionPolicy Bypass -File .\tests\verify.ps1 -RequireAllMods -TestUninstall -E2E
-```
-
----
-
-## Writing Your Own Mod
+<details><summary><strong>Writing Your Own Mod (`mod.lua` + `init.lua`)</strong></summary>
 
 Create a folder under `%APPDATA%\CorsixTH\Mods\<your_mod_id>\` containing `mod.lua` and `init.lua`.
 
@@ -249,9 +367,16 @@ ModLoader.addMenuAction("My Cool Mod: Save Settings", function(ui)
 end)
 ```
 
-### Key Rules for CorsixTH v0.70.3 Mods
+</details>
+
+<details><summary><strong>Key Rules for CorsixTH v0.70.3 Mods</strong></summary>
+
 1. **`strict.lua` compliance**: Always use `local` for module variables and functions. Use `rawget(_G, "ClassName")` when checking optional globals, and declare dialogs with CorsixTH's `class "UIMyDialog" (UIResizable)`.
 2. **`persistance.lua` save-game safety**: Never attach closures, functions, or custom tables to `TheApp.world`, `Hospital`, `Room`, `Entity`, or `GameUI`. Keep runtime state in module-local tables (cleared on `world_exited`), store persistent data with `ModLoader.saveData` / `ModLoader.loadData`, open dialogs via `ModLoader.openWindow(ui, win)` (so they auto-close before `persist.dump`), and pass class methods (`self.onClick`) rather than anonymous closures to `makeButton`.
 3. **Localized strings (`TH.stringProxy`)**: Vanilla `.name` and `_S.*` values are `TH.stringProxy` userdata, not plain Lua strings. Use `ModLoader.unwrapString(val, fallback)` before `table.concat` or string comparisons.
 4. **Map Editor safety**: Check `ModLoader.isMapEditor(ui)` if a hotkey or menu action is gameplay-only; `ModLoader` automatically skips gameplay `world_created`, `game_ui_ready`, and `world_tick` events inside Map Editor.
 5. **`Font01V` glyphs & 4K scaling**: CorsixTH's default bevel-panel font (`Font01V`) does not include standard glyphs for `|`, `/`, `[`, `]`, `<`, `>`, or `#`. Prefer `-`, `,`, `:`, and `( )` in labels (or sanitize dynamic strings with `ModLoader.sanitizeFont01V`), and keep `UIResizable` dialogs within ~580x420 logical pixels so they fit cleanly at both `ui_scale = 1` and `ui_scale = 3`.
+
+</details>
+
+See [CHANGELOG.md](CHANGELOG.md) for release notes and [LICENSE](LICENSE) for the MIT License.
